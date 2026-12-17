@@ -1,7 +1,7 @@
 # Manual VirusTotal scan of an existing release (Actions → virustotal → Run workflow).
 # New releases are scanned by release.yml; this one is for releases published before
-# the VT_API_KEY secret existed, or to re-scan. Downloads the release's zip, uploads the
-# zip and the valtrix.exe inside it, and appends the report links to the release notes.
+# the VT_API_KEY secret existed, or to re-scan. Downloads the release's zip and runs
+# tools/virustotal.ps1 on it and the valtrix.exe inside (notes + README badge).
 name: virustotal
 
 on:
@@ -25,33 +25,13 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ inputs.tag }}
     steps:
+      - uses: actions/checkout@v4
       - name: Scan the release assets
         run: |
           if (-not $env:VT_API_KEY) { throw "Add the repository secret VT_API_KEY first." }
-          $repo = "${{ github.repository }}"
           $dir = Join-Path $env:RUNNER_TEMP "assets"
-          gh release download $env:TAG --repo $repo --pattern "*.zip" --dir $dir
+          gh release download $env:TAG --pattern "*.zip" --dir $dir
           $zip = Get-ChildItem $dir -Filter *.zip | Select-Object -First 1
           if (-not $zip) { throw "No zip asset in release $env:TAG" }
           Expand-Archive $zip.FullName -DestinationPath (Join-Path $dir "x")
-          $exe = Join-Path $dir "x/valtrix.exe"
-          $lines = @("", "### VirusTotal", "")
-          foreach ($f in @($exe, $zip.FullName)) {
-            $hash = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLowerInvariant()
-            $url = "https://www.virustotal.com/api/v3/files"
-            if ((Get-Item $f).Length -gt 32MB) {
-              $url = (curl.exe -s --url "https://www.virustotal.com/api/v3/files/upload_url" --header "x-apikey: $env:VT_API_KEY" | ConvertFrom-Json).data
-            }
-            curl.exe -s --fail --request POST --url $url --header "x-apikey: $env:VT_API_KEY" --form "file=@$f" | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "VirusTotal upload failed for $f" }
-            $lines += "- ``$(Split-Path $f -Leaf)``: https://www.virustotal.com/gui/file/$hash"
-          }
-          $body = gh release view $env:TAG --repo $repo --json body --jq .body
-          if ($body -match "### VirusTotal") {
-            # Re-scan: replace the old section instead of adding a second one.
-            $body = ($body -split "`n### VirusTotal")[0].TrimEnd()
-          }
-          $notes = Join-Path $env:RUNNER_TEMP "notes.md"
-          [IO.File]::WriteAllText($notes, $body + ($lines -join "`n") + "`n")
-          gh release edit $env:TAG --repo $repo --notes-file $notes
-          $lines | Write-Host
+          ./tools/virustotal.ps1 -Tag $env:TAG -Exe (Join-Path $dir "x/valtrix.exe") -Zip $zip.FullName

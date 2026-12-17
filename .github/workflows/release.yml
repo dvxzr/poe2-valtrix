@@ -85,30 +85,12 @@ jobs:
           if ($tag.Contains('-')) { $ghArgs += "--prerelease" }
           gh release create @ghArgs
 
-      # Optional: uploads valtrix.exe and the zip to VirusTotal and adds the report links to
-      # the release notes. Runs only when the repository secret VT_API_KEY is set
-      # (Settings → Secrets and variables → Actions); a failure never fails the release.
+      # Optional: uploads valtrix.exe and the zip to VirusTotal, adds the report links to
+      # the release notes and updates the README badge (tools/virustotal.ps1). Runs only
+      # when the repository secret VT_API_KEY is set; a failure never fails the release.
       - name: VirusTotal scan
         if: ${{ env.VT_API_KEY != '' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          $tag = "${{ github.ref_name }}"
-          $files = @("target/x86_64-pc-windows-msvc/release/valtrix.exe", "${{ steps.package.outputs.zip }}")
-          $lines = @("", "### VirusTotal", "")
-          foreach ($f in $files) {
-            $hash = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLowerInvariant()
-            # Files up to 32 MB go to /files directly; larger ones need an upload URL.
-            $url = "https://www.virustotal.com/api/v3/files"
-            if ((Get-Item $f).Length -gt 32MB) {
-              $url = (curl.exe -s --url "https://www.virustotal.com/api/v3/files/upload_url" --header "x-apikey: $env:VT_API_KEY" | ConvertFrom-Json).data
-            }
-            curl.exe -s --fail --request POST --url $url --header "x-apikey: $env:VT_API_KEY" --form "file=@$f" | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "VirusTotal upload failed for $f" }
-            $lines += "- ``$(Split-Path $f -Leaf)``: https://www.virustotal.com/gui/file/$hash"
-          }
-          $body = gh release view $tag --json body --jq .body
-          $notes = Join-Path $env:RUNNER_TEMP "notes.md"
-          [IO.File]::WriteAllText($notes, $body + ($lines -join "`n") + "`n")
-          gh release edit $tag --notes-file $notes
+        run: ./tools/virustotal.ps1 -Tag "${{ github.ref_name }}" -Exe target/x86_64-pc-windows-msvc/release/valtrix.exe -Zip "${{ steps.package.outputs.zip }}"
