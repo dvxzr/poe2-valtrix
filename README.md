@@ -169,7 +169,7 @@ Valtrix is designed to stay within Grinding Gear Games'
    needed.
 3. Windows SmartScreen may warn about an unsigned app: choose **More info → Run
    anyway**. You can verify the download against the `.sha256` file published with the
-   release.
+   release, and each release's notes link its VirusTotal reports.
 
 **Portable mode.** Create an empty `portable.flag` file next to `valtrix.exe`, and
 settings and data will be stored in that folder instead of your user profile.
