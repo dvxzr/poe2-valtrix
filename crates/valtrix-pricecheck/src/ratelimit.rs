@@ -9,9 +9,11 @@
 //! X-Rate-Limit-Ip-State: 1:10:0,2:60:0,...      (current hits : window s : restricted s)
 //! ```
 //!
-//! The limiter keeps every window one request below the announced maximum, trusts the
-//! server's own counters (other tools or a browser on the same IP count too) and never
-//! retries a 429 on its own: it waits out `Retry-After` and reports the wait instead.
+//! The limiter keeps every window one request below the announced maximum and counts
+//! it 2 s longer than announced (the server starts a window when a request arrives,
+//! not when we send it). It trusts the server's own counters: requests from other tools
+//! or a browser on the same IP count against our budget too. It never retries a 429
+//! on its own: it waits out `Retry-After` and reports the wait instead.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -38,6 +40,9 @@ struct Policy {
     rules: Vec<Rule>,
     sent: VecDeque<Instant>,
     blocked_until: Option<Instant>,
+    /// Requests the server counted but we did not send (another tool or a browser on
+    /// this IP): `(window, seen at)`, each counted only in its own window.
+    foreign: Vec<(Duration, Instant)>,
     /// Extra client-side spacing between requests (batch tools); not overwritten by
     /// server headers.
     min_interval: Duration,
@@ -74,6 +79,26 @@ fn floor_rules(e: Endpoint) -> Vec<Rule> {
 /// Requests kept free in every window: headroom for clock skew and for a browser
 /// tab the user may have open on the same IP.
 const HEADROOM: u32 = 1;
+
+/// Every window is counted this much longer than announced: the server's window
+/// starts when a request arrives, ours when it leaves (Exiled Exchange 2 pads its
+/// windows the same way, by 2 s by default).
+const WINDOW_PAD: Duration = Duration::from_secs(2);
+
+/// When the requests counted in `r`'s window were sent (ours and foreign ones),
+/// oldest first.
+fn in_window(p: &Policy, r: &Rule, now: Instant) -> Vec<Instant> {
+    let window = r.window + WINDOW_PAD;
+    let mut times: Vec<Instant> = p
+        .sent
+        .iter()
+        .chain(p.foreign.iter().filter(|(w, _)| *w == r.window).map(|(_, t)| t))
+        .filter(|t| now.duration_since(**t) < window)
+        .copied()
+        .collect();
+    times.sort();
+    times
+}
 
 #[derive(Debug, Default)]
 pub struct RateLimiter {
@@ -191,6 +216,8 @@ impl RateLimiter {
         };
         let mut rules = Vec::new();
         let mut block = Duration::ZERO;
+        // (window, requests the server counts in it)
+        let mut counted: Vec<(Duration, u32)> = Vec::new();
         for name in names.split(',').map(str::trim).filter(|n| !n.is_empty()) {
             let limits = header(&format!("x-rate-limit-{name}")).map(|v| parse_triples(&v));
             let state = header(&format!("x-rate-limit-{name}-state")).map(|v| parse_triples(&v));
@@ -203,6 +230,7 @@ impl RateLimiter {
             // Trust the server's counters: if a window is (nearly) full — possibly because
             // of requests we did not make — wait the whole window out.
             for &(current, window, restricted) in state.iter().flatten() {
+                counted.push((Duration::from_secs(u64::from(window)), current));
                 if restricted > 0 {
                     block = block.max(Duration::from_secs(u64::from(restricted)));
                 }
@@ -234,6 +262,24 @@ impl RateLimiter {
             if !block.is_zero() {
                 p.blocked_until = Some(p.blocked_until.map_or(now + block, |b| b.max(now + block)));
             }
+            // The server counts more than we sent: someone else uses this IP's budget.
+            // Count the difference as sent now (it leaves the window last, the safe side).
+            for (window, current) in counted {
+                let own = p
+                    .sent
+                    .iter()
+                    .filter(|t| now.duration_since(**t) < window + WINDOW_PAD)
+                    .count() as u32;
+                p.foreign.retain(|(w, _)| *w != window);
+                let extra = current.saturating_sub(own);
+                if extra > 0 {
+                    tracing::info!(
+                        "trade API {e:?}: {extra} requests from elsewhere in the {}s window",
+                        window.as_secs()
+                    );
+                }
+                p.foreign.extend((0..extra).map(|_| (window, now)));
+            }
         });
     }
 
@@ -245,7 +291,7 @@ impl RateLimiter {
                 return false;
             }
             p.rules.iter().all(|r| {
-                let used = p.sent.iter().filter(|t| now.duration_since(**t) < r.window).count() as u32;
+                let used = in_window(p, r, now).len() as u32;
                 (used + 1) * 2 <= r.max
             })
         })
@@ -264,10 +310,11 @@ impl RateLimiter {
 }
 
 fn wait_for(p: &mut Policy, now: Instant) -> Duration {
-    let longest = p.rules.iter().map(|r| r.window).max().unwrap_or_default();
+    let longest = p.rules.iter().map(|r| r.window).max().unwrap_or_default() + WINDOW_PAD;
     while p.sent.front().is_some_and(|t| now.duration_since(*t) > longest) {
         p.sent.pop_front();
     }
+    p.foreign.retain(|(w, t)| now.duration_since(*t) < *w + WINDOW_PAD);
     let mut wait = p
         .blocked_until
         .map_or(Duration::ZERO, |b| b.saturating_duration_since(now));
@@ -276,11 +323,11 @@ fn wait_for(p: &mut Policy, now: Instant) -> Duration {
     }
     for r in &p.rules {
         let allowed = r.max.saturating_sub(HEADROOM).max(1) as usize;
-        let in_window: Vec<&Instant> = p.sent.iter().filter(|t| now.duration_since(**t) < r.window).collect();
-        if in_window.len() >= allowed {
+        let times = in_window(p, r, now);
+        if times.len() >= allowed {
             // The request that has to leave the window before another one fits.
-            let oldest = in_window[in_window.len() - allowed];
-            wait = wait.max((*oldest + r.window).saturating_duration_since(now));
+            let oldest = times[times.len() - allowed];
+            wait = wait.max((oldest + r.window + WINDOW_PAD).saturating_duration_since(now));
         }
     }
     wait
@@ -325,7 +372,8 @@ mod tests {
             l.with(Endpoint::Search, |p| p.sent.push_back(t0));
         }
         let w = l.wait_time(Endpoint::Search, t0);
-        assert!(w > Duration::from_secs(9) && w <= Duration::from_secs(10), "{w:?}");
+        // The 10 s window counted as 12 s.
+        assert!(w > Duration::from_secs(11) && w <= Duration::from_secs(12), "{w:?}");
         // Fetch has its own budget.
         assert!(l.wait_time(Endpoint::Fetch, t0).is_zero());
     }
@@ -360,7 +408,7 @@ mod tests {
         // The next item right away: 3 of 5 would be used, so it stays a single search.
         l.with(Endpoint::Search, |p| p.sent.push_back(t0));
         assert!(!l.spare(Endpoint::Search, t0));
-        assert!(l.spare(Endpoint::Search, t0 + Duration::from_secs(11)));
+        assert!(l.spare(Endpoint::Search, t0 + Duration::from_secs(13)));
         l.penalise(Endpoint::Search, Some(60));
         assert!(!l.spare(Endpoint::Search, Instant::now()));
     }
@@ -391,6 +439,38 @@ mod tests {
         );
         let w = l.wait_time(Endpoint::Fetch, Instant::now());
         assert!(w > Duration::from_secs(8), "{w:?}");
+    }
+
+    #[test]
+    fn requests_from_elsewhere_count_against_the_budget() {
+        let l = RateLimiter::new();
+        let t0 = Instant::now();
+        // We sent one search; the server counts three (a browser tab sent two).
+        l.with(Endpoint::Search, |p| p.sent.push_back(t0));
+        l.update(
+            Endpoint::Search,
+            headers(&[
+                ("X-Rate-Limit-Rules", "Ip"),
+                ("X-Rate-Limit-Ip", "5:10:60,15:60:300"),
+                ("X-Rate-Limit-Ip-State", "3:10:0,3:60:0"),
+            ]),
+        );
+        let now = Instant::now();
+        // 5 per 10 s minus one of headroom = 4; 3 used, so one more fits, not three.
+        assert!(l.wait_time(Endpoint::Search, now).is_zero());
+        l.with(Endpoint::Search, |p| p.sent.push_back(now));
+        let w = l.wait_time(Endpoint::Search, now);
+        assert!(w > Duration::from_secs(10), "{w:?}");
+        // The next answer shows the browser stopped: nothing foreign any more.
+        l.update(
+            Endpoint::Search,
+            headers(&[
+                ("X-Rate-Limit-Rules", "Ip"),
+                ("X-Rate-Limit-Ip", "5:10:60,15:60:300"),
+                ("X-Rate-Limit-Ip-State", "2:10:0,2:60:0"),
+            ]),
+        );
+        assert!(l.with(Endpoint::Search, |p| p.foreign.is_empty()));
     }
 
     #[test]

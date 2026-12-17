@@ -56,10 +56,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   searching again.
 - **Price Checker: trade limits.** Valtrix keeps GGG's announced search limits
   (5 per 10 s, 15 per minute, 30 per 5 minutes) with one request to spare, even
-  when a response comes without rate-limit headers. A second hotkey press on the
-  item being checked no longer starts another search, and a new item cancels the
-  check still running for the previous one. The log records the server's limits
-  and, on a block, every rate-limit header it sent.
+  when a response comes without rate-limit headers, counts every window 2 s longer
+  (for network delay), and counts searches the server saw from elsewhere on your IP
+  (a browser tab, another tool) against the budget. The same search within 5 minutes
+  comes from the cache. A second hotkey press on the item being checked no longer
+  starts another search, and a new item cancels the check still running for the
+  previous one. The log records the server's limits and, on a block, every
+  rate-limit header it sent.
 
 - **Build**: the skills are easier to read. The main skill comes first as a wide card
   with its damage; the others follow as compact cards, damaging skills first. The

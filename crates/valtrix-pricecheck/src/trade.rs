@@ -35,7 +35,7 @@ const MAX_GAP: Duration = Duration::from_millis(700);
 /// then, so the estimate can take a little longer and the request rate stays low.
 const STEP_PAUSE: Duration = Duration::from_millis(1500);
 /// Same search again within this time → no new requests.
-const CACHE_TTL: Duration = Duration::from_secs(180);
+const CACHE_TTL: Duration = Duration::from_secs(300);
 /// Longer waits are reported to the user instead of silently blocking a check.
 const MAX_LIMIT_WAIT: Duration = Duration::from_secs(20);
 /// How long a check waits for currency rates on first use.
