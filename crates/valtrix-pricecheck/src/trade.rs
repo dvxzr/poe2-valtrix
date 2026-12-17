@@ -120,6 +120,15 @@ impl TradeMarket {
         Ok(v["result"].as_array().cloned().unwrap_or_default())
     }
 
+    /// How full the search and fetch limits are right now.
+    pub fn limits(&self) -> [crate::ratelimit::LimitState; 2] {
+        let now = Instant::now();
+        [
+            self.limiter.snapshot(Endpoint::Search, now),
+            self.limiter.snapshot(Endpoint::Fetch, now),
+        ]
+    }
+
     /// Configured league id ("" = latest challenge league).
     pub fn set_league(&self, configured: &str) {
         let id = trade_data::resolve_league(configured).to_owned();

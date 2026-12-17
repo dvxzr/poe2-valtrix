@@ -43,9 +43,38 @@ struct Policy {
     /// Requests the server counted but we did not send (another tool or a browser on
     /// this IP): `(window, seen at)`, each counted only in its own window.
     foreign: Vec<(Duration, Instant)>,
+    /// `rules` came from a response's headers.
+    from_server: bool,
     /// Extra client-side spacing between requests (batch tools); not overwritten by
     /// server headers.
     min_interval: Duration,
+}
+
+/// One window of a [`LimitState`]: how full it is right now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowState {
+    /// The announced maximum.
+    pub max: u32,
+    /// What Valtrix allows itself (`max` minus the headroom).
+    pub allowed: u32,
+    pub window: Duration,
+    /// Requests counted in the window (padded by 2 s), ours and foreign.
+    pub used: u32,
+    /// Of `used`: requests the server counted that Valtrix did not send.
+    pub foreign: u32,
+}
+
+/// The limiter's view of one endpoint, for the "Trade limits" panel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LimitState {
+    pub endpoint: Endpoint,
+    /// Shortest window first; a window announced by the server and our own floor
+    /// for the same length are shown once (the stricter one).
+    pub windows: Vec<WindowState>,
+    /// Paused (a 429, or the server's own counters full) for this long.
+    pub blocked_for: Duration,
+    /// Rules came from the server's headers (else the built-in ones).
+    pub from_server: bool,
 }
 
 fn rule(max: u32, secs: u64) -> Rule {
@@ -258,6 +287,7 @@ impl RateLimiter {
                     );
                 }
                 p.rules = rules;
+                p.from_server = true;
             }
             if !block.is_zero() {
                 p.blocked_until = Some(p.blocked_until.map_or(now + block, |b| b.max(now + block)));
@@ -281,6 +311,42 @@ impl RateLimiter {
                 p.foreign.extend((0..extra).map(|_| (window, now)));
             }
         });
+    }
+
+    /// How full every window of `e` is right now (read only).
+    pub fn snapshot(&self, e: Endpoint, now: Instant) -> LimitState {
+        self.with(e, |p| {
+            let mut windows: Vec<WindowState> = Vec::new();
+            for r in &p.rules {
+                let times = in_window(p, r, now);
+                let foreign = p
+                    .foreign
+                    .iter()
+                    .filter(|(w, t)| *w == r.window && now.duration_since(*t) < r.window + WINDOW_PAD)
+                    .count() as u32;
+                let state = WindowState {
+                    max: r.max,
+                    allowed: r.max.saturating_sub(HEADROOM).max(1),
+                    window: r.window,
+                    used: times.len() as u32,
+                    foreign,
+                };
+                match windows.iter_mut().find(|w| w.window == r.window) {
+                    Some(w) if state.max < w.max => *w = state,
+                    Some(_) => {}
+                    None => windows.push(state),
+                }
+            }
+            windows.sort_by_key(|w| w.window);
+            LimitState {
+                endpoint: e,
+                windows,
+                blocked_for: p
+                    .blocked_until
+                    .map_or(Duration::ZERO, |b| b.saturating_duration_since(now)),
+                from_server: p.from_server,
+            }
+        })
     }
 
     /// Whether one more request to `e` now still leaves at least half of every window
@@ -471,6 +537,21 @@ mod tests {
             ]),
         );
         assert!(l.with(Endpoint::Search, |p| p.foreign.is_empty()));
+    }
+
+    #[test]
+    fn snapshot_shows_each_window_once() {
+        let l = RateLimiter::new();
+        let t0 = Instant::now();
+        l.with(Endpoint::Search, |p| p.sent.push_back(t0));
+        let s = l.snapshot(Endpoint::Search, t0);
+        assert!(!s.from_server);
+        let secs: Vec<u64> = s.windows.iter().map(|w| w.window.as_secs()).collect();
+        assert_eq!(secs, vec![10, 60, 300, 21600]);
+        assert_eq!((s.windows[0].used, s.windows[0].allowed, s.windows[0].max), (1, 4, 5));
+        assert!(s.blocked_for.is_zero());
+        l.penalise(Endpoint::Search, Some(60));
+        assert!(l.snapshot(Endpoint::Search, Instant::now()).blocked_for > Duration::from_secs(50));
     }
 
     #[test]

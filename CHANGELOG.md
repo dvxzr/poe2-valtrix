@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Current league only**: the dashboard (play statistics, price checks, trades) and
   the Shop's trade history count only what happened since the configured league
   started (Conquerors of Wraeclast: 11 December 2026). Standard has no limit.
+- **Price Checker: trade limits panel** on the Price Checker page: how full each
+  search and fetch window is right now, how much Valtrix allows itself, requests
+  from elsewhere on your IP, and how long a pause lasts.
 - **Price Checker: open the search in the browser when limited** (Settings, off by
   default): when the trade API's limit is used up, the check's search opens on the
   trade site in your browser instead, with no request from Valtrix. The browser

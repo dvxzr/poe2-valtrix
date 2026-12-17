@@ -4,7 +4,7 @@ use egui::{Align, Align2, CornerRadius, Layout, Rect, RichText, Sense, Stroke, S
 
 use crate::app::ValtrixApp;
 use crate::card::{confidence_text, forced_currency, format};
-use crate::i18n::currency_name;
+use crate::i18n::{currency_name, fmt1, fmt2};
 use crate::shared::lock;
 use crate::theme::*;
 use crate::widgets::*;
@@ -91,7 +91,56 @@ impl ValtrixApp {
         });
         ui.add_space(20.0);
 
+        self.limits_card(ui);
+        ui.add_space(20.0);
         self.history_column(ui);
+    }
+
+    /// "Trade limits": how full each search / fetch window is right now, like the
+    /// rate-limit panel of Exiled Exchange 2.
+    fn limits_card(&mut self, ui: &mut Ui) {
+        use valtrix_pricecheck::ratelimit::Endpoint;
+        let t = self.t();
+        let states = lock(&self.shared).trade_limits();
+        let paused = states.iter().map(|s| s.blocked_for).max().unwrap_or_default();
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(sb(t.limits_title, 14.0));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if paused.is_zero() {
+                        status_pill(ui, t.limits_ok, OK);
+                    } else {
+                        status_pill(ui, &fmt1(t.limits_paused_fmt, paused.as_secs() + 1), WARN);
+                    }
+                });
+            });
+            ui.label(RichText::new(t.limits_hint).size(12.0).color(skin().text_dim));
+            ui.add_space(8.0);
+            ui.columns(2, |cols| {
+                for (ui, s) in cols.iter_mut().zip(&states) {
+                    caption(
+                        ui,
+                        match s.endpoint {
+                            Endpoint::Search => t.limits_search,
+                            Endpoint::Fetch => t.limits_fetch,
+                        },
+                    );
+                    ui.add_space(2.0);
+                    for w in &s.windows {
+                        limit_row(ui, t, w);
+                    }
+                    if !s.from_server {
+                        ui.label(
+                            RichText::new(t.limits_default_rules)
+                                .size(11.0)
+                                .color(skin().text_faint),
+                        );
+                    }
+                }
+            });
+        });
     }
 
     fn history_column(&mut self, ui: &mut Ui) {
@@ -209,4 +258,51 @@ fn list_row(ui: &mut Ui, color: egui::Color32, title: &str, sub: &str, right: im
     right(&mut child);
     ui.add_space(2.0);
     resp
+}
+
+/// One window: its length, a fill bar and "used / allowed".
+fn limit_row(ui: &mut Ui, t: &crate::i18n::Tr, w: &valtrix_pricecheck::ratelimit::WindowState) {
+    let secs = w.window.as_secs();
+    let span = if secs < 60 {
+        fmt1(t.limits_secs_fmt, secs)
+    } else if secs < 3600 {
+        fmt1(t.econ_minutes_fmt, secs / 60)
+    } else {
+        fmt1(t.econ_hours_fmt, secs / 3600)
+    };
+    let share = w.used as f32 / w.allowed.max(1) as f32;
+    let color = if w.used >= w.allowed {
+        DANGER
+    } else if share >= 0.5 {
+        WARN
+    } else {
+        accent()
+    };
+    let resp = ui
+        .horizontal(|ui| {
+            ui.add_sized(
+                [54.0, 18.0],
+                egui::Label::new(RichText::new(span).size(12.0).color(skin().text_dim)),
+            );
+            let (rect, _) = ui.allocate_exact_size(vec2((ui.available_width() - 64.0).max(40.0), 6.0), Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(rect, 3.0, skin().bg3);
+            let mut fill = rect;
+            fill.set_width(rect.width() * share.clamp(0.0, 1.0));
+            if share > 0.0 {
+                p.rect_filled(fill, 3.0, color);
+            }
+            ui.label(
+                RichText::new(format!("{} / {}", w.used, w.allowed))
+                    .size(12.0)
+                    .monospace()
+                    .color(if w.used >= w.allowed { DANGER } else { skin().text }),
+            );
+        })
+        .response;
+    let mut tip = fmt2(t.limits_row_tip_fmt, w.max, w.allowed);
+    if w.foreign > 0 {
+        tip = format!("{tip}\n{}", fmt1(t.limits_foreign_fmt, w.foreign));
+    }
+    resp.on_hover_text(tip);
 }

@@ -147,6 +147,11 @@ impl Shared {
 }
 
 impl Shared {
+    /// How full the trade API's search and fetch limits are right now.
+    pub fn trade_limits(&self) -> [valtrix_pricecheck::ratelimit::LimitState; 2] {
+        self.trade.limits()
+    }
+
     /// With "open the trade site when limited" on: a check stopped by the trade API's
     /// limit opens its search in the browser once (no request from the app).
     fn open_when_limited(&mut self) {
