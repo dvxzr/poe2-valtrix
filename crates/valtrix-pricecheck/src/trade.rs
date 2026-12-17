@@ -1,0 +1,795 @@
+//! Official trade site (`/api/trade2`) as a market source.
+//!
+//! Account-safety rules:
+//! * no login and no cookies: requests are anonymous (ureq keeps no cookie store);
+//! * an honest User-Agent with a contact link;
+//! * every request goes through [`RateLimiter`], which follows GGG's announced limits
+//!   with headroom and never retries a 429 on its own;
+//! * a refused request (protection challenge, 403) is reported, never worked around;
+//! * identical searches within a few minutes are answered from memory.
+
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use valtrix_poe_data::Rarity;
+use valtrix_poe_data::modline::parse_mod_line;
+use valtrix_poe_data::trade_data;
+
+use crate::currency::{Currency, Price, Rates};
+use crate::filters::ListingStatus;
+use crate::market::{Listing, ListingStat, MarketError, MarketSource, SearchQuery, SearchResponse};
+use crate::ratelimit::{Endpoint, RateLimiter};
+use crate::trade_url::{encode, indexed_option, stat_filter_json};
+
+const API: &str = "https://www.pathofexile.com/api/trade2";
+const SITE: &str = "https://www.pathofexile.com/trade2/search/poe2";
+/// The fetch endpoint takes at most this many ids per request.
+const FETCH_CHUNK: usize = 10;
+/// Same search again within this time → no new requests.
+const CACHE_TTL: Duration = Duration::from_secs(180);
+/// Longer waits are reported to the user instead of silently blocking a check.
+const MAX_LIMIT_WAIT: Duration = Duration::from_secs(20);
+/// How long a check waits for currency rates on first use.
+const RATES_WAIT: Duration = Duration::from_secs(15);
+
+/// Supplies exchange rates for a league (e.g. from poe.ninja); `None` while loading.
+pub type RatesProvider = Arc<dyn Fn(&str) -> Option<Rates> + Send + Sync>;
+
+pub struct TradeMarket {
+    agent: ureq::Agent,
+    limiter: RateLimiter,
+    league: Mutex<String>,
+    rates: RatesProvider,
+    cache: Mutex<HashMap<String, (Instant, SearchResponse)>>,
+    max_wait: Duration,
+}
+
+impl TradeMarket {
+    pub fn new(user_agent: &str, rates: RatesProvider) -> Self {
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(15)))
+            .user_agent(user_agent)
+            .http_status_as_error(false)
+            .build()
+            .into();
+        Self {
+            agent,
+            limiter: RateLimiter::new(),
+            league: Mutex::new(trade_data::latest_league().id.to_owned()),
+            rates,
+            cache: Mutex::new(HashMap::new()),
+            max_wait: MAX_LIMIT_WAIT,
+        }
+    }
+
+    /// Batch tools: space requests further apart than GGG's rules require.
+    pub fn with_pacing(self, search: Duration, fetch: Duration) -> Self {
+        self.limiter.set_min_interval(Endpoint::Search, search);
+        self.limiter.set_min_interval(Endpoint::Fetch, fetch);
+        self
+    }
+
+    /// Batch tools: a random gap in `min..=max` before every request (search or fetch).
+    pub fn with_random_spacing(self, min: Duration, max: Duration) -> Self {
+        self.limiter.set_random_spacing(min, max);
+        self
+    }
+
+    /// Batch tools may wait out long rate-limit windows instead of failing.
+    pub fn with_max_wait(mut self, max_wait: Duration) -> Self {
+        self.max_wait = max_wait;
+        self
+    }
+
+    /// Raw search: `(query id, total, listing ids)` for a full search body.
+    pub fn search_ids(&self, body: &Value, cancel: &AtomicBool) -> Result<(String, usize, Vec<String>), MarketError> {
+        let url = format!("{API}/search/poe2/{}", encode(&self.league()));
+        let text = self.request(Endpoint::Search, &url, Some(&body.to_string()), cancel)?;
+        let found: Value = serde_json::from_str(&text).map_err(|e| MarketError::BadResponse(e.to_string()))?;
+        let ids = found["result"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+            .unwrap_or_default();
+        Ok((
+            found["id"].as_str().unwrap_or_default().to_owned(),
+            found["total"].as_u64().unwrap_or(0) as usize,
+            ids,
+        ))
+    }
+
+    /// Raw fetch of up to 10 listings (JSON objects as the API returns them).
+    pub fn fetch_raw(&self, ids: &[String], query_id: &str, cancel: &AtomicBool) -> Result<Vec<Value>, MarketError> {
+        let url = format!("{API}/fetch/{}?query={}", ids.join(","), encode(query_id));
+        let text = self.request(Endpoint::Fetch, &url, None, cancel)?;
+        let v: Value = serde_json::from_str(&text).map_err(|e| MarketError::BadResponse(e.to_string()))?;
+        Ok(v["result"].as_array().cloned().unwrap_or_default())
+    }
+
+    /// Configured league id ("" = latest challenge league).
+    pub fn set_league(&self, configured: &str) {
+        let id = trade_data::resolve_league(configured).to_owned();
+        *self.league.lock().unwrap_or_else(|e| e.into_inner()) = id;
+    }
+
+    fn league(&self) -> String {
+        self.league.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// One HTTP exchange through the limiter. `body`: JSON for POST, `None` for GET.
+    fn request(
+        &self,
+        endpoint: Endpoint,
+        url: &str,
+        body: Option<&str>,
+        cancel: &AtomicBool,
+    ) -> Result<String, MarketError> {
+        self.limiter.acquire(endpoint, cancel, self.max_wait)?;
+        let sent = match body {
+            Some(b) => self
+                .agent
+                .post(url)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .send(b),
+            None => self.agent.get(url).header("Accept", "application/json").call(),
+        };
+        let mut resp = sent.map_err(|e| MarketError::Network(e.to_string()))?;
+        let headers = resp.headers().clone();
+        let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
+        let status = resp.status().as_u16();
+        tracing::debug!(
+            ?endpoint,
+            status,
+            rules = header("x-rate-limit-ip").unwrap_or_default(),
+            state = header("x-rate-limit-ip-state").unwrap_or_default(),
+            "trade response"
+        );
+        self.limiter.update(endpoint, header);
+        let text = resp
+            .body_mut()
+            .with_config()
+            .limit(8 << 20)
+            .read_to_string()
+            .map_err(|e| MarketError::Network(e.to_string()))?;
+        if !(200..=299).contains(&status) && is_maintenance_page(&text) {
+            tracing::warn!("trade site is down for maintenance (HTTP {status})");
+            return Err(MarketError::Maintenance);
+        }
+        match status {
+            200..=299 => Ok(text),
+            429 => {
+                let retry = header("retry-after").and_then(|v| v.trim().parse::<u64>().ok());
+                let secs = self.limiter.penalise(endpoint, retry);
+                tracing::warn!(
+                    "trade API rate limited ({endpoint:?}): retry-after {retry:?}, state {:?}, waiting {secs}s",
+                    header("x-rate-limit-ip-state")
+                );
+                Err(MarketError::RateLimited { retry_after_secs: secs })
+            }
+            400 | 404 => Err(MarketError::BadResponse(
+                api_error(&text).unwrap_or_else(|| format!("HTTP {status}")),
+            )),
+            401 | 403 | 503 if !text.trim_start().starts_with('{') => {
+                tracing::warn!("trade API refused the request: HTTP {status}");
+                Err(MarketError::Blocked(format!("HTTP {status}")))
+            }
+            _ => Err(MarketError::Network(
+                api_error(&text).unwrap_or_else(|| format!("HTTP {status}")),
+            )),
+        }
+    }
+}
+
+/// GGG's "Down For Maintenance" page (HTML, not an API error).
+fn is_maintenance_page(text: &str) -> bool {
+    let head = text.trim_start();
+    !head.starts_with('{') && head.to_ascii_lowercase().contains("maintenance")
+}
+
+impl MarketSource for TradeMarket {
+    fn name(&self) -> &str {
+        "Trade"
+    }
+
+    fn is_demo(&self) -> bool {
+        false
+    }
+
+    fn rates(&self) -> Result<Rates, MarketError> {
+        let league = self.league();
+        let started = Instant::now();
+        loop {
+            if let Some(r) = (self.rates)(&league) {
+                return Ok(r);
+            }
+            if started.elapsed() > RATES_WAIT {
+                return Err(MarketError::NoRates);
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    }
+
+    fn search(&self, q: &SearchQuery, cancel: &AtomicBool) -> Result<SearchResponse, MarketError> {
+        let league = self.league();
+        let body = api_query(q).to_string();
+        let key = format!("{league}\n{}\n{body}", q.limit);
+        if let Some((at, cached)) = self.cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key)
+            && at.elapsed() < CACHE_TTL
+        {
+            return Ok(cached.clone());
+        }
+
+        let url = format!("{API}/search/poe2/{}", encode(&league));
+        let text = self.request(Endpoint::Search, &url, Some(&body), cancel)?;
+        let found: Value = serde_json::from_str(&text).map_err(|e| MarketError::BadResponse(e.to_string()))?;
+        let id = found["id"].as_str().unwrap_or_default().to_owned();
+        let total = found["total"].as_u64().unwrap_or(0) as usize;
+        let ids: Vec<&str> = found["result"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).take(q.limit).collect())
+            .unwrap_or_default();
+
+        let map = StatMap::new(q);
+        let now = unix_now();
+        // Fetch chunks in parallel (the limiter is shared); results keep search order.
+        let chunks: Vec<Result<Vec<Listing>, MarketError>> = std::thread::scope(|sc| {
+            let handles: Vec<_> = ids
+                .chunks(FETCH_CHUNK)
+                .map(|chunk| {
+                    let url = format!("{API}/fetch/{}?query={}", chunk.join(","), encode(&id));
+                    let map = &map;
+                    sc.spawn(move || {
+                        let text = self.request(Endpoint::Fetch, &url, None, cancel)?;
+                        parse_fetch(&text, map, now)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| {
+                    h.join()
+                        .unwrap_or_else(|_| Err(MarketError::BadResponse("fetch thread panicked".into())))
+                })
+                .collect()
+        });
+        let mut listings = Vec::new();
+        for chunk in chunks {
+            listings.extend(chunk?);
+        }
+        let resp = SearchResponse {
+            total,
+            listings,
+            web_url: (!id.is_empty()).then(|| format!("{SITE}/{}/{id}", encode(&league))),
+        };
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|_, (at, _)| at.elapsed() < CACHE_TTL);
+        cache.insert(key, (Instant::now(), resp.clone()));
+        Ok(resp)
+    }
+}
+
+/// `{"error":{"code":2,"message":"Unknown stat provided"}}` → the message.
+fn api_error(text: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    v["error"]["message"].as_str().map(str::to_owned)
+}
+
+/// Search body for one ladder step.
+fn api_query(q: &SearchQuery) -> Value {
+    let category = q.item_class.as_deref().and_then(trade_data::category_for_class);
+    let local = trade_data::has_local_stats(category);
+    let to_json = |list: &[crate::market::StatQuery]| -> Vec<Value> {
+        list.iter()
+            .filter_map(|s| stat_filter_json(&s.template, s.kind, local, s.min, s.max))
+            .collect()
+    };
+    let mut stat_groups = vec![json!({ "type": "and", "filters": to_json(&q.stats) })];
+    for g in &q.groups {
+        let filters = to_json(&g.stats);
+        // Stats without a trade id are left out; never ask for more than remain.
+        let min = g.min_count.min(filters.len());
+        if min > 0 {
+            stat_groups.push(json!({ "type": "count", "value": { "min": min }, "filters": filters }));
+        }
+    }
+
+    let mut type_filters = serde_json::Map::new();
+    if q.base_type.is_none()
+        && let Some(c) = category
+    {
+        type_filters.insert("category".into(), json!({ "option": c }));
+    }
+    match q.rarity {
+        Some(Rarity::Unique) => {
+            type_filters.insert("rarity".into(), json!({ "option": "unique" }));
+        }
+        Some(Rarity::Normal | Rarity::Magic | Rarity::Rare) => {
+            type_filters.insert("rarity".into(), json!({ "option": "nonunique" }));
+        }
+        _ => {}
+    }
+    if let Some(ilvl) = q.item_level_min {
+        type_filters.insert("ilvl".into(), json!({ "min": ilvl }));
+    }
+    let mut groups = serde_json::Map::new();
+    groups.insert("type_filters".into(), json!({ "filters": type_filters }));
+    if let Some(c) = q.corrupted {
+        groups.insert(
+            "misc_filters".into(),
+            json!({ "filters": { "corrupted": { "option": if c { "true" } else { "false" } } } }),
+        );
+    }
+    groups.insert(
+        "trade_filters".into(),
+        json!({ "filters": { "indexed": { "option": indexed_option(q.max_age_days) } } }),
+    );
+
+    let status = match q.status {
+        ListingStatus::Online => "online",
+        ListingStatus::InstantBuyout => "securable",
+        ListingStatus::Any => "any",
+    };
+    let mut query = serde_json::Map::new();
+    query.insert("status".into(), json!({ "option": status }));
+    if let Some(b) = &q.base_type {
+        query.insert("type".into(), json!(b));
+    }
+    if let Some(n) = &q.name {
+        query.insert("name".into(), json!(n));
+    }
+    query.insert("stats".into(), Value::Array(stat_groups));
+    query.insert("filters".into(), Value::Object(groups));
+    json!({ "query": query, "sort": { "price": "asc" } })
+}
+
+/// Maps listing mods (trade stat ids) back onto the checked item's templates.
+struct StatMap {
+    /// `explicit.stat_123` → item template.
+    by_id: HashMap<String, String>,
+    /// `stat_123` → item template, when the category differs (implicit vs explicit…).
+    by_number: HashMap<String, String>,
+    templates: Vec<String>,
+}
+
+impl StatMap {
+    fn new(q: &SearchQuery) -> Self {
+        let category = q.item_class.as_deref().and_then(trade_data::category_for_class);
+        let local = trade_data::has_local_stats(category);
+        let mut by_id = HashMap::new();
+        let mut by_number = HashMap::new();
+        for (template, kind) in &q.item_stats {
+            if let Some(ts) = trade_data::trade_stat(template, *kind, local) {
+                if let Some((_, number)) = ts.id.split_once('.') {
+                    by_number.entry(number.to_owned()).or_insert_with(|| template.clone());
+                }
+                by_id.entry(ts.id).or_insert_with(|| template.clone());
+            }
+        }
+        Self {
+            by_id,
+            by_number,
+            templates: q.item_stats.iter().map(|(t, _)| t.clone()).collect(),
+        }
+    }
+
+    /// Item template for a listing mod: by trade id, else by identical text.
+    fn resolve(&self, hash: Option<&str>, parsed_template: &str) -> Option<&str> {
+        if let Some(h) = hash {
+            let id = h.strip_prefix("stat.").unwrap_or(h);
+            if let Some(t) = self.by_id.get(id) {
+                return Some(t);
+            }
+            if let Some((_, number)) = id.split_once('.')
+                && let Some(t) = self.by_number.get(number)
+            {
+                return Some(t);
+            }
+        }
+        self.templates
+            .iter()
+            .find(|t| t.as_str() == parsed_template)
+            .map(String::as_str)
+    }
+}
+
+fn parse_fetch(text: &str, map: &StatMap, now_unix: i64) -> Result<Vec<Listing>, MarketError> {
+    let v: Value = serde_json::from_str(text).map_err(|e| MarketError::BadResponse(e.to_string()))?;
+    let Some(results) = v["result"].as_array() else {
+        return Err(MarketError::BadResponse("fetch: no result array".into()));
+    };
+    // Entries can be null when a listing disappeared between search and fetch.
+    Ok(results.iter().filter_map(|r| parse_listing(r, map, now_unix)).collect())
+}
+
+fn parse_listing(r: &Value, map: &StatMap, now_unix: i64) -> Option<Listing> {
+    let listing = &r["listing"];
+    let item = &r["item"];
+    let price = &listing["price"];
+    let currency = Currency::from_trade_id(price["currency"].as_str()?)?;
+    let amount = price["amount"].as_f64().filter(|a| *a > 0.0)?;
+    let indexed_hours_ago = listing["indexed"]
+        .as_str()
+        .and_then(parse_iso_utc)
+        .map_or(0.0, |t| ((now_unix - t).max(0) as f32) / 3600.0);
+
+    let mut stats: Vec<ListingStat> = Vec::new();
+    if let Some(obj) = item.as_object() {
+        for (key, mods) in obj {
+            let section = key.strip_suffix("Mods").unwrap_or(key);
+            if !key.ends_with("Mods") || key == "utilityMods" {
+                continue;
+            }
+            // Implicits come with the base, runes / enchants / soul-core "Bonded:" effects
+            // can be swapped: they only matter when the checked item has the same stat.
+            // Otherwise they would count as "extra" mods and wrongly lower similarity.
+            let core = matches!(
+                key.as_str(),
+                "explicitMods" | "fracturedMods" | "desecratedMods" | "craftedMods"
+            );
+            for (index, m) in mods.as_array().into_iter().flatten().enumerate() {
+                let (desc, hash) = match m {
+                    Value::String(s) => (s.as_str(), None),
+                    other => (
+                        other["description"].as_str().unwrap_or_default(),
+                        other["hash"].as_str(),
+                    ),
+                };
+                for (i, line) in desc.lines().enumerate() {
+                    let parsed = parse_mod_line(&strip_markup(line));
+                    let Some(mut value) = parsed.primary_value() else {
+                        continue;
+                    };
+                    let resolved = map.resolve(hash.filter(|_| i == 0), &parsed.template);
+                    if resolved.is_none() && (!core || parsed.template.starts_with("Bonded:")) {
+                        continue;
+                    }
+                    let (tier, mut range) = if i == 0 {
+                        mod_tier(item, section, index, m, &parsed.template)
+                    } else {
+                        (None, None)
+                    };
+                    let template = match resolved {
+                        Some(t) => {
+                            // "10% increased X" listed against an item with "5% reduced X".
+                            if t.contains(" reduced ") != parsed.template.contains(" reduced ") {
+                                value = -value;
+                                range = range.map(|(a, b)| (-b, -a));
+                            }
+                            t.to_owned()
+                        }
+                        None => parsed.template.clone(),
+                    };
+                    if stats.iter().any(|s| s.template == template) {
+                        continue;
+                    }
+                    stats.push(ListingStat {
+                        template,
+                        value,
+                        tier,
+                        range,
+                    });
+                }
+            }
+        }
+    }
+
+    Some(Listing {
+        id: r["id"].as_str()?.to_owned(),
+        seller: listing["account"]["name"].as_str().unwrap_or("?").to_owned(),
+        price: Price { amount, currency },
+        indexed_hours_ago,
+        online: !listing["account"]["online"].is_null() || listing["method"].as_str() == Some("psapi"),
+        base_type: item["baseType"].as_str().unwrap_or_default().to_owned(),
+        item_level: item["ilvl"].as_u64().map(|l| l as u32),
+        stats,
+    })
+}
+
+/// Tier and roll range of one listing mod line.
+///
+/// The fetch response describes tiers in one of two shapes: inline, as
+/// `explicitMods[i].mods[{tier: "P1", magnitudes: [{min, max}]}]`, or in
+/// `extended.mods.<section>[k]` referenced from `extended.hashes.<section>[i]`.
+/// Only a line produced by exactly one mod gets a tier (two mods adding to the same
+/// stat have no single tier). The range is oriented like the parsed (positive) value.
+fn mod_tier(item: &Value, section: &str, index: usize, m: &Value, template: &str) -> (Option<u32>, Option<(f64, f64)>) {
+    let inline: Vec<&Value> = m["mods"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    let infos: Vec<&Value> = if !inline.is_empty() {
+        inline
+    } else {
+        let ext = &item["extended"];
+        ext["hashes"][section][index][1]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|k| k.as_u64())
+            .filter_map(|k| ext["mods"][section].get(k as usize))
+            .collect()
+    };
+    let [info] = infos.as_slice() else {
+        return (None, None);
+    };
+    let tier = info["tier"]
+        .as_str()
+        .and_then(|t| t.trim_start_matches(|c: char| c.is_ascii_alphabetic()).parse().ok());
+    let num = |v: &Value| v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()));
+    let hash = m["hash"].as_str().map(|h| h.trim_start_matches("stat."));
+    let mags: Vec<(f64, f64)> = info["magnitudes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|g| match (g["hash"].as_str(), hash) {
+            (Some(a), Some(b)) => a.trim_start_matches("stat.") == b,
+            _ => true,
+        })
+        .filter_map(|g| {
+            let (a, b) = (num(&g["min"])?.abs(), num(&g["max"])?.abs());
+            Some(if a <= b { (a, b) } else { (b, a) })
+        })
+        .collect();
+    let range = match mags.as_slice() {
+        [a, b, ..] if template.contains("# to #") => Some(((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)),
+        [a, ..] => Some(*a),
+        [] => None,
+    };
+    (tier, range)
+}
+
+/// Trade API mod text markup: `[Physical]` → `Physical`, `[Critical|Critical Hit]` → `Critical Hit`.
+pub fn strip_markup(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let Some(close) = after.find(']') else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let inner = &after[..close];
+        out.push_str(inner.rsplit('|').next().unwrap_or(inner));
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn unix_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// `2026-12-17T09:30:05Z` → unix seconds.
+pub fn parse_iso_utc(s: &str) -> Option<i64> {
+    let s = s.trim().trim_end_matches('Z');
+    let (date, time) = s.split_once('T')?;
+    let mut d = date.split('-').map(|n| n.parse::<i64>().ok());
+    let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+    let mut t = time
+        .split(':')
+        .map(|n| n.split('.').next().and_then(|x| x.parse::<i64>().ok()));
+    let (hh, mm, ss) = (t.next()??, t.next()??, t.next().flatten().unwrap_or(0));
+    // Days from civil (Howard Hinnant).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (m + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hh * 3600 + mm * 60 + ss)
+}
+
+/// Builds rates (exalted per unit) from poe.ninja-style data: divine value of each
+/// currency id plus the exalted-per-divine rate. Unknown currencies get 0 (listings
+/// priced in them are skipped by the valuation).
+pub fn rates_from_divine_values(ex_per_div: f64, div_value: impl Fn(&str) -> Option<f64>) -> Option<Rates> {
+    if !(ex_per_div.is_finite() && ex_per_div > 0.0) {
+        return None;
+    }
+    let mut ex_per_unit = [0.0; 10];
+    for c in Currency::ALL {
+        ex_per_unit[c.index()] = match c {
+            Currency::Exalted => 1.0,
+            Currency::Divine => ex_per_div,
+            other => div_value(other.trade_id()).map_or(0.0, |d| d * ex_per_div),
+        };
+    }
+    Some(Rates {
+        ex_per_unit,
+        is_demo: false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::market::StatQuery;
+    use valtrix_poe_data::ModKind;
+
+    fn fixture(name: &str) -> String {
+        let path = format!("{}/../../tests/fixtures/trade/{name}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    fn query(item_stats: &[(&str, ModKind)]) -> SearchQuery {
+        SearchQuery {
+            base_type: None,
+            item_class: Some("Bows".into()),
+            item_level_min: Some(70),
+            corrupted: Some(false),
+            status: ListingStatus::InstantBuyout,
+            max_age_days: 14,
+            stats: vec![StatQuery {
+                template: "#% increased Physical Damage".into(),
+                kind: ModKind::Explicit,
+                min: Some(100.0),
+                max: None,
+            }],
+            groups: Vec::new(),
+            limit: 20,
+            rarity: Some(Rarity::Rare),
+            name: None,
+            item_stats: item_stats.iter().map(|(t, k)| ((*t).to_owned(), *k)).collect(),
+        }
+    }
+
+    #[test]
+    fn markup_is_stripped() {
+        assert_eq!(
+            strip_markup("Bow [Attack|Attacks] have +25% [Surpassing] chance"),
+            "Bow Attacks have +25% Surpassing chance"
+        );
+        assert_eq!(strip_markup("no markup"), "no markup");
+        assert_eq!(strip_markup("broken [tag"), "broken [tag");
+    }
+
+    #[test]
+    fn iso_time() {
+        assert_eq!(parse_iso_utc("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_iso_utc("2026-12-17T09:30:05Z"), Some(1_797_499_805));
+        assert_eq!(parse_iso_utc("garbage"), None);
+    }
+
+    #[test]
+    fn maintenance_page_is_recognised() {
+        assert!(is_maintenance_page("<html><title>Down For Maintenance</title></html>"));
+        assert!(!is_maintenance_page(r#"{"error":{"message":"maintenance"}}"#));
+        assert!(!is_maintenance_page("<html>Forbidden</html>"));
+    }
+
+    #[test]
+    fn search_body_uses_category_rarity_and_stat_ids() {
+        let q = query(&[]);
+        let v = api_query(&q);
+        assert_eq!(v["query"]["status"]["option"], "securable");
+        assert_eq!(v["sort"]["price"], "asc");
+        let tf = &v["query"]["filters"]["type_filters"]["filters"];
+        assert_eq!(tf["category"]["option"], "weapon.bow");
+        assert_eq!(tf["rarity"]["option"], "nonunique");
+        assert_eq!(tf["ilvl"]["min"], 70);
+        assert_eq!(
+            v["query"]["filters"]["misc_filters"]["filters"]["corrupted"]["option"],
+            "false"
+        );
+        let f = &v["query"]["stats"][0]["filters"][0];
+        assert!(f["id"].as_str().unwrap().starts_with("explicit.stat_"), "{f}");
+        assert_eq!(f["value"]["min"], 100.0);
+        assert!(v["query"].get("type").is_none());
+    }
+
+    #[test]
+    fn parses_live_fetch_fixture() {
+        let q = query(&[(
+            "Bow Attacks have +#% Surpassing chance to fire an additional Projectile",
+            ModKind::Explicit,
+        )]);
+        let map = StatMap::new(&q);
+        let now = parse_iso_utc("2026-12-17T14:30:00Z").unwrap();
+        let ls = parse_fetch(&fixture("fetch_bows.json"), &map, now).unwrap();
+        assert_eq!(ls.len(), 10);
+        let first = &ls[0];
+        assert_eq!(first.price.currency, Currency::Transmutation);
+        assert_eq!(first.price.amount, 1.0);
+        assert_eq!(first.base_type, "Artillery Bow");
+        assert_eq!(first.item_level, Some(47));
+        assert!(first.seller.contains('#'));
+        assert!(
+            (first.indexed_hours_ago - 5.0).abs() < 0.01,
+            "{}",
+            first.indexed_hours_ago
+        );
+        let s = first
+            .stat("Bow Attacks have +#% Surpassing chance to fire an additional Projectile")
+            .expect("mapped stat");
+        assert_eq!(s.value, 25.0);
+        assert_eq!(s.tier, Some(4));
+        assert_eq!(s.range, Some((25.0, 50.0)));
+        // The base implicit is not on the checked item: not an "extra" mod.
+        assert_eq!(first.stats.len(), 1, "{:?}", first.stats);
+    }
+
+    #[test]
+    fn tier_from_extended_mods() {
+        let item = json!({
+            "explicitMods": ["Adds 10 to 20 Physical Damage", "+80 to maximum Life"],
+            "extended": {
+                "mods": { "explicit": [
+                    { "name": "Glinting", "tier": "P3", "magnitudes": [
+                        { "hash": "explicit.stat_1", "min": 8, "max": 11 },
+                        { "hash": "explicit.stat_1", "min": 18, "max": 24 }
+                    ] },
+                    { "name": "Hale", "tier": "P5", "magnitudes": [{ "hash": "explicit.stat_2", "min": "70", "max": "84" }] },
+                    { "name": "Other", "tier": "P1", "magnitudes": [] }
+                ] },
+                "hashes": { "explicit": [["explicit.stat_1", [0]], ["explicit.stat_2", [1, 2]]] }
+            }
+        });
+        let adds = mod_tier(
+            &item,
+            "explicit",
+            0,
+            &item["explicitMods"][0],
+            "Adds # to # Physical Damage",
+        );
+        assert_eq!(adds, (Some(3), Some((13.0, 17.5))));
+        // Two mods feed the line: no single tier.
+        let life = mod_tier(&item, "explicit", 1, &item["explicitMods"][1], "+# to maximum Life");
+        assert_eq!(life, (None, None));
+    }
+
+    #[test]
+    fn count_groups_reach_the_search_body() {
+        let mut q = query(&[]);
+        q.groups.push(crate::market::StatGroup {
+            min_count: 2,
+            stats: [
+                "+# to maximum Life",
+                "+#% to Fire Resistance",
+                "+# to Unknown Gibberish",
+            ]
+            .iter()
+            .map(|t| StatQuery {
+                template: (*t).into(),
+                kind: ModKind::Explicit,
+                min: Some(10.0),
+                max: None,
+            })
+            .collect(),
+        });
+        let v = api_query(&q);
+        let groups = v["query"]["stats"].as_array().unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0]["type"], "and");
+        assert_eq!(groups[1]["type"], "count");
+        assert_eq!(groups[1]["value"]["min"], 2);
+        assert_eq!(groups[1]["filters"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn null_entries_are_skipped() {
+        let map = StatMap::new(&query(&[]));
+        let ls = parse_fetch(r#"{"result":[null]}"#, &map, 0).unwrap();
+        assert!(ls.is_empty());
+    }
+
+    #[test]
+    fn rates_from_ninja_values() {
+        let r = rates_from_divine_values(200.0, |id| match id {
+            "chaos" => Some(0.04),
+            "annul" => Some(0.2),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(r.rate(Currency::Exalted), 1.0);
+        assert_eq!(r.rate(Currency::Divine), 200.0);
+        assert!((r.rate(Currency::Chaos) - 8.0).abs() < 1e-9);
+        assert_eq!(r.rate(Currency::Mirror), 0.0);
+        assert!(!r.is_demo);
+        assert!(rates_from_divine_values(0.0, |_| None).is_none());
+    }
+}

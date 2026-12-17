@@ -1,0 +1,262 @@
+//! Price Checker home page in the hub window.
+
+use egui::{Align, Align2, CornerRadius, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+
+use crate::app::ValtrixApp;
+use crate::card::{class_label, confidence_text, forced_currency, format};
+use crate::i18n::{currency_name, fmt1};
+use crate::shared::lock;
+use crate::theme::*;
+use crate::widgets::*;
+
+impl ValtrixApp {
+    pub(crate) fn page_price_check(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        let ctx = ui.ctx().clone();
+        let hotkey = self.cfg.hotkeys.price_check.clone();
+
+        ui.label(sb(t.pc_title, 28.0).color(skin().text));
+        ui.horizontal(|ui| {
+            let parts: Vec<&str> = t.pc_subtitle_fmt.split("{}").collect();
+            ui.label(RichText::new(parts[0]).color(skin().text_dim));
+            kbd(ui, &hotkey);
+            if let Some(rest) = parts.get(1) {
+                ui.label(RichText::new(*rest).color(skin().text_dim));
+            }
+        });
+        ui.add_space(12.0);
+        segmented(
+            ui,
+            &mut self.pc_settings,
+            &[(false, t.pc_tab_overview), (true, t.pc_tab_settings)],
+        );
+        ui.add_space(14.0);
+        if self.pc_settings {
+            self.price_check_settings(ui);
+            return;
+        }
+        self.capturing_hotkey = false;
+
+        if self.cfg.price_check.demo_mode {
+            banner(ui, WARN, t.demo_banner_title, t.demo_banner_text);
+            ui.add_space(14.0);
+        }
+
+        // How it works.
+        ui.columns(3, |cols| {
+            let steps = [
+                ("1", t.step1_title, t.step1_text, None),
+                ("2", t.step2_title, t.step2_text, Some(hotkey.as_str())),
+                ("3", t.step3_title, t.step3_text, None),
+            ];
+            for (col, (n, title, text, key)) in cols.iter_mut().zip(steps) {
+                card(col, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        step_badge(ui, n);
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(sb(title, 14.0));
+                                if let Some(k) = key {
+                                    kbd(ui, k);
+                                }
+                            });
+                            ui.label(RichText::new(text).size(12.5).color(skin().text_dim));
+                        });
+                    });
+                });
+            }
+        });
+        ui.add_space(14.0);
+
+        ui.horizontal(|ui| {
+            if primary_button(ui, t.btn_check_clipboard).clicked() {
+                match valtrix_platform::capture::capture_item_text(
+                    valtrix_platform::capture::CopyKeys::None,
+                    std::time::Duration::from_millis(100),
+                    false,
+                ) {
+                    Ok(out) => self.check_text(&ctx, &out.text, None),
+                    Err(_) => self.toast(t.toast_clipboard_empty, WARN),
+                }
+            }
+            let has_item = lock(&self.shared).session.item.is_some();
+            ui.add_enabled_ui(has_item, |ui| {
+                if ghost_button(ui, t.btn_show_overlay).clicked() {
+                    let mut sh = lock(&self.shared);
+                    sh.overlay.open = true;
+                    ctx.request_repaint();
+                }
+            });
+        });
+        ui.add_space(20.0);
+
+        // Two equal columns with the same header structure (title + one-line hint),
+        // so their rows start at the same height.
+        let gap = 20.0;
+        let col_w = ((ui.available_width() - gap) / 2.0).floor();
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.vertical(|ui| {
+                ui.set_width(col_w);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                self.demo_items_column(ui);
+            });
+            ui.add_space(gap);
+            ui.vertical(|ui| {
+                ui.set_width(col_w);
+                ui.spacing_mut().item_spacing.x = 8.0;
+                self.history_column(ui);
+            });
+        });
+    }
+
+    fn demo_items_column(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        let ctx = ui.ctx().clone();
+        column_header(ui, t.demo_items_title, t.demo_items_hint);
+        let mut clicked = None;
+        for (i, d) in self.demo_items.iter().enumerate() {
+            let it = &d.item;
+            let mut sub = Vec::new();
+            if let Some(b) = it.base_type.as_deref().filter(|b| Some(*b) != it.name.as_deref()) {
+                sub.push(b.to_owned());
+            }
+            if let Some(c) = &it.item_class {
+                sub.push(class_label(&lock(&self.shared), c));
+            }
+            if let Some(l) = it.item_level {
+                sub.push(fmt1(t.chip_ilvl_fmt, l));
+            }
+            let resp = list_row(
+                ui,
+                rarity_color(it.rarity.as_ref()),
+                it.display_name(),
+                &sub.join(" · "),
+                |_| {},
+            );
+            if resp.clicked() {
+                clicked = Some(i);
+            }
+        }
+        if let Some(i) = clicked {
+            let text = self.demo_items[i].text;
+            self.check_text(&ctx, text, None);
+        }
+    }
+
+    fn history_column(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        let ctx = ui.ctx().clone();
+        column_header(ui, t.history_title, t.history_hint);
+        let history = lock(&self.shared).history.clone();
+        if history.is_empty() {
+            card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(RichText::new(t.history_empty).color(skin().text_faint));
+            });
+            return;
+        }
+        let forced = forced_currency(self.cfg.price_check.display_currency);
+        let rates = lock(&self.shared)
+            .session
+            .result
+            .as_ref()
+            .map(|r| r.rates)
+            .unwrap_or(valtrix_pricecheck::currency::Rates::DEMO);
+        let mut recheck = None;
+        for (i, h) in history.iter().enumerate() {
+            let mut sub = format::clock(h.time);
+            if let Some(b) = &h.base {
+                sub = format!("{b} · {sub}");
+            }
+            let resp = list_row(ui, rarity_color(h.rarity.as_ref()), &h.name, &sub, |ui| {
+                if let Some(c) = h.confidence {
+                    status_pill(ui, confidence_text(t, c), confidence_color(c));
+                }
+                if let Some(ex) = h.estimate_ex {
+                    let (a, cur) = price_parts(&rates, ex, forced);
+                    money(ui, &a, cur, 15.0, skin().text, None).on_hover_text(currency_name(t, cur));
+                }
+            });
+            if resp.clicked() {
+                recheck = Some(i);
+            }
+        }
+        if let Some(i) = recheck {
+            let text = history[i].text.clone();
+            self.check_text(&ctx, &text, None);
+        }
+    }
+}
+
+/// Column title with a single-line hint (truncated, full text on hover).
+fn column_header(ui: &mut Ui, title: &str, hint: &str) {
+    ui.label(sb(title, 16.0));
+    ui.add(egui::Label::new(RichText::new(hint).size(12.0).color(skin().text_faint)).truncate())
+        .on_hover_text(hint);
+    ui.add_space(6.0);
+}
+
+/// Numbered step marker: neon ring with the step number.
+fn step_badge(ui: &mut Ui, n: &str) {
+    let (rect, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+    let p = ui.painter();
+    glow(p, rect.shrink(4.0), 10, accent(), 0.4);
+    p.circle(
+        rect.center(),
+        13.0,
+        skin().bg1,
+        Stroke::new(1.5, accent().gamma_multiply(0.8)),
+    );
+    p.text(rect.center(), Align2::CENTER_CENTER, n, semibold(13.0), accent_hi());
+}
+
+/// Clickable list row: rarity dot, title, subtitle, optional right-side content.
+/// Hover lifts the row and lights its border.
+fn list_row(ui: &mut Ui, color: egui::Color32, title: &str, sub: &str, right: impl FnOnce(&mut Ui)) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 48.0), Sense::click());
+    let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+    let p = ui.painter();
+    if h > 0.0 {
+        glow(p, rect, R_MD, accent(), 0.25 * h);
+    }
+    p.rect(
+        rect,
+        CornerRadius::same(R_MD),
+        lerp_color(skin().bg2, skin().bg3, h),
+        Stroke::new(1.0, lerp_color(skin().border_soft, accent().gamma_multiply(0.45), h)),
+        StrokeKind::Inside,
+    );
+    let dot = pos2(rect.left() + 16.0, rect.center().y);
+    p.circle_filled(dot, 6.0, color.gamma_multiply(0.15));
+    p.circle_filled(dot, 3.0, color);
+    p.text(
+        pos2(rect.left() + 30.0, rect.top() + 16.0),
+        Align2::LEFT_CENTER,
+        title,
+        semibold(13.5),
+        color,
+    );
+    p.text(
+        pos2(rect.left() + 30.0, rect.top() + 33.0),
+        Align2::LEFT_CENTER,
+        sub,
+        egui::FontId::proportional(12.0),
+        skin().text_faint,
+    );
+    let inner = Rect::from_min_max(
+        pos2(rect.center().x, rect.top()),
+        pos2(rect.right() - 12.0, rect.bottom()),
+    );
+    // A child that does not advance the parent's cursor (the row is already allocated).
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(inner)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    right(&mut child);
+    ui.add_space(2.0);
+    resp
+}

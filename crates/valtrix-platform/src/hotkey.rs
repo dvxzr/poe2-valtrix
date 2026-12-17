@@ -1,0 +1,104 @@
+//! Global hotkeys via `RegisterHotKey` (global-hotkey crate).
+//!
+//! The manager must be created on the thread that runs the Win32 message loop
+//! (eframe's main thread, inside the app creator).
+
+use std::str::FromStr;
+
+use global_hotkey::hotkey::HotKey;
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+
+#[derive(Debug, thiserror::Error)]
+pub enum HotkeyError {
+    #[error("invalid hotkey \"{0}\"")]
+    Invalid(String),
+    #[error("hotkey \"{0}\" is reserved by the game")]
+    Reserved(String),
+    #[error("cannot register hotkey (already used by another program?): {0}")]
+    Register(String),
+    #[error("cannot create hotkey manager: {0}")]
+    Manager(String),
+}
+
+/// Combinations the game itself needs; registering them would break the game.
+const RESERVED: &[&str] = &[
+    "Ctrl+C",
+    "Ctrl+V",
+    "Ctrl+A",
+    "Ctrl+F",
+    "Ctrl+Enter",
+    "Ctrl+Alt+C",
+    "Enter",
+    "Escape",
+];
+
+pub fn parse_hotkey(spec: &str) -> Result<HotKey, HotkeyError> {
+    let normalized = spec.trim();
+    if RESERVED.iter().any(|r| r.eq_ignore_ascii_case(normalized)) {
+        return Err(HotkeyError::Reserved(normalized.to_owned()));
+    }
+    HotKey::from_str(normalized).map_err(|_| HotkeyError::Invalid(normalized.to_owned()))
+}
+
+pub struct HotkeyService {
+    manager: GlobalHotKeyManager,
+    price_check: Option<HotKey>,
+}
+
+impl HotkeyService {
+    pub fn new() -> Result<Self, HotkeyError> {
+        let manager = GlobalHotKeyManager::new().map_err(|e| HotkeyError::Manager(e.to_string()))?;
+        Ok(Self {
+            manager,
+            price_check: None,
+        })
+    }
+
+    /// Registers (or re-registers) the price check hotkey and returns its id.
+    pub fn set_price_check(&mut self, spec: &str) -> Result<u32, HotkeyError> {
+        let hotkey = parse_hotkey(spec)?;
+        if let Some(old) = self.price_check.take() {
+            let _ = self.manager.unregister(old);
+        }
+        self.manager
+            .register(hotkey)
+            .map_err(|e| HotkeyError::Register(e.to_string()))?;
+        self.price_check = Some(hotkey);
+        Ok(hotkey.id())
+    }
+
+    pub fn price_check_id(&self) -> Option<u32> {
+        self.price_check.map(|h| h.id())
+    }
+
+    /// Installs a handler called (on the message-loop thread) for every key press.
+    /// The handler must be cheap: forward to a channel and wake the UI.
+    pub fn set_handler(handler: impl Fn(u32) + Send + Sync + 'static) {
+        GlobalHotKeyEvent::set_event_handler(Some(move |e: GlobalHotKeyEvent| {
+            if e.state() == HotKeyState::Pressed {
+                handler(e.id());
+            }
+        }));
+    }
+}
+
+impl Drop for HotkeyService {
+    fn drop(&mut self) {
+        if let Some(h) = self.price_check.take() {
+            let _ = self.manager.unregister(h);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_default_and_rejects_reserved() {
+        assert!(parse_hotkey("Alt+E").is_ok());
+        assert!(parse_hotkey("Ctrl+Shift+D").is_ok());
+        assert!(matches!(parse_hotkey("Ctrl+C"), Err(HotkeyError::Reserved(_))));
+        assert!(matches!(parse_hotkey("Alt+"), Err(HotkeyError::Invalid(_))));
+    }
+}

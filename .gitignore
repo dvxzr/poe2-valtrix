@@ -1,0 +1,22 @@
+# Build output
+/target/
+
+# Local dev environment (machine-specific toolchain paths)
+/dev-env.sh
+
+# Portable-mode data next to the exe
+/portable.flag
+/data/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+
+# Private product spec (never commit)
+/SPEC.md
+
+# Python
+__pycache__/

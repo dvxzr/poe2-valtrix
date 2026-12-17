@@ -1,0 +1,84 @@
+# Release on a version tag: `git tag v0.2.0 && git push origin v0.2.0`.
+# Builds valtrix.exe (x86_64-pc-windows-msvc), packs
+#   valtrix-<version>-windows-x64.zip  (valtrix.exe, README.md, CHANGELOG.md, LICENSE, licenses/)
+#   valtrix-<version>-windows-x64.zip.sha256  (sha256sum format)
+# and publishes them as a GitHub Release with generated notes. The in-app updater
+# (crates/valtrix-update) looks for exactly these two asset names.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Check the tag against the workspace version
+        id: version
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $meta = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+          $version = ($meta.packages | Where-Object name -eq 'valtrix-app').version
+          if (-not $version) { throw "valtrix-app not found in cargo metadata" }
+          if ($tag -ne "v$version") {
+            throw "Tag $tag does not match the workspace version $version (Cargo.toml [workspace.package] version). Bump it or fix the tag."
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          Write-Host "Releasing $version"
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Build
+        run: cargo build -p valtrix-app --release --locked --target x86_64-pc-windows-msvc
+
+      - name: Package
+        id: package
+        run: |
+          $version = "${{ steps.version.outputs.version }}"
+          $name = "valtrix-$version-windows-x64.zip"
+          $stage = Join-Path $env:RUNNER_TEMP "valtrix-$version"
+          New-Item -ItemType Directory -Force "$stage/licenses" | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/valtrix.exe "$stage/valtrix.exe"
+          Copy-Item README.md, CHANGELOG.md, LICENSE $stage
+          # Third-party attribution for what is bundled in the exe.
+          Copy-Item crates/valtrix-app/assets/fonts/OFL.txt "$stage/licenses/Inter-OFL.txt"
+          Copy-Item crates/valtrix-app/assets/icons/SOURCE.txt "$stage/licenses/icons-SOURCE.txt"
+          Copy-Item crates/valtrix-app/assets/currency/SOURCE.txt "$stage/licenses/currency-SOURCE.txt"
+          Copy-Item tests/fixtures/items/ee2/LICENSE-EE2 "$stage/licenses/LICENSE-EE2.txt"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "$stage/*" -DestinationPath "dist/$name"
+          $hash = (Get-FileHash -Algorithm SHA256 "dist/$name").Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText("$PWD/dist/$name.sha256", "$hash  $name`n")
+          Get-ChildItem dist | Format-Table Name, Length
+          "zip=dist/$name" >> $env:GITHUB_OUTPUT
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $zip = "${{ steps.package.outputs.zip }}"
+          $ghArgs = @($tag, $zip, "$zip.sha256", "--title", "Valtrix ${{ steps.version.outputs.version }}", "--generate-notes", "--verify-tag")
+          # A version like 0.3.0-beta.1 is published as a pre-release (the in-app beta channel).
+          if ($tag.Contains('-')) { $ghArgs += "--prerelease" }
+          gh release create @ghArgs

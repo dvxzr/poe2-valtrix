@@ -1,0 +1,235 @@
+//! The item being crafted.
+
+use crate::data::{ModIdx, ModKind, data};
+use crate::rng::Rng;
+use crate::rules::rules;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Rarity {
+    Normal,
+    Magic,
+    Rare,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Side {
+    Prefix,
+    Suffix,
+}
+
+impl Side {
+    pub fn other(self) -> Self {
+        match self {
+            Self::Prefix => Self::Suffix,
+            Self::Suffix => Self::Prefix,
+        }
+    }
+}
+
+/// A modifier on the item: a known modifier with its rolled values, or a line the
+/// import could not map to the bundled data (kept as text).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RolledMod {
+    pub id: Option<ModIdx>,
+    /// Prefix / suffix (unknown for implicits and some unmapped lines).
+    pub side: Option<Side>,
+    /// One value per range of the modifier text.
+    pub values: Vec<f64>,
+    pub fractured: bool,
+    pub desecrated: bool,
+    /// Text of an unmapped modifier (as copied, numbers included).
+    pub unknown_text: Option<String>,
+}
+
+impl RolledMod {
+    /// A known modifier with freshly rolled values.
+    pub fn roll(id: ModIdx, rng: &mut Rng) -> Self {
+        let m = data().m(id);
+        Self {
+            id: Some(id),
+            side: m.kind.side(),
+            values: m.ranges().map(|(a, b, d)| rng.roll(a, b, d)).collect(),
+            fractured: false,
+            desecrated: m.is_desecrated(),
+            unknown_text: None,
+        }
+    }
+
+    pub fn unknown(text: String, side: Option<Side>) -> Self {
+        Self {
+            id: None,
+            side,
+            values: Vec::new(),
+            fractured: false,
+            desecrated: false,
+            unknown_text: Some(text),
+        }
+    }
+
+    /// Display text with the rolled values.
+    pub fn text(&self) -> String {
+        match self.id {
+            Some(id) => data().m(id).render(&self.values),
+            None => self.unknown_text.clone().unwrap_or_default(),
+        }
+    }
+
+    /// Required level of the modifier (unknown modifiers count as 0).
+    pub fn level(&self) -> u32 {
+        self.id.map_or(0, |i| data().m(i).level)
+    }
+
+    pub fn groups(&self) -> &'static [String] {
+        self.id.map_or(&[], |i| data().m(i).groups.as_slice())
+    }
+
+    /// Can be removed or changed by currency (fractured modifiers are locked).
+    pub fn removable(&self) -> bool {
+        !self.fractured
+    }
+
+    /// Where each value sits inside its range, 0 = lowest, 1 = highest.
+    pub fn roll_quality(&self) -> Option<f64> {
+        let m = data().m(self.id?);
+        let mut sum = 0.0;
+        let mut n = 0.0;
+        for ((a, b, _), v) in m.ranges().zip(&self.values) {
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            sum += if hi > lo {
+                ((v - lo) / (hi - lo)).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            n += 1.0;
+        }
+        (n > 0.0).then(|| sum / n)
+    }
+}
+
+/// The crafted item: base, item level, rarity and modifiers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CraftItem {
+    /// Index into [`crate::data::CraftData::bases`].
+    pub base: usize,
+    pub ilvl: u32,
+    pub rarity: Rarity,
+    pub implicits: Vec<RolledMod>,
+    /// Corruption enchantments.
+    pub enchants: Vec<RolledMod>,
+    /// Prefixes and suffixes (each with its `side`), in the order they were added.
+    pub affixes: Vec<RolledMod>,
+    pub corrupted: bool,
+    /// Rune sockets added by corruption (the base sockets are not modelled).
+    pub extra_sockets: u8,
+    /// Name of an imported Magic / Rare item.
+    pub name: Option<String>,
+}
+
+impl CraftItem {
+    /// A Normal base with rolled implicits.
+    pub fn new(base: usize, ilvl: u32, rng: &mut Rng) -> Self {
+        let b = &data().bases[base];
+        Self {
+            base,
+            ilvl: ilvl.clamp(1, 100),
+            rarity: Rarity::Normal,
+            implicits: b.implicits.iter().map(|&i| RolledMod::roll(i, rng)).collect(),
+            enchants: Vec::new(),
+            affixes: Vec::new(),
+            corrupted: false,
+            extra_sockets: 0,
+            name: None,
+        }
+    }
+
+    pub fn base_name(&self) -> &'static str {
+        &data().bases[self.base].name
+    }
+
+    pub fn class(&self) -> &'static str {
+        data().class_of(self.base)
+    }
+
+    /// Maximum (prefixes, suffixes) for the current rarity.
+    pub fn limits(&self) -> (usize, usize) {
+        limits_for(self.base, self.rarity)
+    }
+
+    pub fn count(&self, side: Side) -> usize {
+        self.affixes.iter().filter(|m| m.side == Some(side)).count()
+    }
+
+    pub fn open(&self, side: Side) -> usize {
+        let (p, s) = self.limits();
+        let max = if side == Side::Prefix { p } else { s };
+        max.saturating_sub(self.count(side))
+    }
+
+    pub fn of_side(&self, side: Side) -> impl Iterator<Item = &RolledMod> {
+        self.affixes.iter().filter(move |m| m.side == Some(side))
+    }
+
+    pub fn has_fractured(&self) -> bool {
+        self.affixes.iter().any(|m| m.fractured)
+    }
+
+    pub fn has_desecrated(&self) -> bool {
+        self.affixes.iter().any(|m| m.desecrated)
+    }
+
+    /// Groups taken by the item's modifiers.
+    pub fn taken_groups(&self) -> Vec<&'static str> {
+        self.affixes
+            .iter()
+            .flat_map(|m| m.groups().iter().map(String::as_str))
+            .collect()
+    }
+
+    pub fn group_taken(&self, id: ModIdx) -> bool {
+        let taken = self.taken_groups();
+        data().m(id).groups.iter().any(|g| taken.contains(&g.as_str()))
+    }
+
+    /// Display name: the imported name, else `<rarity> <base>`.
+    pub fn title(&self) -> String {
+        self.name.clone().unwrap_or_else(|| self.base_name().to_owned())
+    }
+}
+
+/// Affix limits of a base at a rarity (magic 1 + 1, rare 3 + 3, rare jewels 2 + 2).
+pub fn limits_for(base: usize, rarity: Rarity) -> (usize, usize) {
+    let l = &rules().limits;
+    let [p, s] = match rarity {
+        Rarity::Normal => [0, 0],
+        Rarity::Magic => l.magic,
+        Rarity::Rare if data().is_jewel(base) => l.rare_jewel,
+        Rarity::Rare => l.rare,
+    };
+    (p, s)
+}
+
+/// Kind of a known modifier, if any.
+pub fn kind_of(m: &RolledMod) -> Option<ModKind> {
+    m.id.map(|i| data().m(i).kind)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_base_rolls_implicits() {
+        let d = data();
+        let ring = d.base_by_name("Ruby Ring").unwrap();
+        let item = CraftItem::new(ring, 82, &mut Rng::new(3));
+        assert_eq!(item.rarity, Rarity::Normal);
+        assert_eq!(item.implicits.len(), 1);
+        let v = item.implicits[0].values[0];
+        assert!((20.0..=30.0).contains(&v), "{v}");
+        assert!(item.implicits[0].text().contains("Fire Resistance"));
+        assert_eq!(item.limits(), (0, 0));
+        assert_eq!(limits_for(ring, Rarity::Rare), (3, 3));
+        let jewel = d.base_by_name("Ruby").unwrap();
+        assert_eq!(limits_for(jewel, Rarity::Rare), (2, 2));
+    }
+}

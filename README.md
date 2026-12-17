@@ -1,1 +1,347 @@
-﻿# poe2-valtrix
+﻿<div align="center">
+
+# Valtrix
+
+**A fast, modular desktop companion for Path of Exile 2**
+
+Price checks in one keystroke · live economy · build library and comparison ·
+crafting simulator · trade history · play statistics
+
+[![CI](https://github.com/dvxzr/poe2-valtrix/actions/workflows/ci.yml/badge.svg)](https://github.com/dvxzr/poe2-valtrix/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/dvxzr/poe2-valtrix?sort=semver)](https://github.com/dvxzr/poe2-valtrix/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4)
+![Rust](https://img.shields.io/badge/rust-1.95%2B-orange)
+
+<img src="docs/screenshots/dashboard.png" alt="Valtrix dashboard" width="860">
+
+</div>
+
+> **Status: early access (0.1).** Everything below works, but valuation constants are
+> still hand-tuned and some log formats are only verified for the English client.
+> Screenshots show the built-in demo data.
+
+## Contents
+
+- [Features](#features)
+- [Account safety](#account-safety)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Languages and themes](#languages-and-themes)
+- [Data and privacy](#data-and-privacy)
+- [Building from source](#building-from-source)
+- [Known limitations](#known-limitations)
+- [Credits and third-party data](#credits-and-third-party-data)
+- [Disclaimer](#disclaimer) · [License](#license)
+
+## Features
+
+### Price Checker
+
+<img src="docs/screenshots/price-check.png" alt="Price check overlay" width="300" align="right">
+
+Hover an item in game and press **Alt+E** (configurable). An overlay shows:
+
+- **an estimated price range with a confidence level**, built from the official trade
+  site's listings of similar items, not just the cheapest one;
+- **tier-aware matching**: the item's key modifiers and their tiers drive the search,
+  and listings are ranked by how closely they match;
+- the listings it was based on, the filters it used (editable, with a re-search), and
+  a plain-language **"Why this price"** explanation;
+- weapon DPS, requirements, and links to the trade site, Wiki and PoE2DB.
+
+The overlay opens next to the cursor or in the middle of the screen, in a detailed or
+compact layout. It closes when you click outside it, press Esc or press the hotkey
+again.
+
+<br clear="right">
+
+### Dashboard
+
+The page Valtrix opens on gives you a calm overview:
+
+- today's play time, maps, deaths and level;
+- a 14-day play-time chart split by maps, campaign, town and other content, and a
+  breakdown of where your time went;
+- your character's levels over time, recent areas and the current zone;
+- the Divine ↔ Exalted rate and the week's biggest movers;
+- recent price checks and the week's trades.
+
+Play statistics come from the game's text log and are **opt-in**. With the log off,
+the dashboard still shows everything else.
+
+### Economy
+
+<img src="docs/screenshots/economy.png" alt="Economy" width="860">
+
+Currency Exchange prices from poe.ninja for 17 categories: currency, fragments, runes,
+omens, essences, soul cores and more. You get 7-day sparklines and volume, can filter
+by name, and can show values in divines, exalts, chaos or an adaptive unit. Data is
+cached and refreshed at most every 15 minutes.
+
+### Build
+
+<img src="docs/screenshots/build.png" alt="Build page" width="860">
+
+Import a **Path of Building (PoE 2)** code, a pobb.in or pastebin link, a build from
+your local Path of Building folder, a passive tree link or an in-game `.build` file.
+Everything you would see on a character screen is on one page:
+
+- **Paper doll** with weapon sets I / II and real item art. Click any item to open a
+  trade search for it.
+- **Character sheet**: life, ES, mana, spirit, defences, maximum hit taken and
+  resistances.
+- **Skills** with gem art, DPS, damage split and damage types, and the weapon set each
+  skill is enabled in.
+- **Passive tree** with allocated nodes, keystones and chosen attributes.
+
+#### Build library and comparison
+
+<img src="docs/screenshots/build-compare.png" alt="Build comparison" width="860">
+
+Save the builds you want to reach, with your own names and notes. Open a saved build
+on its own page, or compare any two builds:
+
+- an overall match score;
+- a prioritised checklist of next steps (missing supports, keystones, resistances,
+  gear upgrades);
+- key stats side by side with differences;
+- gear slot by slot, showing the mods you are missing;
+- skills gem by gem, with both builds' damage;
+- the passives to take or refund, highlighted on the tree.
+
+### Crafting
+
+<img src="docs/screenshots/crafting.png" alt="Crafting simulator" width="860">
+
+An offline crafting simulator and modifier database.
+
+- Start from a clean base or paste an item from the game.
+- Apply orbs, greater and perfect orbs, essences and omens, with full history,
+  undo / redo and a seeded RNG.
+- Unusable currency is dimmed with the reason. The cost of a craft is counted at
+  poe.ninja prices.
+- The database shows every base, implicit and modifier pool by item level, with tiers.
+
+> Mod weights are not public, so every chance shown assumes equal weights and is
+> labelled as an estimate.
+
+### Shop
+
+<img src="docs/screenshots/shop.png" alt="Shop: trade history" width="860">
+
+A trade history of what you sold and bought, with whom, for how much and when. It is
+read from the game's text log (opt-in):
+
+- trade-site whispers become entries;
+- a completed or cancelled trade window settles them;
+- merchant sales are recorded too.
+
+Totals are converted at today's poe.ninja rate. Every entry can be corrected or
+deleted, and **Start from scratch** clears the history.
+
+### Everything else
+
+- **Tray app.** Closing the window keeps Valtrix in the tray, and the hotkey keeps
+  working. Only one instance runs at a time.
+- **Updates.** Settings → Updates checks GitHub Releases and installs a new version in
+  one click.
+- **Eight interface languages and eight themes** (see below).
+
+## Account safety
+
+Valtrix is designed to stay within Grinding Gear Games'
+[third-party tool policy](https://www.pathofexile.com/developer/docs#policy).
+
+| | |
+|---|---|
+| **Game client** | No memory reading, no packet inspection, no injection, no input automation. One copy key combination per hotkey press, sent only while the PoE 2 window is in the foreground, and one clipboard read per press. |
+| **Game files** | Only the text log `Client.txt`, only when you turn it on (**Settings → Game log**, off by default). It is opened read-only with shared access, never written or locked. |
+| **Account** | No login, no `POESESSID`, no cookies. Nothing to steal, nothing to leak. |
+| **Trade site** | Anonymous searches with an identifiable User-Agent. Valtrix follows GGG's `X-Rate-Limit-*` headers with headroom and waits out a 429 instead of retrying in a loop. Identical searches are reused for 3 minutes, and refused requests are reported, never bypassed. |
+| **Other services** | poe.ninja's public economy API (cached for 15 minutes), pobb.in and pastebin only when you import a link, and GitHub Releases for update checks. Valtrix never calls poe.ninja's character or build endpoints. |
+
+## Installation
+
+1. Download `valtrix-<version>-windows-x64.zip` from the
+   [latest release](https://github.com/dvxzr/poe2-valtrix/releases/latest).
+2. Unzip it anywhere and run `valtrix.exe`. No installer and no admin rights are
+   needed.
+3. Windows SmartScreen may warn about an unsigned app: choose **More info → Run
+   anyway**. You can verify the download against the `.sha256` file published with the
+   release.
+
+**Portable mode.** Create an empty `portable.flag` file next to `valtrix.exe`, and
+settings and data will be stored in that folder instead of your user profile.
+
+### Updating
+
+Valtrix checks GitHub Releases at most once a day (**Check for updates on startup**,
+on by default) and marks **Settings** with a dot when an update is available.
+**Settings → Updates → Update** downloads the new version and verifies its size and
+SHA-256. **Restart and update** then swaps the executable and restarts. If anything
+fails, the previous version is restored. Nothing is downloaded or installed without
+your click.
+
+Self-update needs a folder you can write to, so keep Valtrix out of `Program Files`.
+**Include beta versions** opts into pre-releases.
+
+## Usage
+
+| Action | How |
+|---|---|
+| Price-check an item | Hover it in game and press **Alt+E** |
+| Close the overlay | Click outside it, press **Esc** or press **Alt+E** again |
+| Pin the overlay | Use the pin button in its header |
+| Import a build | **Build → Add build**, or paste a code with **Ctrl+V** |
+| Enable play statistics and trade history | **Settings → Game log → Read the game log** |
+| Change league, hotkey or overlay | **Price Checker → Settings** |
+| Clear cache or history | **Settings → Data** (game files and your build library are never touched) |
+
+## Languages and themes
+
+<img src="docs/screenshots/theme-nord.png" alt="Nord theme" width="860">
+
+**Interface languages:** English, Russian, Ukrainian, German, French, Spanish,
+Portuguese (Brazil) and Polish.
+
+- Item parsing supports the **English and Russian** game clients.
+- With Russian selected, stats, currency names and the trade site are Russian too.
+- Every other interface language uses English game data and `www.pathofexile.com`.
+
+**Themes:**
+
+- neon: Valtrix, Abyss, Forge, Venom;
+- calm: Graphite, Midnight, Nord, Exile.
+
+Neon themes have adjustable glow colours and intensity.
+
+## Data and privacy
+
+Nothing is sent anywhere except the requests listed under
+[Account safety](#account-safety). There is no telemetry. Everything Valtrix stores
+stays on your PC:
+
+| What | Where (`%LOCALAPPDATA%\Valtrix\data`, or `.\data` in portable mode) |
+|---|---|
+| Settings | `%APPDATA%\Valtrix\config\config.toml` |
+| Build library | `build-library.json` |
+| Price-check history (last 2000) | `price-checks.tsv` |
+| Trade history and log position | `shop\history.json` |
+| Play statistics (daily totals, recent areas) | `cache\activity.json` |
+| poe.ninja data and icons | `cache\ninja`, `cache\ninja-icons` |
+| Valtrix's own log | `logs\` |
+
+## Building from source
+
+You need Windows 10/11 and Rust **1.95+** (MSVC or GNU toolchain; with GNU, a
+MinGW-w64 toolchain such as WinLibs must be on `PATH`).
+
+```sh
+git clone https://github.com/dvxzr/poe2-valtrix.git
+cd poe2-valtrix
+cargo run -p valtrix-app --release
+cargo test --workspace
+```
+
+<details>
+<summary><b>Workspace layout</b></summary>
+
+| Crate | Purpose |
+|---|---|
+| `valtrix-app` | egui / eframe hub window, overlay, tray and all pages |
+| `valtrix-core` | Config (TOML), paths, logging, feature registry |
+| `valtrix-platform` | Windows: global hotkey, clipboard capture, foreground window, single instance |
+| `valtrix-poe-data` | Item text parser (Ctrl+C / Ctrl+Alt+C), bundled trade-site stat data |
+| `valtrix-pricecheck` | Filters, trade-site client with rate limiting, similarity, valuation, demo market |
+| `valtrix-economy` | poe.ninja exchange data and icons, disk cache, background fetch |
+| `valtrix-build` | Build import (PoB codes / XML, links, local builds, tree links, `.build`), character model, library, comparison, damage types |
+| `valtrix-craft` | Crafting data, eligibility, equal-weight odds, seeded simulation, item import |
+| `valtrix-clientlog` | Read-only `Client.txt` access: path detection, incremental tailing, line parsing |
+| `valtrix-activity` | Play statistics from the log: areas, levels, deaths, sessions |
+| `valtrix-shop` | Trade history: whisper parsing, trade matching, store |
+| `valtrix-update` | GitHub Releases check, download, verified self-update |
+
+</details>
+
+<details>
+<summary><b>Developer screenshots</b></summary>
+
+Valtrix can render any page into PNGs without the game, using offline demo data:
+
+```sh
+VALTRIX_DEV_SHOT=shots VALTRIX_DEV_PAGE=dashboard cargo run -p valtrix-app
+```
+
+Options:
+
+- `VALTRIX_DEV_PAGE=dashboard|economy|build|craft|shop|settings|pc-settings|about|logs`
+- `VALTRIX_DEV_BUILD=pob|compare|view|pair|library|…`
+- `VALTRIX_DEV_TAB=…` (section or sub-tab)
+- `VALTRIX_DEV_THEME=valtrix|abyss|forge|venom|graphite|midnight|nord|exile`
+- `VALTRIX_DEV_LANG=en|ru|uk|de|fr|es|pt_br|pl`
+- `VALTRIX_DEV_TALL=1`, `VALTRIX_DEV_WIDTH=<px>`, `VALTRIX_DEV_ITEM=<n>`,
+  `VALTRIX_DEV_OPEN=1`, `VALTRIX_DEV_LOG=off`
+- `VALTRIX_DEV_UPDATE=available|downloading|ready|error|uptodate|checking` (fake release)
+
+`crates/valtrix-app/src/devshot.rs` lists them all. Screenshots use your normal
+config, so use portable mode (`portable.flag` next to a copied exe) for clean shots.
+
+</details>
+
+<details>
+<summary><b>Releasing</b></summary>
+
+1. Bump `version` in the workspace `Cargo.toml` and add a `CHANGELOG.md` entry.
+2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+3. The release workflow checks that the tag matches the crate version, builds
+   `valtrix-<version>-windows-x64.zip` and its `.sha256`, and publishes the GitHub
+   Release. Installed copies will offer the update.
+
+</details>
+
+## Known limitations
+
+- **Valuation** is hand-tuned and not yet calibrated on recorded market data. Treat
+  estimates as guidance.
+- **Shop**:
+  - instant buyouts ("Travel to Hideout") and merchant sales leave no item or price in
+    the log, so you can fill them in by hand;
+  - only English and Russian whisper formats are parsed.
+- **Log formats** for non-English game clients (level-ups, deaths, trade lines) are
+  unverified.
+- **Crafting** odds assume equal modifier weights. Desecration, runes, soul cores and
+  some omens are not simulated yet.
+- **Build**:
+  - Path of Building exports per-element damage only as types, not amounts;
+  - cluster jewels and jewel radii are not drawn on the tree;
+  - there is no comparison with meta builds, because poe.ninja's build data is not
+    open to third parties.
+- **Not yet available:** start with Windows, and click-through overlay window styles.
+
+## Credits and third-party data
+
+Valtrix is written by **Artem Stasiuk**. It builds on the work of the community:
+
+- [Path of Building Community (PoE 2)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2):
+  gem and passive tree data, passive tree sprites and the essence table (MIT).
+- [RePoE fork](https://github.com/repoe-fork/poe2): bases, modifiers and item art
+  exports (MIT). The game data and art inside are © Grinding Gear Games.
+- [poe.ninja](https://poe.ninja): economy data via its public API.
+- [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2): item text fixtures
+  used in tests (MIT, see `tests/fixtures/items/ee2/LICENSE-EE2`). Its client strings
+  were a reference for log formats.
+- [Inter](https://rsms.me/inter/) font (SIL OFL 1.1, `crates/valtrix-app/assets/fonts/OFL.txt`).
+- Item, gem and currency art is © Grinding Gear Games, bundled in downscaled form for
+  display only (see the `SOURCE.txt` files in `crates/valtrix-app/assets/`). It will be
+  removed on request.
+
+## Disclaimer
+
+Valtrix is a fan-made tool. It is not affiliated with or endorsed by Grinding Gear
+Games. Path of Exile is a trademark of Grinding Gear Games.
+
+## License
+
+[MIT](LICENSE) © 2026 Artem Stasiuk. Bundled third-party data and art keep their own
+licenses (see above).

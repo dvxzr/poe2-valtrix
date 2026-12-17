@@ -1,0 +1,434 @@
+//! Build page strings (ru / en here, other languages in `strings/`), kept next to the page. Format strings use `{}`
+//! placeholders filled with `fmt1` / `fmt2`.
+
+use valtrix_core::config::Language;
+
+macro_rules! strings {
+    ($($name:ident: $ru:expr, $en:expr;)*) => {
+        pub struct Bt {
+            $(pub $name: &'static str,)*
+        }
+        pub static RU: Bt = Bt { $($name: $ru,)* };
+        pub static EN: Bt = Bt { $($name: $en,)* };
+    };
+}
+
+// Other languages: `strings/<code>.rs`, `Bt { …, ..EN }` (a missing field falls back to English).
+mod de;
+mod es;
+mod fr;
+mod pl;
+mod pt_br;
+mod uk;
+
+pub fn bt(lang: Language) -> &'static Bt {
+    match lang {
+        Language::Ru => &RU,
+        Language::En => &EN,
+        Language::Uk => &uk::BT,
+        Language::De => &de::BT,
+        Language::Fr => &fr::BT,
+        Language::Es => &es::BT,
+        Language::PtBr => &pt_br::BT,
+        Language::Pl => &pl::BT,
+    }
+}
+
+strings! {
+    page_subtitle: "Ваш персонаж из Path of Building: характеристики, умения, предметы и дерево пассивок",
+        "Your character from Path of Building: stats, skills, items and the passive tree";
+    data_note: "Числа посчитаны Path of Building. Данные о камнях и дереве — из Path of Building (PoE 2), MIT; игровые данные © Grinding Gear Games.",
+        "Numbers are computed by Path of Building. Gem and tree data from Path of Building (PoE 2), MIT; game data © Grinding Gear Games.";
+
+    // Header
+    active_character: "Активный персонаж", "Active character";
+    viewing_other: "Просмотр другого билда", "Viewing another build";
+    temporary: "временно", "temporary";
+    back_to_mine: "К моему персонажу", "Back to my character";
+    load_other: "Открыть другой билд", "Load other build";
+    change_character: "Сменить персонажа", "Change character";
+    refresh_file_tip: "Перечитать файл билда, который сохранил Path of Building. Переимпортируйте персонажа в PoB и нажмите здесь.",
+        "Read the build file Path of Building saved again. Re-import the character in PoB, then click here.";
+    refresh_none_tip: "Этот билд вставлен кодом — обновлять неоткуда. Выберите билд Path of Building на этом ПК, чтобы обновлять одним кликом.",
+        "This build was pasted as a code, so there is nothing to refresh from. Pick a Path of Building build on this PC to refresh in one click.";
+    updated_now: "обновлено только что", "updated just now";
+    updated_fmt: "обновлено {} назад", "updated {} ago";
+    minutes_fmt: "{} мин", "{} min";
+    hours_fmt: "{} ч", "{} h";
+    days_fmt: "{} дн.", "{} d";
+    src_code: "код Path of Building", "Path of Building code";
+    src_local: "Path of Building на этом ПК", "Path of Building on this PC";
+    src_tree: "ссылка на дерево", "tree link";
+    src_planner: "файл Build Planner", "Build Planner file";
+    n_skill_groups_fmt: "групп умений: {}", "{} skill groups";
+    n_items_fmt: "предметов: {}", "{} items";
+    n_notables_fmt: "значимых пассивок: {}", "{} notable passives";
+    n_keystones_fmt: "ключевых: {}", "{} keystones";
+    n_passives_fmt: "пассивок: {}", "{} passives";
+    n_skill_group_one: "групп умений: {}", "{} skill group";
+    n_item_one: "предметов: {}", "{} item";
+    n_notable_one: "значимых пассивок: {}", "{} notable passive";
+    n_keystone_one: "ключевых: {}", "{} keystone";
+
+    // Load card
+    load_title_first: "Загрузить билд", "Load a build";
+    load_title_mine: "Сменить моего персонажа", "Change my character";
+    load_title_other: "Открыть другой билд", "Load another build";
+    load_intro_first: "Выберите билд, сохранённый в Path of Building на этом ПК, или вставьте код / ссылку. Он станет вашим персонажем и откроется при следующем запуске.",
+        "Pick a build Path of Building saved on this PC, or paste a code / link. It becomes your character and opens again next time.";
+    load_intro_mine: "Выбранный билд заменит вашего сохранённого персонажа.",
+        "The build you pick replaces your saved character.";
+    load_intro_other: "Здесь можно изучить любой билд — ваш сохранённый персонаж не заменится, вернуться к нему можно одной кнопкой.",
+        "Study any build here without replacing your saved character; one click takes you back to it.";
+    hide: "Скрыть", "Hide";
+    tab_local: "Path of Building", "Path of Building";
+    tab_code: "Код или ссылка", "Code or link";
+    open_as: "Открыть как", "Open as";
+    mode_view: "Просмотр", "Just view";
+    mode_mine: "Мой персонаж", "My character";
+    mode_tip: "«Мой персонаж» сохраняется и открывается при запуске; «Просмотр» — временно, ваш персонаж не меняется.",
+        "\"My character\" is saved and opens on start; \"Just view\" is temporary and keeps your character.";
+    local_title: "Ваши билды Path of Building", "Your Path of Building builds";
+    local_hint: "Берутся прямо из Path of Building на этом ПК — ничего вставлять не нужно. Переимпортируйте персонажа в PoB и нажмите «Обновить».",
+        "Loaded directly from Path of Building on this PC, nothing to paste. Re-import the character in PoB and click Refresh.";
+    local_refresh_tip: "Перечитать папку и выбранный билд", "Read the folder and the selected build again";
+    change_folder: "Другая папка", "Change folder";
+    folder_hint: "Папка с билдами Path of Building (PoE 2)", "Path of Building (PoE 2) builds folder";
+    use_folder: "Использовать", "Use";
+    default_folder: "По умолчанию", "Default";
+    local_error_fmt: "Папка не читается: {}. Укажите папку билдов Path of Building (PoE 2) через «Другая папка».",
+        "Can't read the folder: {}. Point to your Path of Building (PoE 2) builds folder with Change folder.";
+    local_empty: "В папке нет билдов. Сохраните билд в Path of Building или укажите другую папку.",
+        "No builds in this folder. Save a build in Path of Building or choose another folder.";
+    modified_fmt: "изменён {} назад", "modified {} ago";
+    shown_now: "открыт", "shown";
+    code_title: "Импорт по коду или ссылке", "Import by code or link";
+    code_help: "Код Path of Building, ссылка pobb.in / pastebin или ссылка на дерево пассивок (…/passive-skill-tree/AAAA…). Всё расшифровывается на этом ПК; скачивается только ссылка pobb.in / pastebin.",
+        "A Path of Building code, a pobb.in / pastebin link or a passive tree link (…/passive-skill-tree/AAAA…). Everything is decoded on this PC; only a pobb.in / pastebin link is downloaded.";
+    drop_title: "Перетащите сюда файл .build или .xml", "Drop a .build or .xml file here";
+    drop_hint: "Файл Build Planner из игры (Documents\\My Games\\Path of Exile 2) или билд Path of Building",
+        "An in-game Build Planner file (Documents\\My Games\\Path of Exile 2) or a Path of Building build";
+    ninja_hint: "Откроет персонажа на poe.ninja в браузере; нажмите там Path of Building › Copy — Valtrix сам подхватит код из буфера обмена.",
+        "Opens the character on poe.ninja in your browser; click Path of Building › Copy there and Valtrix picks the code up from the clipboard.";
+    copy_code_flow: "Открыть и ждать код", "Open and wait for code";
+    err_file_fmt: "Файл не прочитан: {}", "Couldn't read the file: {}";
+
+    // Sections
+    tree_title: "Дерево пассивок", "Passive tree";
+    skills_title: "Умения", "Skills";
+
+    // Character sheet
+    sheet_title: "Лист персонажа", "Character sheet";
+    no_stats: "В этом билде нет рассчитанных характеристик.", "This build has no computed stats.";
+    all_stats: "Все рассчитанные характеристики", "All computed stats";
+    grp_pool: "Здоровье и резервы", "Life & reserves";
+    grp_defence: "Защита", "Defence";
+    grp_max_hit: "Макс. принимаемый удар", "Max hit taken";
+    grp_res: "Сопротивления", "Resistances";
+    grp_attr: "Атрибуты", "Attributes";
+    grp_offence: "Атака", "Offence";
+    grp_recovery: "Восстановление", "Recovery";
+    life: "Здоровье", "Life";
+    energy_shield: "Энергощит", "Energy shield";
+    mana: "Мана", "Mana";
+    spirit: "Дух", "Spirit";
+    ward: "Барьер", "Ward";
+    ehp: "Эффективное здоровье", "Effective HP";
+    armour: "Броня", "Armour";
+    evasion: "Уклонение", "Evasion";
+    block: "Блок", "Block";
+    deflect: "Отклонение", "Deflect";
+    move_speed: "Скорость передвижения", "Movement speed";
+    physical: "Физический", "Physical";
+    fire: "Огонь", "Fire";
+    cold: "Холод", "Cold";
+    lightning: "Молния", "Lightning";
+    chaos: "Хаос", "Chaos";
+    strength: "Сила", "Strength";
+    dexterity: "Ловкость", "Dexterity";
+    intelligence: "Интеллект", "Intelligence";
+    dps: "Общий DPS", "Combined DPS";
+    dot_dps: "Урон со временем", "Damage over time";
+    speed: "Скорость умения", "Skill speed";
+    crit_chance: "Шанс крит. удара", "Crit chance";
+    crit_multi: "Множитель крита", "Crit multiplier";
+    hit_chance: "Шанс попадания", "Hit chance";
+    life_regen: "Регенерация здоровья", "Life regeneration";
+    mana_regen: "Регенерация маны", "Mana regeneration";
+    es_regen: "Восстановление щита", "ES recharge / regen";
+    power_charges: "Макс. зарядов энергии", "Max power charges";
+    frenzy_charges: "Макс. зарядов ярости", "Max frenzy charges";
+    endurance_charges: "Макс. зарядов выносливости", "Max endurance charges";
+    free_fmt: "{} свободно", "{} free";
+    phys_reduction_fmt: "−{}% физ.", "−{}% phys";
+    evade_fmt: "{}% уклон.", "{}% evade";
+    overcap_fmt: "+{} сверх", "+{} over cap";
+    req_fmt: "нужно {}", "req. {}";
+    per_sec_fmt: "{}/с", "{}/s";
+
+    // Items
+    weapon_set: "Комплект оружия", "Weapon set";
+    slot_empty: "Пустой слот", "Empty slot";
+    trade_hint: "Нажмите, чтобы найти на трейде", "Click to search on trade";
+    trade_league_fmt: "Официальный трейд, лига {}", "Official trade site, {} league";
+    weapon_set_only_fmt: "Только комплект {}", "Weapon set {} only";
+    flasks_charms: "Флаконы и обереги", "Flasks & charms";
+    no_mods: "Без модификаторов", "No modifiers";
+    requires_level_fmt: "Требуется уровень {}", "Requires level {}";
+    slot_weapon: "Оружие", "Weapon";
+    slot_offhand: "Левая рука", "Off hand";
+    slot_weapon_swap: "Оружие II", "Weapon II";
+    slot_offhand_swap: "Левая рука II", "Off hand II";
+    slot_helmet: "Шлем", "Helmet";
+    slot_body: "Нательная броня", "Body armour";
+    slot_gloves: "Перчатки", "Gloves";
+    slot_boots: "Обувь", "Boots";
+    slot_belt: "Пояс", "Belt";
+    slot_amulet: "Амулет", "Amulet";
+    slot_ring: "Кольцо", "Ring";
+    slot_flask: "Флакон", "Flask";
+    slot_charm: "Оберег", "Charm";
+    slot_jewel: "Самоцвет", "Jewel";
+
+    // Skills
+    no_skills: "В этом билде нет умений.", "This build has no skills.";
+    supports: "Поддержки", "Supports";
+    main_skill: "основное", "main skill";
+    dmg_hit: "Удары", "Hits";
+    dmg_dot: "Урон со временем", "Damage over time";
+    dmg_ignite: "Поджог", "Ignite";
+    dmg_bleed: "Кровотечение", "Bleed";
+    dmg_poison: "Отравление", "Poison";
+    dmg_other: "Прочее", "Other";
+    avg_hit_fmt: "средний удар {}", "average hit {}";
+    uses_fmt: "{} в секунду", "{} per second";
+    crit_fmt: "крит {}%", "crit {}%";
+    dmg_note_main: "Основное умение в Path of Building. PoB не экспортирует разбивку по стихиям — показаны удары и урон со временем.",
+        "Main skill in Path of Building. PoB doesn't export a per-element split, so the parts shown are hits and damage over time.";
+    dmg_note_full: "Full DPS из Path of Building; разбивка урона экспортируется только для основного умения.",
+        "Full DPS from Path of Building; the damage split is exported for the main skill only.";
+    dmg_note_ninja: "Урон, посчитанный poe.ninja: удары и урон со временем.",
+        "Damage computed by poe.ninja: hits and damage over time.";
+    req_level_fmt: "треб. ур. {}", "req. lvl {}";
+    spirit_cost_fmt: "{} духа", "{} spirit";
+    from_slot_fmt: "из предмета: {}", "from {}";
+    gem_level: "Уровень", "Level";
+    gem_quality: "Качество", "Quality";
+    gem_req: "Требуется уровень", "Requires level";
+    gem_spirit: "Резерв духа", "Spirit reserved";
+    gem_weapons: "Оружие", "Weapons";
+    gem_unknown: "Камня нет во встроенных данных (новый или переименованный).",
+        "This gem is not in the bundled data (new or renamed).";
+
+    // Passive tree
+    tree_none: "В этом билде нет дерева пассивок.", "This build has no passive tree.";
+    tree_controls: "колесо — масштаб, перетаскивание — сдвиг", "wheel to zoom, drag to move";
+    fit: "Вписать", "Fit";
+    points_fmt: "очков: {} + {} возвышения", "{} points + {} ascendancy";
+    tree_version_note_fmt: "Встроенное дерево — версии {}, билд сделан для {}: часть узлов могла измениться.",
+        "Bundled tree is version {}, the build was made for {}: some nodes may differ.";
+    tree_unknown_fmt: "Неизвестных узлов: {}.", "{} unknown nodes.";
+    notables: "Значимые пассивки", "Notable passives";
+    keystones: "Ключевые пассивки", "Keystones";
+    ascendancy: "Возвышение", "Ascendancy";
+    asc_points_fmt: "очков: {}", "{} points";
+    none_allocated: "Не выбрано", "None allocated";
+    allocated: "взято", "allocated";
+    kind_keystone: "Ключевое умение", "Keystone";
+    kind_notable: "Значимое умение", "Notable";
+    kind_socket: "Гнездо самоцвета", "Jewel socket";
+    kind_start: "Начало", "Start";
+    kind_attribute: "Атрибут", "Attribute";
+    kind_small: "Малое умение", "Small passive";
+    attrs_chosen: "Выбранные атрибуты:", "Attributes chosen:";
+    str_short: "Сил", "Str";
+    dex_short: "Лов", "Dex";
+    int_short: "Инт", "Int";
+    attrs_unassigned_fmt: "+{} не выбрано", "+{} unassigned";
+    attr_chosen_fmt: "Выбрано: {}", "Chosen: {}";
+    // Build library
+    lib_title: "Библиотека билдов", "Build library";
+    lib_hint: "Сохраните билды, к которым хотите прийти, и сравнивайте их со своим.",
+        "Save the builds you want to work toward and compare them with yours.";
+    my_build: "Мой билд", "My build";
+    my_build_none: "Ещё не выбран", "Not chosen yet";
+    my_build_pick: "Нажмите, чтобы выбрать", "Click to choose it";
+    my_build_tip: "Ваш билд: с ним сравниваются билды из библиотеки. Нажмите, чтобы открыть его.",
+        "Your build: library builds are compared with it. Click to open it.";
+    mine_badge: "МОЙ", "MINE";
+    add_build: "Добавить билд", "Add build";
+    add_build_hint: "Код PoB, pobb.in или pastebin", "PoB code, pobb.in or pastebin";
+    add_title: "Добавить билд в библиотеку", "Add a build to the library";
+    add_code_hint: "Вставьте код Path of Building или ссылку pobb.in / pastebin (Ctrl+V)",
+        "Paste a Path of Building code or a pobb.in / pastebin link (Ctrl+V)";
+    name_label: "Название", "Name";
+    note_label: "Заметка", "Note";
+    note_hint: "Необязательно: откуда билд, на что смотреть", "Optional: where it's from, what to watch";
+    add_save: "Добавить в библиотеку", "Add to library";
+    reading: "Читаю билд…", "Reading the build…";
+    downloading: "Скачиваю по ссылке…", "Downloading the link…";
+    add_not_build: "Это не код и не ссылка на билд.", "That's not a build code or link.";
+    edit_title: "Билд из библиотеки", "Saved build";
+    save: "Сохранить", "Save";
+    cancel: "Отмена", "Cancel";
+    delete: "Удалить", "Delete";
+    use_as_mine: "Сделать моим билдом", "Use as my build";
+    use_as_mine_tip: "Этот билд станет вашим: с ним будут сравниваться остальные.",
+        "This build becomes yours; the others are compared with it.";
+    open_alone: "Открыть отдельно", "Open on its own";
+    added_now: "добавлен только что", "added just now";
+    added_fmt: "добавлен {} назад", "added {} ago";
+    removed_fmt: "«{}» удалён из библиотеки.", "“{}” removed from the library.";
+    undo: "Вернуть", "Undo";
+    edit_tip: "Переименовать, заметка, действия", "Rename, note, actions";
+    delete_tip: "Удалить из библиотеки", "Remove from the library";
+    compare_tip: "Сравнить с моим билдом", "Compare with my build";
+    lib_empty: "Здесь появятся сохранённые билды. Добавьте код билда, к которому хотите прийти.",
+        "Saved builds appear here. Add the code of a build you want to work toward.";
+    parse_failed_fmt: "Билд не читается: {}", "Can't read this build: {}";
+
+    // Comparison
+    cmp_yours: "Ваш билд", "Your build";
+    cmp_target: "Цель", "Target";
+    cmp_match: "совпадение", "match";
+    cmp_skills: "Умения", "Skills";
+    cmp_tree: "Пассивки", "Passives";
+    cmp_gear: "Снаряжение", "Gear";
+    cmp_stats: "Показатели", "Stats";
+    cmp_no_mine_title: "Сначала выберите свой билд", "Choose your build first";
+    cmp_no_mine: "Сравнение показывает, как приблизить ваш билд к выбранному. Выберите свой билд из Path of Building на этом ПК или отметьте билд из библиотеки как свой.",
+        "The comparison shows how to bring your build closer to this one. Pick your build from Path of Building on this PC, or mark a library build as yours.";
+    cmp_pick_mine: "Выбрать мой билд", "Choose my build";
+    cmp_class_diff_fmt: "Другой класс ({} › {}): дерево пассивок и возвышение напрямую не перенести.",
+        "Different class ({} › {}): the passive tree and ascendancy don't carry over directly.";
+    cmp_note: "Совпадение — оценка по камням, пассивкам, модам предметов и показателям Path of Building, а не игровая величина.",
+        "The match is an estimate from gems, passives, item mods and Path of Building's numbers, not a game value.";
+    steps_title: "Следующие шаги", "Next steps";
+    steps_done_fmt: "выполнено {} из {}", "{} of {} done";
+    steps_show_all_fmt: "Показать все ({})", "Show all ({})";
+    steps_show_less: "Свернуть", "Show less";
+    steps_none: "Шагов нет — ваш билд уже совпадает с целью.", "Nothing to do: your build already matches the target.";
+    steps_tip: "Отметьте шаг, когда сделаете его. Отметки сохраняются для этого билда.",
+        "Tick a step off once it's done. Ticks are kept for this build.";
+    prio_high: "важно", "high";
+    prio_medium: "средне", "medium";
+    prio_low: "потом", "later";
+    st_ascendancy_fmt: "Возвышение: {}", "Ascendancy: {}";
+    st_ascendancy_d: "Цель играет другим возвышением вашего класса.", "The target plays another ascendancy of your class.";
+    st_resist_fmt: "Сопротивление: {}", "{} resistance";
+    st_now_target_fmt: "сейчас {}, у цели {}", "now {}, target {}";
+    st_stat_fmt: "{}: догнать цель", "{}: catch up";
+    st_add_skill_fmt: "Добавить умение {}", "Add the skill {}";
+    st_add_skill_d: "Цель использует его, у вас его нет.", "The target uses it; your build doesn't.";
+    st_add_main_d: "Основное умение цели.", "The target's main skill.";
+    st_add_support_fmt: "Добавить {}", "Add {}";
+    st_support_for_fmt: "поддержка для {}", "support for {}";
+    st_remove_support_fmt: "Заменить {}", "Swap out {}";
+    st_remove_support_d_fmt: "цель не использует её в {}", "the target doesn't use it in {}";
+    st_gem_level_fmt: "{}: уровень {} › {}", "{}: level {} › {}";
+    st_gem_level_d: "Поднимите уровень камня.", "Level the gem up.";
+    st_gem_quality_fmt: "{}: качество {} › {}", "{}: quality {} › {}";
+    st_gem_quality_d: "Улучшите качество камня.", "Raise the gem's quality.";
+    st_take_keystone_fmt: "Взять ключевое умение {}", "Take the keystone {}";
+    st_refund_keystone_fmt: "Сбросить ключевое умение {}", "Refund the keystone {}";
+    st_take_fmt: "Взять {}", "Take {}";
+    st_refund_fmt: "Сбросить {}", "Refund {}";
+    st_notable_d: "значимая пассивка", "notable passive";
+    st_asc_notable_d: "пассивка возвышения", "ascendancy passive";
+    st_passives_fmt: "Малые пассивки: взять {}, сбросить {}", "Small passives: take {}, refund {}";
+    st_passives_d: "Пути между значимыми пассивками — смотрите дерево ниже.", "The paths between notables; see the tree below.";
+    st_unique_fmt: "Найти {}", "Get {}";
+    st_unique_d_fmt: "уникальный предмет цели · {}", "the target's unique · {}";
+    st_gear_fmt: "Улучшить: {}", "Upgrade: {}";
+    st_gear_d_fmt: "совпадение {}%, не хватает модов: {}", "{}% match, {} mods missing";
+    st_level_fmt: "Уровень {} › {}", "Level {} › {}";
+    st_level_d: "Больше очков пассивок и уровней камней.", "More passive points and gem levels.";
+    key_numbers: "Ключевые показатели", "Key numbers";
+    col_you: "вы", "you";
+    col_target: "цель", "target";
+    main_dps: "DPS умения", "Main skill DPS";
+    ehp_short: "Эфф. здоровье", "Effective HP";
+    cmp_skills_title: "Умения: камень за камнем", "Skills, gem by gem";
+    lg_both: "есть у обоих", "in both";
+    lg_add: "добавить", "to add";
+    lg_extra: "нет у цели", "not in target";
+    not_in_yours: "нет у вас", "not in yours";
+    only_yours: "только у вас", "only in yours";
+    supports_to_add_fmt: "поддержек добавить: {}", "{} supports to add";
+    cmp_gear_title: "Снаряжение по слотам", "Gear by slot";
+    gear_hint: "Нажмите на предмет цели, чтобы найти похожий на трейде.", "Click a target item to search for one like it on trade.";
+    empty_slot: "пусто", "empty";
+    same_unique: "тот же уникальный", "same unique";
+    lower_rolls: "Ниже ролл", "Lower roll";
+    yours_fmt: "У вас: {}", "Yours: {}";
+    key_mod: "ключевой мод (как в прайс-чекере)", "key mod (as in the price checker)";
+    cmp_tree_title: "Дерево: что взять и что сбросить", "Passive tree: what to take and refund";
+    shared: "общие", "shared";
+    take: "взять", "take";
+    refund: "сбросить", "refund";
+    take_title: "Взять", "To take";
+    refund_title: "Сбросить", "To refund";
+    node_take: "нужно взять", "to take";
+    node_refund: "сбросить", "to refund";
+    node_shared: "есть у обоих", "in both";
+    attrs_cmp: "Атрибуты на пассивках:", "Attributes on passives:";
+    asc_diff_fmt: "Возвышение цели — {}; на вставке показано оно.", "The target's ascendancy is {}; the inset shows it.";
+
+    // Weapon sets per skill, damage types
+    ws_both: "Включено в обоих комплектах оружия", "Enabled in both weapon sets";
+    ws_off_fmt: "Не работает в комплекте {} (выбран у снаряжения).", "Not enabled in weapon set {} (selected on the equipment).";
+    ws_diff_fmt: "Комплекты оружия: A — {}, B — {}", "Weapon sets: A {}, B {}";
+    st_weapon_sets_fmt: "{}: комплект оружия {}", "{}: weapon set {}";
+    st_weapon_sets_d: "В Path of Building: группа умения › Weapon Set.", "In Path of Building: the skill group's Weapon Set.";
+    el_deals: "Урон", "Deals";
+    el_hint: "Типы урона, а не их доли: Path of Building не экспортирует урон по стихиям.",
+        "Damage types, not amounts: Path of Building exports no per-element damage.";
+    el_src_skill: "По тегам камня умения.", "From the skill gem's tags.";
+    el_src_ailment: "Path of Building посчитал урон от состояния этого типа (поджог, кровотечение, отравление).",
+        "Path of Building computed ailment damage of this type (ignite, bleed, poison).";
+    el_src_build: "Билд превращает урон в этот тип или добавляет его (пассивки, предметы); где именно — смотрите мод.",
+        "The build converts damage to, or gains extra damage as, this type (passives, gear); the mod says where it applies.";
+    cmp_dmg_hint: "Числа Path of Building: у основного умения — разбивка, у остальных — Full DPS.",
+        "Path of Building's numbers: a split for the main skill, Full DPS for the others.";
+
+    // Saved build: compare or view, any two builds
+    saved_compare: "Сравнить", "Compare";
+    saved_compare_mine: "Сравнить с моим", "Compare with mine";
+    saved_view: "Открыть билд", "View build";
+    saved_no_mine_tip: "Сначала выберите свой билд (или сравните два билда из библиотеки).",
+        "Choose your build first (or compare two saved builds).";
+    pair_swap_tip: "Поменять местами", "Swap sides";
+    pair_a_tip: "A: билд, который подтягиваем", "A: the build to bring closer";
+    pair_b_tip: "B: билд-цель", "B: the build to work toward";
+    my_build_opt: "Мой билд", "My build";
+    cmp_build_a: "Билд A", "Build A";
+    cmp_build_b: "Билд B", "Build B";
+    col_a: "A", "A";
+    col_b: "B", "B";
+    not_in_a: "нет в A", "not in A";
+    only_a: "только в A", "only in A";
+    lg_extra_b: "нет в B", "not in B";
+    st_add_skill_a_d: "Есть в B, нет в A.", "B uses it; A doesn't.";
+    steps_none_a: "Шагов нет — A уже совпадает с B.", "Nothing to do: A already matches B.";
+    st_ascendancy_a_d: "B играет другим возвышением того же класса.", "B plays another ascendancy of the same class.";
+    a_fmt: "В A: {}", "A: {}";
+    steps_pair_tip: "Отметьте шаг, когда сделаете его. Отметки сохраняются для этой пары билдов.",
+        "Tick a step off once it's done. Ticks are kept for this pair of builds.";
+    saved_kicker: "Билд из библиотеки", "Saved build";
+}
+
+#[cfg(test)]
+mod lang_tests {
+    use super::*;
+
+    #[test]
+    fn every_language_has_its_own_table() {
+        let tables: Vec<*const Bt> = Language::ALL.iter().map(|l| bt(*l) as *const Bt).collect();
+        for (i, l) in Language::ALL.into_iter().enumerate() {
+            assert!(!tables[..i].contains(&tables[i]), "{l:?} shares a table");
+            if l != Language::En {
+                assert_ne!(bt(l).page_subtitle, EN.page_subtitle, "{l:?}");
+            }
+        }
+    }
+}

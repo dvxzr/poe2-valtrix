@@ -1,0 +1,453 @@
+//! Crafting page strings (ru / en here, other languages in `strings/`), kept next to the page. Format strings use `{}`
+//! placeholders filled with `fmt1` / `fmt2`. Game item names (currency, essences,
+//! omens, bases) and modifier text stay in English: they come from the game data.
+
+use valtrix_core::config::Language;
+
+macro_rules! strings {
+    ($($name:ident: $ru:expr, $en:expr;)*) => {
+        pub struct Ct {
+            $(pub $name: &'static str,)*
+        }
+        pub static RU: Ct = Ct { $($name: $ru,)* };
+        pub static EN: Ct = Ct { $($name: $en,)* };
+    };
+}
+
+// Other languages: `strings/<code>.rs`, `Ct { …, ..EN }` (a missing field falls back to English).
+mod de;
+mod es;
+mod fr;
+mod pl;
+mod pt_br;
+mod uk;
+
+pub fn ct(lang: Language) -> &'static Ct {
+    match lang {
+        Language::Ru => &RU,
+        Language::En => &EN,
+        Language::Uk => &uk::CT,
+        Language::De => &de::CT,
+        Language::Fr => &fr::CT,
+        Language::Es => &es::CT,
+        Language::PtBr => &pt_br::CT,
+        Language::Pl => &pl::CT,
+    }
+}
+
+/// Label lists of the languages beyond en / ru (key → label); a missing key falls back
+/// to English.
+pub struct Extra {
+    /// [`CLASSES`] id → plural class label.
+    pub classes: &'static [(&'static str, &'static str)],
+    /// [`tag_label`] tag → label.
+    pub tags: &'static [(&'static str, &'static str)],
+    /// [`kind_short`] kind → short tile label.
+    pub kinds: &'static [(&'static str, &'static str)],
+    /// [`essence_short`] family → short tile label.
+    pub essences: &'static [(&'static str, &'static str)],
+}
+
+fn extra(lang: Language) -> Option<&'static Extra> {
+    match lang {
+        Language::En | Language::Ru => None,
+        Language::Uk => Some(&uk::EXTRA),
+        Language::De => Some(&de::EXTRA),
+        Language::Fr => Some(&fr::EXTRA),
+        Language::Es => Some(&es::EXTRA),
+        Language::PtBr => Some(&pt_br::EXTRA),
+        Language::Pl => Some(&pl::EXTRA),
+    }
+}
+
+/// `key` in the language's own list, if it has one.
+fn extra_label(
+    lang: Language,
+    list: fn(&Extra) -> &'static [(&'static str, &'static str)],
+    key: &str,
+) -> Option<&'static str> {
+    extra(lang)
+        .and_then(|x| list(x).iter().find(|(k, _)| *k == key))
+        .map(|(_, v)| *v)
+}
+
+strings! {
+    page_subtitle: "Симулятор крафта и база модов PoE 2 — всё офлайн, без входа в аккаунт",
+        "PoE 2 crafting simulator and modifier database — fully offline, no login";
+    tab_sim: "Симулятор", "Simulator";
+    tab_db: "База предметов", "Item database";
+    odds_note: "Шансы — оценка: веса модов не публикуются, все подходящие моды считаются равновероятными.",
+        "Odds assume equal weights; real weights are unknown.";
+    odds_short: "оценка, равные веса", "estimate, equal weights";
+    data_note_fmt: "Данные: экспорт RePoE {} (PoE 2 {}) и Path of Building {}; правила валют — по патчноутам. Игровые данные © Grinding Gear Games.",
+        "Data: RePoE export {} (PoE 2 {}) and Path of Building {}; currency rules from the patch notes. Game data © Grinding Gear Games.";
+
+    // Start
+    start_title: "Предмет", "Item";
+    start_base: "Чистая база", "Clean base";
+    start_paste: "Из игры", "From game";
+    search_hint: "Поиск базы…", "Search bases…";
+    no_bases: "Ничего не найдено", "Nothing found";
+    ilvl: "Уровень предмета", "Item level";
+    rarity: "Редкость", "Rarity";
+    rarity_normal: "Обычный", "Normal";
+    rarity_magic: "Волшебный", "Magic";
+    rarity_rare: "Редкий", "Rare";
+    start_btn: "Начать крафт", "Start crafting";
+    start_tip: "Начать с этой базы. Волшебный / редкий старт — случайные моды, без затрат.",
+        "Start from this base. A Magic / Rare start rolls random modifiers at no cost.";
+    lvl_fmt: "ур. {}", "lvl {}";
+    paste_hint: "Наведите на предмет в игре, нажмите Ctrl+Alt+C (или Ctrl+C) и вставьте текст сюда. Можно просто нажать Ctrl+V на странице.",
+        "Hover an item in game, press Ctrl+Alt+C (or Ctrl+C) and paste the text here. Ctrl+V anywhere on the page works too.";
+    import_btn: "Импорт", "Import";
+    import_ok_fmt: "Распознано модов: {}, не распознано: {}", "{} modifiers mapped, {} not recognised";
+    import_plain: "Обычное копирование: тиры определены по тексту. Ctrl+Alt+C точнее.",
+        "Plain copy: tiers were matched by text. Ctrl+Alt+C is more precise.";
+    import_unid: "Предмет не опознан — моды неизвестны.", "The item is unidentified — its modifiers are unknown.";
+    import_not_item: "Это не текст предмета.", "This is not item text.";
+    import_not_craftable_fmt: "Редкость «{}» здесь не крафтится (только обычные, волшебные и редкие).",
+        "Rarity \"{}\" cannot be crafted here (Normal, Magic and Rare only).";
+    import_unknown_base_fmt: "База «{}» не найдена во встроенных данных.", "Base \"{}\" is not in the bundled data.";
+    empty_title: "Выберите базу или вставьте предмет", "Pick a base or paste an item";
+    empty_text: "Слева — чистая база нужного уровня или предмет из игры. Затем применяйте валюту: результат случайный, с историей и отменой.",
+        "On the left: a clean base at the item level you want, or an item from the game. Then use currency on it: results are random, with history and undo.";
+
+    // Item card
+    prefixes_fmt: "Префиксы {}/{}", "Prefixes {}/{}";
+    suffixes_fmt: "Суффиксы {}/{}", "Suffixes {}/{}";
+    open_prefix: "Свободный префикс", "Open prefix";
+    open_suffix: "Свободный суффикс", "Open suffix";
+    no_affixes: "Нет модов", "No modifiers";
+    ilvl_fmt: "Уровень предмета: {}", "Item level: {}";
+    requires: "Требуется", "Requires";
+    corrupted: "Осквернено", "Corrupted";
+    fractured: "расколот", "fractured";
+    desecrated: "Бездна", "desecrated";
+    unknown_mod: "не распознан", "not recognised";
+    unknown_mod_tip: "Этот мод не найден во встроенных данных (изменён в 1.0 или особый). Он занимает слот, но валюта его не меняет.",
+        "This modifier is not in the bundled data (changed in 1.0, or special). It takes its slot, but currency never changes it.";
+    new_mod: "новый", "new";
+    tier_fmt: "Тир {} из {}", "Tier {} of {}";
+    mod_level_fmt: "Уровень мода: {}", "Modifier level: {}";
+    mod_range: "Диапазон", "Range";
+    mod_group: "Группа", "Group";
+    mod_id: "Мод", "Modifier";
+    essence_only: "Только от эссенции", "Essence only";
+    sockets_fmt: "+{} гнездо от порчи", "+{} socket from corruption";
+    roll_tip: "Положение броска в диапазоне", "Where the roll sits in its range";
+
+    // Palette
+    palette_title: "Валюта", "Currency";
+    group_orbs: "Сферы", "Orbs";
+    group_greater: "Большие", "Greater";
+    group_perfect: "Совершенные", "Perfect";
+    group_essences: "Эссенции", "Essences";
+    group_omens: "Предзнаменования", "Omens";
+    omens_hint: "Нажмите, чтобы активировать: сработает на следующей подходящей валюте.",
+        "Click to activate: applies to the next matching currency.";
+    ess_lesser: "Малые", "Lesser";
+    ess_normal: "Обычные", "Normal";
+    ess_greater: "Большие", "Greater";
+    ess_perfect: "Совершенные", "Perfect";
+    ess_corrupted: "Порченые", "Corrupted";
+    no_essences: "Нет эссенций этого уровня для класса предмета.", "No essences of this tier for this item class.";
+    omen_active: "Активно: сработает на следующей подходящей валюте.", "Active: applies to the next matching currency.";
+    omen_inactive: "Нажмите, чтобы активировать.", "Click to activate.";
+    omen_unobtainable: "Сейчас не добывается в игре — только для моделирования.", "Not obtainable in the game now — modelled only.";
+    om_add_prefix_fmt: "{}: добавит только префиксы.", "{}: adds only prefix modifiers.";
+    om_add_suffix_fmt: "{}: добавит только суффиксы.", "{}: adds only suffix modifiers.";
+    om_add_two_fmt: "{}: добавит два мода.", "{}: adds two modifiers.";
+    om_remove_lowest_fmt: "{}: удалит мод самого низкого уровня.", "{}: removes the lowest level modifier.";
+    om_remove_prefix_fmt: "{}: удалит только префикс.", "{}: removes only a prefix.";
+    om_remove_suffix_fmt: "{}: удалит только суффикс.", "{}: removes only a suffix.";
+    om_remove_two_fmt: "{}: удалит два мода.", "{}: removes two modifiers.";
+    om_max_prefixes_fmt: "{}: максимум префиксов.", "{}: maximum number of prefixes.";
+    om_max_suffixes_fmt: "{}: максимум суффиксов.", "{}: maximum number of suffixes.";
+    om_essence: "Совершенная или порченая эссенция", "Perfect or corrupted Essence";
+    omens_used_fmt: "Использовано: {}", "Used: {}";
+    adds_fmt: "Добавит 1 из {} подходящих модов", "Adds 1 of {} eligible modifiers";
+    adds_n_fmt: "Добавит {} из {} подходящих модов", "Adds {} of {} eligible modifiers";
+    adds_avg_fmt: "Добавит 1 из ~{} подходящих модов (зависит от удалённого)", "Adds 1 of ~{} eligible modifiers (depends on the removed one)";
+    split_fmt: "{} префиксов · {} суффиксов", "{} prefixes · {} suffixes";
+    removes_fmt: "Удалит 1 из {} модов (равновероятно)", "Removes 1 of {} modifiers (equally likely)";
+    removes_two_fmt: "Удалит 2 из {} модов", "Removes 2 of {} modifiers";
+    fractures_fmt: "Расколет 1 из {} модов (равновероятно)", "Fractures 1 of {} modifiers (equally likely)";
+    guaranteed: "Гарантированный мод", "Guaranteed modifier";
+    likely: "Самые вероятные группы", "Most likely groups";
+    by_tag: "По тегам", "By tag";
+    min_level_fmt: "Моды не ниже {} уровня; предмет от {} уровня.", "Modifiers of level {}+; item level {}+.";
+    unverified: "Значение не подтверждено первоисточником.", "Value not confirmed on a primary source.";
+    click_to_use: "Нажмите, чтобы применить", "Click to use";
+    desc_transmute: "Обычный в волшебный с 1 модом.", "Normal to Magic with 1 modifier.";
+    desc_augment: "Добавляет мод волшебному предмету (до 1 префикса и 1 суффикса).", "Adds a modifier to a Magic item (up to 1 prefix and 1 suffix).";
+    desc_regal: "Волшебный в редкий, добавляет 1 мод; старые моды остаются.", "Magic to Rare, adds 1 modifier; current ones stay.";
+    desc_exalt: "Добавляет мод редкому предмету (до 3 префиксов и 3 суффиксов).", "Adds a modifier to a Rare item (up to 3 prefixes and 3 suffixes).";
+    desc_chaos: "Удаляет случайный мод и добавляет новый (в PoE 2 — один на один).", "Removes a random modifier and adds a new one (one-for-one in PoE 2).";
+    desc_alchemy: "Обычный или волшебный в редкий с 4 случайными модами; старые моды пропадают.", "Normal or Magic to Rare with 4 random modifiers; current ones are lost.";
+    desc_annul: "Удаляет случайный мод. Расколотые не удаляются.", "Removes a random modifier. Fractured ones are locked.";
+    desc_divine: "Перебрасывает значения модов (собственные свойства тоже); расколотые не меняются.", "Rerolls modifier values (implicits too); fractured ones are locked.";
+    desc_fracture: "Раскалывает случайный мод редкого предмета с 4+ раскалываемыми модами: он больше не меняется. Моды Бездны не раскалываются.",
+        "Fractures a random modifier on a Rare item with 4+ fracturable modifiers, locking it. Desecrated modifiers cannot be fractured.";
+    desc_vaal: "Непредсказуемо меняет предмет и оскверняет его: дальше крафтить нельзя.", "Modifies the item unpredictably and corrupts it: no more crafting.";
+    vaal_odds: "Исходы: без изменений, зачарование порчи, +1 гнездо, моды заменены. Шансы не опубликованы — здесь они равны.",
+        "Outcomes: no change, corruption enchantment, +1 socket, modifiers replaced. Odds are not published — equal here.";
+    desc_essence_magic: "Волшебный в редкий с гарантированным модом.", "Magic to Rare with a guaranteed modifier.";
+    desc_essence_swap: "Редкий: удаляет случайный мод и добавляет гарантированный.", "Rare: removes a random modifier and adds the guaranteed one.";
+
+    // Blocked
+    blk_corrupted: "Предмет осквернён — его нельзя менять.", "The item is corrupted and cannot be modified.";
+    blk_need_normal: "Нужен обычный предмет.", "Needs a Normal item.";
+    blk_need_magic: "Нужен волшебный предмет.", "Needs a Magic item.";
+    blk_need_rare: "Нужен редкий предмет.", "Needs a Rare item.";
+    blk_need_normal_magic: "Нужен обычный или волшебный предмет.", "Needs a Normal or Magic item.";
+    blk_need_magic_rare: "Нужен волшебный или редкий предмет.", "Needs a Magic or Rare item.";
+    blk_no_open: "Нет свободных префиксов и суффиксов.", "No open prefix or suffix.";
+    blk_no_open_prefix: "Нет свободного префикса.", "No open prefix.";
+    blk_no_open_suffix: "Нет свободного суффикса.", "No open suffix.";
+    blk_no_candidates: "Нет подходящих модов для добавления.", "No eligible modifier to add.";
+    blk_nothing_to_remove: "Нечего удалять или менять (расколотые моды заблокированы).", "Nothing to remove or change (fractured modifiers are locked).";
+    blk_ilvl_fmt: "Нужен уровень предмета {}+.", "Needs item level {}+.";
+    blk_fracturable_fmt: "Нужно {} раскалываемых мода, есть {}.", "Needs {} fracturable modifiers, has {}.";
+    blk_already_fractured: "На предмете уже есть расколотый мод.", "The item already has a fractured modifier.";
+    blk_essence_class: "У эссенции нет мода для этого класса.", "This essence has no modifier for this item class.";
+    blk_group_taken: "На предмете уже есть мод этой группы.", "The item already has a modifier of this group.";
+    blk_nothing_reroll: "Нет значений для переброса.", "No values to reroll.";
+
+    // History
+    history: "История", "History";
+    undo: "Отменить", "Undo";
+    redo: "Вернуть", "Redo";
+    reset: "Сброс", "Reset";
+    new_seed: "Новый сид", "New seed";
+    seed_fmt: "сид {}", "seed {}";
+    seed_tip: "Один сид и одни и те же действия дают один и тот же результат.", "The same seed and the same actions give the same result.";
+    shortcuts: "Ctrl+Z / Ctrl+Y", "Ctrl+Z / Ctrl+Y";
+    hist_start: "Начало", "Start";
+    ev_rarity_fmt: "Теперь {}", "Now {}";
+    ev_rerolled_fmt: "значения переброшены: {}", "{} values rerolled";
+    ev_fractured: "расколот", "fractured";
+    ev_corrupted: "осквернено", "corrupted";
+    vaal_no_change: "без изменений", "no change";
+    vaal_enchant: "зачарование порчи", "corruption enchantment";
+    vaal_socket: "+1 гнездо", "+1 socket";
+    vaal_reroll: "моды заменены", "modifiers replaced";
+    no_history: "Пока ничего не применено.", "Nothing used yet.";
+
+    // Cost
+    spent: "Потрачено", "Spent";
+    total: "Итого", "Total";
+    no_price: "нет цены", "no price";
+    no_price_some: "Для части предметов цены нет.", "Some items have no price.";
+    prices_fmt: "Цены poe.ninja, лига {}.", "poe.ninja prices, league {}.";
+    prices_loading: "Загрузка цен…", "Loading prices…";
+    prices_none: "Цен нет (офлайн) — показаны только количества.", "No prices (offline) — counts only.";
+    nothing_spent: "Пока ничего.", "Nothing yet.";
+
+    // Database
+    db_props: "Свойства базы", "Base properties";
+    db_implicits: "Собственные свойства", "Implicit modifiers";
+    db_none: "нет", "none";
+    db_drop_fmt: "Уровень выпадения: {}", "Drop level: {}";
+    db_tags: "Теги", "Tags";
+    db_pool_title: "Пул модов", "Modifier pool";
+    db_pool_fmt: "{} групп · {} модов на уровне предмета {}", "{} groups · {} modifiers at item level {}";
+    db_filter_hint: "Фильтр по тексту или тегу…", "Filter by text or tag…";
+    db_prefixes: "Префиксы", "Prefixes";
+    db_suffixes: "Суффиксы", "Suffixes";
+    db_desecrated: "Моды Бездны (осквернение)", "Desecrated modifiers (Abyss)";
+    db_desecrated_note: "Добавляются осквернением костями; пул и веса раскрытия неизвестны — показаны только для справки.",
+        "Added by desecration with bones; the reveal pool and its weights are unknown — shown for reference only.";
+    db_tiers_fmt: "тиров: {}/{}", "{}/{} tiers";
+    db_share_tip: "Доля группы среди всех модов, доступных на этом уровне (равные веса — оценка).",
+        "Share of this group among all modifiers available at this item level (equal weights — an estimate).";
+    db_tier_share_tip: "Доля тира при равных весах (оценка).", "Share of the tier with equal weights (an estimate).";
+    db_no_match: "Нет модов по фильтру.", "No modifiers match the filter.";
+    db_locked_fmt: "с {} ур.", "from lvl {}";
+    db_craft_this: "Крафтить эту базу", "Craft this base";
+    unknowns_title: "Что неизвестно", "What is unknown";
+    later_note: "Позже: «крафтить или продать» с прайс-чекером, осквернение, рунические гнёзда.",
+        "Later: \"craft or sell\" with the price checker, desecration, rune sockets.";
+
+    // Properties
+    p_armour: "Броня", "Armour";
+    p_evasion: "Уклонение", "Evasion Rating";
+    p_es: "Энергетический щит", "Energy Shield";
+    p_block: "Шанс блока", "Block chance";
+    p_phys: "Физический урон", "Physical Damage";
+    p_crit: "Шанс критического удара", "Critical Hit Chance";
+    p_aps: "Атак в секунду", "Attacks per Second";
+    r_lvl: "Ур.", "Lvl";
+    r_str: "Сил", "Str";
+    r_dex: "Лов", "Dex";
+    r_int: "Инт", "Int";
+}
+
+/// Item class labels (RePoE class id → en, ru), in picker order.
+pub const CLASSES: &[(&str, &str, &str)] = &[
+    ("Helmet", "Helmets", "Шлемы"),
+    ("Body Armour", "Body Armours", "Нательная броня"),
+    ("Gloves", "Gloves", "Перчатки"),
+    ("Boots", "Boots", "Сапоги"),
+    ("Shield", "Shields", "Щиты"),
+    ("TowerShield", "Tower Shields", "Башенные щиты"),
+    ("Buckler", "Bucklers", "Баклеры"),
+    ("Targe", "Targes", "Тарчи"),
+    ("CrestShield", "Crest Shields", "Гербовые щиты"),
+    ("Focus", "Foci", "Фокусы"),
+    ("Quiver", "Quivers", "Колчаны"),
+    ("Amulet", "Amulets", "Амулеты"),
+    ("Ring", "Rings", "Кольца"),
+    ("Belt", "Belts", "Пояса"),
+    ("Jewel", "Jewels", "Самоцветы"),
+    ("One Hand Sword", "One Hand Swords", "Одноручные мечи"),
+    ("Two Hand Sword", "Two Hand Swords", "Двуручные мечи"),
+    ("One Hand Axe", "One Hand Axes", "Одноручные топоры"),
+    ("Two Hand Axe", "Two Hand Axes", "Двуручные топоры"),
+    ("One Hand Mace", "One Hand Maces", "Одноручные булавы"),
+    ("Two Hand Mace", "Two Hand Maces", "Двуручные булавы"),
+    ("Sceptre", "Sceptres", "Скипетры"),
+    ("Flail", "Flails", "Кистени"),
+    ("Spear", "Spears", "Копья"),
+    ("Claw", "Claws", "Когти"),
+    ("Dagger", "Daggers", "Кинжалы"),
+    ("Wand", "Wands", "Жезлы"),
+    ("Staff", "Staves", "Посохи"),
+    ("Warstaff", "Quarterstaves", "Боевые посохи"),
+    ("Bow", "Bows", "Луки"),
+    ("Crossbow", "Crossbows", "Самострелы"),
+    ("Talisman", "Talismans", "Талисманы"),
+    ("TrapTool", "Traps", "Ловушки"),
+];
+
+pub fn class_label(id: &str, lang: Language) -> &str {
+    if let Some(l) = extra_label(lang, |x| x.classes, id) {
+        return l;
+    }
+    CLASSES
+        .iter()
+        .find(|(c, _, _)| *c == id)
+        .map_or(id, |(_, en, ru)| if lang == Language::Ru { ru } else { en })
+}
+
+/// Modifier tag labels for the odds tooltip (unknown tags are shown as they are).
+pub fn tag_label(tag: &str, lang: Language) -> &str {
+    const TAGS: &[(&str, &str, &str)] = &[
+        ("life", "life", "жизнь"),
+        ("mana", "mana", "мана"),
+        ("defences", "defences", "защита"),
+        ("resistance", "resistance", "сопротивление"),
+        ("elemental", "elemental", "стихии"),
+        ("fire", "fire", "огонь"),
+        ("cold", "cold", "холод"),
+        ("lightning", "lightning", "молния"),
+        ("chaos", "chaos", "хаос"),
+        ("physical", "physical", "физический"),
+        ("attack", "attack", "атака"),
+        ("caster", "caster", "чары"),
+        ("speed", "speed", "скорость"),
+        ("critical", "critical", "крит"),
+        ("attribute", "attribute", "атрибут"),
+        ("damage", "damage", "урон"),
+        ("minion", "minion", "приспешники"),
+        ("ailment", "ailment", "состояния"),
+        ("resource", "resource", "ресурс"),
+        ("gem", "gem", "камни"),
+        ("energy_shield", "energy shield", "энергощит"),
+        ("armour", "armour", "броня"),
+        ("evasion", "evasion", "уклонение"),
+        ("block", "block", "блок"),
+        ("aura", "aura", "аура"),
+        ("charm", "charm", "обереги"),
+        ("flask", "flask", "флаконы"),
+    ];
+    if let Some(l) = extra_label(lang, |x| x.tags, tag) {
+        return l;
+    }
+    TAGS.iter()
+        .find(|(t, _, _)| *t == tag)
+        .map_or(tag, |(_, en, ru)| if lang == Language::Ru { ru } else { en })
+}
+
+/// Short label under a currency tile (by rules kind id).
+pub fn kind_short(kind: &str, lang: Language) -> &'static str {
+    const KINDS: &[(&str, &str, &str)] = &[
+        ("transmute", "Transmute", "Превращ."),
+        ("augment", "Augment", "Усиление"),
+        ("regal", "Regal", "Царская"),
+        ("exalt", "Exalt", "Возвыш."),
+        ("chaos", "Chaos", "Хаос"),
+        ("alchemy", "Alchemy", "Алхимия"),
+        ("annul", "Annul", "Отмена"),
+        ("divine", "Divine", "Божеств."),
+        ("fracture", "Fracture", "Раскол"),
+        ("vaal", "Vaal", "Ваал"),
+        ("essence_swap", "Essence", "Эссенция"),
+    ];
+    if let Some(l) = extra_label(lang, |x| x.kinds, kind) {
+        return l;
+    }
+    KINDS
+        .iter()
+        .find(|(k, _, _)| *k == kind)
+        .map(|(_, en, ru)| if lang == Language::Ru { *ru } else { *en })
+        .unwrap_or("")
+}
+
+/// Short label under an essence tile (by essence family).
+pub fn essence_short(family: &str, lang: Language) -> &str {
+    const FAMILIES: &[(&str, &str, &str)] = &[
+        ("Ally", "Minions", "Миньоны"),
+        ("Attack", "Attack", "Атака"),
+        ("Attribute", "Attrib.", "Атриб."),
+        ("Breach", "Breach", "Разлом"),
+        ("Caster", "Caster", "Чары"),
+        ("Chaos", "Chaos", "Хаос"),
+        ("Cold", "Cold", "Холод"),
+        ("ColdResist", "Cold res", "Сопр. хол."),
+        ("Critical", "Crit", "Крит"),
+        ("Defences", "Defence", "Защита"),
+        ("Delirium", "Delirium", "Делириум"),
+        ("Fire", "Fire", "Огонь"),
+        ("FireResist", "Fire res", "Сопр. огн."),
+        ("Horror", "Horror", "Ужас"),
+        ("Hysteria", "Hysteria", "Истерия"),
+        ("Insanity", "Insanity", "Безумие"),
+        ("Life", "Life", "Жизнь"),
+        ("Lightning", "Lightning", "Молния"),
+        ("LightningResist", "Light. res", "Сопр. мол."),
+        ("Mana", "Mana", "Мана"),
+        ("Physical", "Physical", "Физ."),
+        ("Rarity", "Rarity", "Редкость"),
+        ("Speed", "Speed", "Скорость"),
+        ("SpeedCaster", "Cast spd", "Скор. чар"),
+    ];
+    if let Some(l) = extra_label(lang, |x| x.essences, family) {
+        return l;
+    }
+    FAMILIES
+        .iter()
+        .find(|(k, _, _)| *k == family)
+        .map(|(_, en, ru)| if lang == Language::Ru { *ru } else { *en })
+        .unwrap_or(family)
+}
+
+#[cfg(test)]
+mod lang_tests {
+    use super::*;
+
+    #[test]
+    fn every_language_has_its_own_table() {
+        let tables: Vec<*const Ct> = Language::ALL.iter().map(|l| ct(*l) as *const Ct).collect();
+        for (i, l) in Language::ALL.into_iter().enumerate() {
+            assert!(!tables[..i].contains(&tables[i]), "{l:?} shares a table");
+            if l != Language::En {
+                assert_ne!(ct(l).page_subtitle, EN.page_subtitle, "{l:?}");
+            }
+            if !matches!(l, Language::En | Language::Ru) {
+                assert_ne!(class_label("Helmet", l), "Helmets", "{l:?}");
+                assert_ne!(tag_label("life", l), "life", "{l:?}");
+                assert!(extra(l).is_some(), "{l:?}");
+            }
+        }
+    }
+}

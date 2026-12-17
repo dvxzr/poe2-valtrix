@@ -1,0 +1,523 @@
+//! Price card: the overlay's content. Pure UI over [`Shared`]; no platform code.
+
+mod explain;
+mod filters;
+pub mod format;
+mod item_info;
+mod listings;
+
+use egui::{Align, Layout, RichText, Sense, Spinner, Ui, vec2};
+use valtrix_core::config::DisplayCurrency;
+use valtrix_poe_data::ParseWarning;
+use valtrix_poe_data::trade_data;
+use valtrix_pricecheck::currency::{Currency, format_amount};
+use valtrix_pricecheck::session::Phase;
+use valtrix_pricecheck::valuation::{Confidence, StepKind, ValuationResult};
+
+use crate::i18n::{Tr, currency_name, data_lang, fmt1, fmt2};
+use crate::shared::Shared;
+use crate::theme::*;
+use crate::widgets::*;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CardAction {
+    Close,
+    TogglePin,
+    StartDrag,
+}
+
+pub fn confidence_text(t: &Tr, c: Confidence) -> &'static str {
+    match c {
+        Confidence::High => t.conf_high,
+        Confidence::Medium => t.conf_medium,
+        Confidence::Low => t.conf_low,
+        Confidence::Insufficient => t.conf_insufficient,
+    }
+}
+
+pub fn step_text(t: &Tr, k: StepKind) -> &'static str {
+    match k {
+        StepKind::Exact => t.step_exact,
+        StepKind::Relaxed => t.step_relaxed,
+        StepKind::Core => t.step_core,
+    }
+}
+
+pub fn forced_currency(d: DisplayCurrency) -> Option<Currency> {
+    match d {
+        DisplayCurrency::Auto => None,
+        DisplayCurrency::Exalted => Some(Currency::Exalted),
+        DisplayCurrency::Divine => Some(Currency::Divine),
+    }
+}
+
+/// Item class in the interface language (official trade category label).
+pub fn class_label(sh: &Shared, class: &str) -> String {
+    trade_data::category_for_class(class)
+        .and_then(|c| trade_data::category_label(c, data_lang(sh.config.general.language)))
+        .map_or_else(|| class.to_owned(), str::to_owned)
+}
+
+/// Renders the whole card. Returns window-level actions for the overlay host.
+/// Card body (scrolls). The title bar is [`header`], drawn above the scroll area.
+pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
+    if sh.config.overlay.style == valtrix_core::config::OverlayStyle::Compact {
+        return show_compact(ui, sh, t);
+    }
+    let actions = Vec::new();
+    chips(ui, sh, t);
+
+    let Some(item) = sh.session.item.clone() else {
+        if let Some(err) = &sh.overlay.error {
+            ui.add_space(8.0);
+            banner(ui, DANGER, t.failed_title, err);
+        }
+        return actions;
+    };
+
+    item_info::show(ui, t, &item);
+
+    if !sh.session.warnings.is_empty() {
+        ui.add_space(6.0);
+        let text = sh
+            .session
+            .warnings
+            .iter()
+            .map(|w| format!("• {}", warning_text(t, w)))
+            .collect::<Vec<_>>()
+            .join("\n");
+        banner(ui, WARN, t.warnings_title, &text);
+    }
+
+    ui.add_space(10.0);
+    hero(ui, sh, t);
+    ui.add_space(10.0);
+    action_row(ui, sh, t);
+    ui.add_space(12.0);
+
+    let stat_count = sh.session.filters.as_ref().map_or(0, |f| f.stats.len());
+    let enabled = sh.session.filters.as_ref().map_or(0, |f| f.enabled_stats().count());
+    section(
+        ui,
+        "sec-mods",
+        t.section_mods,
+        Some(format!("{enabled}/{stat_count}")),
+        true,
+        |ui| {
+            filters::show(ui, sh, t, &item);
+        },
+    );
+    if let Some(result) = sh.session.result.clone() {
+        let badge = format!("{} / {}", result.analogs_used, result.listings.len());
+        section(ui, "sec-listings", t.section_listings, Some(badge), false, |ui| {
+            listings::show(ui, sh, t, &result, false);
+        });
+        section(ui, "sec-explain", t.section_explain, None, false, |ui| {
+            explain::show(ui, sh, t, &result);
+        });
+        footer(ui, t, &result);
+    }
+    actions
+}
+
+/// Minimal layout (Exiled Exchange-like): one price line, filters, short listings table.
+fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
+    chips(ui, sh, t);
+    let Some(item) = sh.session.item.clone() else {
+        if let Some(err) = &sh.overlay.error {
+            ui.add_space(8.0);
+            banner(ui, DANGER, t.failed_title, err);
+        }
+        return Vec::new();
+    };
+    ui.add_space(8.0);
+    price_strip(ui, sh, t);
+    filters::show(ui, sh, t, &item);
+    ui.add_space(8.0);
+    action_row(ui, sh, t);
+    if let Some(result) = sh.session.result.clone() {
+        ui.add_space(6.0);
+        let badge = format!("{} / {}", result.analogs_used, result.listings.len());
+        section(
+            ui,
+            "sec-listings-compact",
+            t.section_listings,
+            Some(badge),
+            true,
+            |ui| {
+                listings::show(ui, sh, t, &result, true);
+            },
+        );
+        footer(ui, t, &result);
+    }
+    Vec::new()
+}
+
+/// One-line price for the compact layout: amount, range, confidence.
+fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
+    let forced = forced_currency(sh.config.price_check.display_currency);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+    let tint = match (&sh.session.phase, &sh.session.result) {
+        (Phase::Ready, Some(r)) => confidence_color(r.confidence),
+        (Phase::Failed(_), _) => DANGER,
+        (Phase::Unsupported, _) => NEUTRAL,
+        _ => accent(),
+    };
+    {
+        let p = ui.painter();
+        p.rect_filled(rect, egui::CornerRadius::same(R_MD), skin().bg2);
+        let bar = egui::Rect::from_min_size(
+            egui::pos2(rect.left(), rect.top() + 8.0),
+            vec2(3.0, rect.height() - 16.0),
+        );
+        glow(p, bar, 2, tint, 0.5);
+        p.rect_filled(bar, egui::CornerRadius::same(2), tint);
+    }
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(vec2(14.0, 0.0)))
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    let ui = &mut child;
+    match (&sh.session.phase, sh.session.result.clone()) {
+        (Phase::Searching { step, kind }, _) => {
+            ui.add(Spinner::new().size(14.0).color(crate::theme::accent()));
+            ui.label(
+                RichText::new(fmt2(
+                    t.searching_fmt,
+                    format!("{}/{}", step + 1, sh.session.config.max_steps),
+                    step_text(t, *kind),
+                ))
+                .size(12.5)
+                .color(skin().text_dim),
+            );
+        }
+        (Phase::Unsupported, _) => {
+            ui.label(RichText::new(t.unsupported_title).color(skin().text_dim));
+        }
+        (Phase::Failed(_), _) => {
+            ui.label(RichText::new(t.failed_title).color(DANGER))
+                .on_hover_text(fail_text(t, sh));
+            if ghost_button(ui, t.btn_retry).clicked() {
+                sh.session.search();
+            }
+        }
+        (Phase::Ready, Some(r)) => match r.estimate {
+            Some(e) => {
+                let (amount, cur) = price_parts(&r.rates, e.mid_ex, forced);
+                money(ui, &amount, cur, 22.0, skin().text, None).on_hover_text(currency_name(t, cur));
+                let (lo, _) = price_parts(&r.rates, e.low_ex, Some(cur));
+                let (hi, _) = price_parts(&r.rates, e.high_ex, Some(cur));
+                ui.label(
+                    RichText::new(format!("{lo} – {hi}"))
+                        .size(12.0)
+                        .color(skin().text_faint),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    status_pill(ui, confidence_text(t, r.confidence), confidence_color(r.confidence))
+                        .on_hover_text(fmt2(t.analogs_fmt, r.analogs_used, r.total_found));
+                });
+            }
+            None => {
+                ui.label(RichText::new(t.insufficient_title).color(skin().text_dim));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    status_pill(ui, confidence_text(t, r.confidence), confidence_color(r.confidence));
+                });
+            }
+        },
+        _ => {}
+    }
+}
+
+/// Fixed title bar: item name, pin / close, drag handle.
+pub fn header(ui: &mut Ui, sh: &mut Shared, t: &Tr, actions: &mut Vec<CardAction>) {
+    let item = sh.session.item.as_ref();
+    let rarity = rarity_color(item.and_then(|i| i.rarity.as_ref()));
+
+    let top = ui.cursor().min;
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.set_max_width(ui.available_width() - 64.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            match item {
+                Some(i) => {
+                    ui.label(sb(i.display_name(), 18.0).color(rarity));
+                    if let Some(base) = i.base_type.as_deref().filter(|b| Some(*b) != i.name.as_deref()) {
+                        ui.label(RichText::new(base).size(12.5).color(skin().text_dim));
+                    }
+                }
+                None => {
+                    ui.label(sb("Valtrix", 18.0).color(accent()));
+                }
+            }
+        });
+        ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            if icon_button(ui, Icon::Close, false)
+                .on_hover_text(t.close_tooltip)
+                .clicked()
+            {
+                actions.push(CardAction::Close);
+            }
+            if icon_button(ui, Icon::Pin, sh.overlay.pinned)
+                .on_hover_text(t.pin_tooltip)
+                .clicked()
+            {
+                actions.push(CardAction::TogglePin);
+            }
+        });
+    });
+    // Drag handle covering the title area.
+    let title_rect = egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right() - 64.0, ui.cursor().min.y));
+    if ui
+        .interact(title_rect, ui.scope_id().with("drag"), Sense::drag())
+        .drag_started()
+    {
+        actions.push(CardAction::StartDrag);
+    }
+}
+
+/// Item facts as chips (class, ilvl, affixes, quality, flags).
+fn chips(ui: &mut Ui, sh: &Shared, t: &Tr) {
+    if let Some(i) = sh.session.item.as_ref() {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+            if let Some(class) = &i.item_class {
+                chip(ui, &class_label(sh, class), skin().text_dim, skin().bg3);
+            }
+            if let Some(l) = i.item_level {
+                chip(ui, &fmt1(t.chip_ilvl_fmt, l), skin().text_dim, skin().bg3);
+            }
+            if i.advanced_format && (i.prefix_count() + i.suffix_count()) > 0 {
+                chip(
+                    ui,
+                    &format!("{}P · {}S", i.prefix_count(), i.suffix_count()),
+                    skin().text_dim,
+                    skin().bg3,
+                );
+            }
+            if let Some(q) = i.quality.filter(|q| *q > 0) {
+                chip(ui, &format!("Q {q}%"), skin().text_dim, skin().bg3);
+            }
+            if i.flags.corrupted {
+                chip(ui, t.chip_corrupted, DANGER, DANGER.gamma_multiply(0.14));
+            }
+            if i.flags.fractured {
+                chip(ui, t.chip_fractured, MOD_FRACTURED, MOD_FRACTURED.gamma_multiply(0.14));
+            }
+            if i.flags.mirrored {
+                chip(ui, t.chip_mirrored, MOD_ENCHANT, MOD_ENCHANT.gamma_multiply(0.14));
+            }
+            if i.flags.unidentified {
+                chip(ui, t.chip_unidentified, WARN, WARN.gamma_multiply(0.14));
+            }
+            if sh.session.is_demo() {
+                chip(ui, t.demo_chip, WARN, WARN.gamma_multiply(0.14)).on_hover_text(t.reason_demo);
+            }
+        });
+    }
+}
+
+fn warning_text(t: &Tr, w: &ParseWarning) -> String {
+    match w {
+        ParseWarning::MissingRarity => t.warn_missing_rarity.into(),
+        ParseWarning::MissingItemClass => t.warn_missing_class.into(),
+        ParseWarning::MissingItemLevel => t.warn_missing_ilvl.into(),
+        ParseWarning::BaseTypeUndetermined => t.warn_base_undetermined.into(),
+        ParseWarning::NoAdvancedInfo => t.warn_no_advanced.into(),
+        ParseWarning::OrphanModLine(l) => fmt1(t.warn_orphan_fmt, l),
+        ParseWarning::UnknownRarity(r) => fmt1(t.warn_unknown_rarity_fmt, r),
+    }
+}
+
+fn hero(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
+    let forced = forced_currency(sh.config.price_check.display_currency);
+    let accent = match (&sh.session.phase, &sh.session.result) {
+        (Phase::Ready, Some(r)) => confidence_color(r.confidence),
+        (Phase::Failed(_), _) => DANGER,
+        (Phase::Unsupported, _) => NEUTRAL,
+        _ => accent(),
+    };
+    hero_card(ui, accent, |ui| {
+        ui.set_width(ui.available_width());
+        match &sh.session.phase {
+            Phase::Searching { step, kind } => {
+                let total = sh.session.config.max_steps;
+                ui.horizontal(|ui| {
+                    ui.add(Spinner::new().size(14.0).color(crate::theme::accent()));
+                    ui.label(
+                        RichText::new(fmt2(
+                            t.searching_fmt,
+                            format!("{}/{}", step + 1, total),
+                            step_text(t, *kind),
+                        ))
+                        .size(12.5)
+                        .color(skin().text_dim),
+                    );
+                });
+                ui.add_space(10.0);
+                skeleton(ui, 150.0, 34.0);
+                ui.add_space(10.0);
+                skeleton(ui, ui.available_width(), 6.0);
+            }
+            Phase::Unsupported => {
+                ui.label(sb(t.unsupported_title, 15.0).color(skin().text_dim));
+                ui.label(RichText::new(t.unsupported_hint).size(12.5).color(skin().text_faint));
+            }
+            Phase::Failed(_) => {
+                ui.label(sb(t.failed_title, 15.0).color(DANGER));
+                ui.label(RichText::new(fail_text(t, sh)).size(12.5).color(skin().text_dim));
+                ui.add_space(6.0);
+                if ghost_button(ui, t.btn_retry).clicked() {
+                    sh.session.search();
+                }
+            }
+            Phase::Idle => {}
+            Phase::Ready => {
+                if let Some(r) = sh.session.result.clone() {
+                    hero_result(ui, sh, t, &r, forced);
+                }
+            }
+        }
+    });
+}
+
+fn hero_result(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, forced: Option<Currency>) {
+    let conf_color = confidence_color(r.confidence);
+    match r.estimate {
+        Some(e) => {
+            ui.horizontal(|ui| {
+                caption(ui, t.estimate);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    status_pill(ui, confidence_text(t, r.confidence), conf_color).on_hover_text(t.confidence);
+                });
+            });
+            // The number counts up when a new estimate arrives (ease-out).
+            let (_, cur) = price_parts(&r.rates, e.mid_ex, forced);
+            let g = grow_in(ui, ui.make_persistent_id(("hero-count", e.mid_ex.to_bits())), 0.45);
+            let eased = 0.55 + 0.45 * g as f64; // count up from about half: no flicker of tiny numbers
+            let amount = format_amount(r.rates.from_exalted(e.mid_ex * eased, cur));
+            ui.add_space(2.0);
+            money(ui, &amount, cur, 38.0, skin().text, Some(currency_name(t, cur)));
+            if forced.is_none() {
+                let other = if cur == Currency::Divine {
+                    Currency::Exalted
+                } else {
+                    Currency::Divine
+                };
+                let (a, c) = price_parts(&r.rates, e.mid_ex, Some(other));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    ui.label(RichText::new("≈").size(12.0).color(skin().text_faint));
+                    money(ui, &a, c, 12.0, skin().text_dim, None).on_hover_text(currency_name(t, c));
+                });
+            }
+            ui.add_space(8.0);
+            range_bar(ui, e.low_ex, e.mid_ex, e.high_ex, r.median_listed_ex, conf_color);
+            ui.horizontal(|ui| {
+                // Range ends use the estimate's currency so they compare at a glance.
+                let (lo, lc) = price_parts(&r.rates, e.low_ex, Some(cur));
+                let (hi, hc) = price_parts(&r.rates, e.high_ex, Some(cur));
+                money(ui, &lo, lc, 12.0, skin().text_dim, None).on_hover_text(currency_name(t, lc));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    money(ui, &hi, hc, 12.0, skin().text_dim, None).on_hover_text(currency_name(t, hc));
+                });
+            });
+        }
+        None => {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width(ui.available_width() - 120.0);
+                    ui.label(sb(t.insufficient_title, 17.0).color(skin().text_dim));
+                    ui.label(RichText::new(t.insufficient_hint).size(12.0).color(skin().text_faint));
+                });
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    status_pill(ui, confidence_text(t, r.confidence), conf_color);
+                });
+            });
+        }
+    }
+    ui.add_space(8.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(rect, 0.0, skin().border_soft);
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(14.0, 4.0);
+        if let Some(m) = r.median_listed_ex {
+            let unit = r.estimate.map(|e| price_parts(&r.rates, e.mid_ex, forced).1).or(forced);
+            let (a, c) = price_parts(&r.rates, m, unit);
+            label_value(ui, t.median_listed, &format!("{a} {}", c.short()));
+        }
+        label_value(ui, "", &fmt2(t.analogs_fmt, r.analogs_used, r.total_found));
+        if let Some(time) = sh.session.result_time {
+            label_value(ui, t.updated, &format::clock(time));
+        }
+    });
+}
+
+fn action_row(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
+    let searching = matches!(sh.session.phase, Phase::Searching { .. });
+    let unsupported = sh.session.phase == Phase::Unsupported;
+    ui.horizontal(|ui| {
+        let dirty = sh.session.filters_dirty();
+        let label = if dirty { t.btn_research_dirty } else { t.btn_research };
+        ui.add_enabled_ui(!searching && !unsupported, |ui| {
+            if icon_text_button(ui, Icon::Refresh, label, dirty).clicked() {
+                sh.session.search();
+            }
+        });
+        if sh.session.filters_modified() && ghost_button(ui, t.btn_reset_filters).clicked() {
+            sh.session.reset_filters();
+            sh.roll_multiplier = 1.0;
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let (Some(item), Some(filters)) = (sh.session.item.as_ref(), sh.session.filters.as_ref()) else {
+                return;
+            };
+            let lang = data_lang(sh.config.general.language);
+            let link = valtrix_pricecheck::trade_url::build(filters, item, lang, &sh.config.price_check.league);
+            let mut tip = fmt1(t.trade_link_fmt, lang.trade_host());
+            if link.unmapped > 0 {
+                tip = format!("{tip}\n{}", fmt1(t.trade_link_partial_fmt, link.unmapped));
+            }
+            if icon_text_button(ui, Icon::External, t.btn_open_trade, false)
+                .on_hover_text(tip)
+                .clicked()
+                && let Err(e) = open::that(&link.url)
+            {
+                tracing::warn!("opening trade link failed: {e}");
+            }
+        });
+    });
+}
+
+fn footer(ui: &mut Ui, t: &Tr, r: &ValuationResult) {
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(fmt2(t.footer_source_fmt, &r.source_name, r.elapsed_ms))
+                .size(11.0)
+                .color(skin().text_faint),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(t.footer_esc).size(11.0).color(skin().text_faint));
+        });
+    });
+}
+
+/// Localized reason of a failed check.
+fn fail_text(t: &Tr, sh: &Shared) -> String {
+    use valtrix_pricecheck::market::MarketError as E;
+    match &sh.session.last_error {
+        Some(E::RateLimited { retry_after_secs }) => fmt1(t.err_rate_limited_fmt, retry_after_secs),
+        Some(E::Blocked(_)) => t.err_blocked.to_owned(),
+        Some(E::Maintenance) => t.err_maintenance.to_owned(),
+        Some(E::NoRates) => t.err_no_rates.to_owned(),
+        Some(E::Network(m)) => fmt1(t.err_network_fmt, m),
+        Some(E::BadResponse(m)) => fmt1(t.err_bad_response_fmt, m),
+        _ => match &sh.session.phase {
+            Phase::Failed(m) => m.clone(),
+            _ => String::new(),
+        },
+    }
+}

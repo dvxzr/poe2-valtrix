@@ -1,0 +1,1064 @@
+//! Application shell: hub window, navigation, hotkey → capture → check pipeline.
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use egui::{
+    Align, Align2, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, ViewportCommand,
+    ViewportId, pos2, vec2,
+};
+use valtrix_core::config::{AppConfig, CopyMode, Language, OverlayAnchor};
+use valtrix_core::feature::{FEATURES, FeatureId, FeatureStatus};
+use valtrix_core::paths::AppPaths;
+use valtrix_platform::capture::{CaptureError, CaptureOutcome, CopyKeys, capture_item_text};
+use valtrix_platform::hotkey::HotkeyService;
+use valtrix_poe_data::ParseError;
+
+use crate::demo_items::{self, DemoItem};
+use crate::i18n::{Tr, fmt1, tr};
+use crate::overlay::{self, overlay_id};
+use crate::shared::{Shared, SharedRef, lock};
+use crate::theme::{self, *};
+use crate::widgets::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Dashboard,
+    PriceCheck,
+    Economy,
+    Build,
+    Craft,
+    Shop,
+    Planned(FeatureId),
+    Settings,
+    Logs,
+    About,
+}
+
+pub struct Toast {
+    pub text: String,
+    pub color: Color32,
+    pub until: Instant,
+}
+
+type CaptureMsg = (Result<CaptureOutcome, CaptureError>, Option<(i32, i32)>);
+
+pub struct ValtrixApp {
+    pub(crate) shared: SharedRef,
+    pub(crate) paths: AppPaths,
+    pub(crate) page: Page,
+    /// Working copy of the settings edited by the settings page.
+    pub(crate) cfg: AppConfig,
+    pub(crate) cfg_changed_at: Option<Instant>,
+    pub(crate) hotkeys: Option<HotkeyService>,
+    pub(crate) hotkey_error: Option<String>,
+    pub(crate) capturing_hotkey: bool,
+    /// The league picker shows a free-text field.
+    pub(crate) league_custom: bool,
+    /// Price Checker page shows its settings sub-tab instead of the overview.
+    pub(crate) pc_settings: bool,
+    pub(crate) demo_items: Vec<DemoItem>,
+    pub(crate) logs_text: Option<String>,
+    pub(crate) toasts: Vec<Toast>,
+    pub(crate) economy: crate::pages::economy::EconomyPage,
+    pub(crate) build: crate::pages::build::BuildPage,
+    pub(crate) craft: crate::pages::craft::CraftPage,
+    pub(crate) shop: crate::pages::shop::ShopPage,
+    pub(crate) dashboard: crate::pages::dashboard::DashboardPage,
+    /// Self-update from GitHub Releases (Settings → Updates).
+    pub(crate) updates: crate::pages::updates::UpdatesUi,
+    applied_scale: f32,
+    applied_palette: theme::Palette,
+    hotkey_rx: Receiver<u32>,
+    capture_tx: Sender<CaptureMsg>,
+    capture_rx: Receiver<CaptureMsg>,
+    capture_busy: bool,
+    last_press: Option<Instant>,
+    overlay_was_open: bool,
+    devshot: Option<crate::devshot::DevShot>,
+    #[cfg(windows)]
+    tray: Option<crate::tray::Tray>,
+    /// Language the tray menu was labelled in.
+    #[cfg(windows)]
+    tray_lang: Language,
+    /// "Quit" was chosen: the next close request really exits.
+    quitting: bool,
+    /// Another launch asked this instance to show its window.
+    show_requested: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl ValtrixApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, paths: AppPaths, config: AppConfig) -> Self {
+        let ctx = cc.egui_ctx.clone();
+        let palette = theme::Palette::from_config(&config.appearance);
+        theme::apply(&ctx, config.overlay.scale, palette);
+
+        // poe.ninja service: Economy page data and the price checker's currency rates.
+        let economy = crate::pages::economy::EconomyPage::new(&ctx, &paths, &config);
+        // poe.ninja character profiles (Build page), only on user action.
+        let build = crate::pages::build::BuildPage::new(&ctx, &paths, &config);
+        // Crafting simulator (offline data; currency costs from the Economy prices).
+        let craft = crate::pages::craft::CraftPage::new(&ctx, economy.service());
+        // Trade history from Client.txt (reading is opt-in; today's values from the Economy prices).
+        let shop = crate::pages::shop::ShopPage::new(&ctx, &paths, economy.service());
+        // Start page: summaries of the other modules, play statistics from Client.txt (opt-in).
+        let dashboard = crate::pages::dashboard::DashboardPage::new(&ctx, &paths, economy.service(), build.service());
+        // GitHub Releases: a daily check (if enabled), installs only on a click.
+        let updates = crate::pages::updates::UpdatesUi::new(&ctx, &paths);
+        let trade = {
+            let svc = economy.service();
+            let rates: valtrix_pricecheck::trade::RatesProvider = Arc::new(move |league: &str| {
+                let cat = valtrix_economy::Category::Currency;
+                svc.ensure(league, cat);
+                let data = svc.state(league, cat).data?;
+                valtrix_pricecheck::trade::rates_from_divine_values(data.ex_per_div, |id| {
+                    data.items.iter().find(|i| i.id == id).map(|i| i.value_div)
+                })
+            });
+            Arc::new(valtrix_pricecheck::trade::TradeMarket::new(&config.user_agent(), rates))
+        };
+        let shared: SharedRef = Arc::new(Mutex::new(Shared::new(config.clone(), trade)));
+        {
+            let wake_ctx = ctx.clone();
+            lock(&shared).session.set_waker(Arc::new(move || {
+                wake_ctx.request_repaint_of(overlay_id());
+                wake_ctx.request_repaint();
+            }));
+        }
+
+        // Hotkeys must be created on the event-loop thread (here, inside the creator).
+        let (hk_tx, hotkey_rx) = channel();
+        let mut hotkey_error = None;
+        let hotkeys = match HotkeyService::new() {
+            Ok(mut svc) => {
+                if let Err(e) = svc.set_price_check(&config.hotkeys.price_check) {
+                    tracing::warn!("hotkey registration failed: {e}");
+                    hotkey_error = Some(e.to_string());
+                }
+                let hk_ctx = ctx.clone();
+                HotkeyService::set_handler(move |id| {
+                    let _ = hk_tx.send(id);
+                    hk_ctx.request_repaint();
+                });
+                Some(svc)
+            }
+            Err(e) => {
+                tracing::error!("hotkey manager unavailable: {e}");
+                hotkey_error = Some(e.to_string());
+                None
+            }
+        };
+
+        // Tray icon: the app keeps running there when the window is closed.
+        #[cfg(windows)]
+        let tray = {
+            let t = crate::i18n::tr(config.general.language);
+            let tray = crate::tray::Tray::new(&ctx, t.tray_open, t.tray_quit);
+            if tray.is_none() && config.general.start_minimized {
+                // Started hidden but there is no tray to come back from.
+                ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Visible(true));
+            }
+            tray
+        };
+
+        #[cfg(windows)]
+        let config_lang = config.general.language;
+        let show_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if crate::devshot::DevShot::from_env().is_none() {
+            let (flag, ctx) = (show_requested.clone(), ctx.clone());
+            valtrix_platform::instance::listen(crate::INSTANCE_NAME, move || {
+                flag.store(true, std::sync::atomic::Ordering::Relaxed);
+                ctx.request_repaint();
+            });
+        }
+        let (capture_tx, capture_rx) = channel();
+        tracing::info!(
+            "Valtrix {} started; config at {}",
+            valtrix_core::APP_VERSION,
+            paths.config_file().display()
+        );
+        Self {
+            shared,
+            paths,
+            page: Page::Dashboard,
+            applied_scale: config.overlay.scale,
+            applied_palette: palette,
+            cfg: config,
+            cfg_changed_at: None,
+            hotkeys,
+            hotkey_error,
+            capturing_hotkey: false,
+            league_custom: false,
+            pc_settings: false,
+            demo_items: demo_items::load(),
+            logs_text: None,
+            toasts: Vec::new(),
+            economy,
+            build,
+            craft,
+            shop,
+            dashboard,
+            updates,
+            hotkey_rx,
+            capture_tx,
+            capture_rx,
+            capture_busy: false,
+            last_press: None,
+            overlay_was_open: false,
+            devshot: crate::devshot::DevShot::from_env(),
+            #[cfg(windows)]
+            tray_lang: config_lang,
+            #[cfg(windows)]
+            tray,
+            quitting: false,
+            show_requested,
+        }
+    }
+
+    pub(crate) fn t(&self) -> &'static Tr {
+        tr(self.cfg.general.language)
+    }
+
+    pub(crate) fn toast(&mut self, text: impl Into<String>, color: Color32) {
+        self.toasts.push(Toast {
+            text: text.into(),
+            color,
+            until: Instant::now() + Duration::from_secs(5),
+        });
+    }
+
+    /// Hotkey pressed: capture the item on a worker thread (never block the UI).
+    fn on_price_check_hotkey(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        // Double-press protection: ignore presses while a capture runs or within 250 ms.
+        if self.capture_busy || self.last_press.is_some_and(|t| now - t < Duration::from_millis(250)) {
+            return;
+        }
+        self.last_press = Some(now);
+        self.capture_busy = true;
+        let keys = match self.cfg.price_check.copy_mode {
+            CopyMode::CtrlAltC => CopyKeys::CtrlAltC,
+            CopyMode::CtrlC => CopyKeys::CtrlC,
+            CopyMode::ClipboardOnly => CopyKeys::None,
+        };
+        let restore = self.cfg.price_check.restore_clipboard;
+        let tx = self.capture_tx.clone();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new().name("capture".into()).spawn(move || {
+            let cursor = valtrix_platform::window::cursor_pos();
+            let result = capture_item_text(keys, Duration::from_millis(600), restore);
+            let _ = tx.send((result, cursor));
+            ctx.request_repaint();
+        });
+        if spawned.is_err() {
+            self.capture_busy = false;
+        }
+    }
+
+    /// Parses `text` and opens the overlay (at the cursor unless pinned / fixed).
+    pub(crate) fn check_text(&mut self, ctx: &egui::Context, text: &str, cursor: Option<(i32, i32)>) {
+        let t = self.t();
+        let (pos, work) = self.overlay_position(ctx, cursor);
+        let mut sh = lock(&self.shared);
+        sh.last_text = Some(text.to_owned());
+        sh.overlay.error = None;
+        sh.roll_multiplier = 1.0;
+        match sh.session.check_text(text) {
+            Ok(()) => {}
+            Err(e) => {
+                sh.session.clear();
+                sh.overlay.error = Some(match e {
+                    ParseError::Empty => t.toast_clipboard_empty.to_owned(),
+                    ParseError::NotAnItem => t.toast_not_item.to_owned(),
+                });
+            }
+        }
+        // A new check replaces the card: unless pinned, the overlay re-opens (fade) next
+        // to the new item.
+        if !(sh.overlay.open && sh.overlay.pinned) {
+            sh.overlay.pos = pos;
+            sh.overlay.work = Some(work);
+            sh.overlay.fit_pending = true;
+            sh.overlay.shown_at = Instant::now();
+        } else if !sh.overlay.open {
+            sh.overlay.shown_at = Instant::now();
+        }
+        sh.overlay.open = true;
+        drop(sh);
+        ctx.request_repaint_of(overlay_id());
+        ctx.request_repaint();
+    }
+
+    /// Where the overlay opens, inside the work area of the monitor under the cursor:
+    /// centred (default — clear of the stash on the left and the inventory on the right),
+    /// beside the cursor, or at a fixed spot. Returns the top-left and the work area.
+    fn overlay_position(&self, ctx: &egui::Context, cursor: Option<(i32, i32)>) -> (egui::Pos2, egui::Rect) {
+        let ppp = ctx.native_pixels_per_point().unwrap_or(1.0).max(0.5);
+        let monitor = ctx.input(|i| i.viewport().monitor_size).unwrap_or(vec2(1920.0, 1080.0));
+        let cursor_px = cursor.or_else(valtrix_platform::window::cursor_pos);
+        let work = cursor_px
+            .and_then(|(x, y)| valtrix_platform::window::work_area_at(x, y))
+            .map(|(l, t, r, b)| {
+                egui::Rect::from_min_max(
+                    pos2(l as f32 / ppp, t as f32 / ppp),
+                    pos2(r as f32 / ppp, b as f32 / ppp),
+                )
+            })
+            .unwrap_or_else(|| egui::Rect::from_min_size(egui::Pos2::ZERO, monitor));
+        let inset = work.shrink(8.0);
+        if self.cfg.overlay.anchor == OverlayAnchor::Fixed {
+            let [x, y] = self.cfg.overlay.fixed_pos;
+            return (pos2(x, y), work);
+        }
+        let w = self.cfg.overlay.width;
+        if self.cfg.overlay.anchor == OverlayAnchor::Center {
+            // Vertical centring is finished in overlay.rs once the height is known.
+            let est_h = lock(&self.shared).overlay.size.y.clamp(360.0, inset.height());
+            let x = (work.center().x - w / 2.0).clamp(inset.left(), (inset.right() - w).max(inset.left()));
+            let y = (work.center().y - est_h / 2.0).clamp(inset.top(), (inset.bottom() - est_h).max(inset.top()));
+            return (pos2(x, y), work);
+        }
+        let (cx, cy) = cursor_px
+            .map(|(x, y)| (x as f32 / ppp, y as f32 / ppp))
+            .unwrap_or((work.center().x, work.top() + work.height() / 3.0));
+        let gap = 28.0;
+        let x = if cx > work.center().x { cx - gap - w } else { cx + gap };
+        let x = x.clamp(inset.left(), (inset.right() - w).max(inset.left()));
+        // Start a little above the cursor; the overlay glides up later if its content
+        // would not fit below (see overlay.rs), it never runs off the bottom.
+        let room = 420.0_f32.min(inset.height());
+        let y = (cy - 80.0).clamp(inset.top(), (inset.bottom() - room).max(inset.top()));
+        (pos2(x, y), work)
+    }
+
+    pub(crate) fn close_overlay(&mut self, ctx: &egui::Context) {
+        lock(&self.shared).overlay.open = false;
+        ctx.send_viewport_cmd_to(overlay_id(), ViewportCommand::Visible(false));
+        ctx.request_repaint();
+    }
+
+    pub(crate) fn mark_config_changed(&mut self) {
+        self.cfg_changed_at = Some(Instant::now());
+        lock(&self.shared).set_config(self.cfg.clone());
+    }
+
+    fn save_config_if_idle(&mut self) {
+        if let Some(at) = self.cfg_changed_at
+            && at.elapsed() > Duration::from_millis(600)
+        {
+            self.cfg_changed_at = None;
+            if let Err(e) = self.cfg.save(&self.paths.config_file()) {
+                tracing::error!("saving config failed: {e}");
+                self.toast(e.to_string(), DANGER);
+            }
+        }
+    }
+
+    pub(crate) fn apply_hotkey(&mut self, spec: &str) {
+        let Some(svc) = self.hotkeys.as_mut() else {
+            return;
+        };
+        match svc.set_price_check(spec) {
+            Ok(_) => {
+                self.cfg.hotkeys.price_check = spec.to_owned();
+                self.hotkey_error = None;
+                lock(&self.shared).hotkey_label = spec.to_owned();
+                self.mark_config_changed();
+            }
+            Err(e) => {
+                let msg = fmt1(self.t().toast_hotkey_failed_fmt, &e);
+                self.toast(msg, DANGER);
+                // Restore the previous working hotkey.
+                let old = self.cfg.hotkeys.price_check.clone();
+                if let Some(svc) = self.hotkeys.as_mut() {
+                    let _ = svc.set_price_check(&old);
+                }
+            }
+        }
+    }
+}
+
+impl ValtrixApp {
+    /// Tray clicks and menu, plus "close hides to the tray" for the main window.
+    fn tray_and_close(&mut self, ctx: &egui::Context) {
+        if self.show_requested.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            show_main_window(ctx);
+        }
+        #[cfg(windows)]
+        let has_tray = {
+            let actions: Vec<crate::tray::TrayAction> = self
+                .tray
+                .as_ref()
+                .map(|t| t.rx.try_iter().collect())
+                .unwrap_or_default();
+            for action in actions {
+                match action {
+                    crate::tray::TrayAction::Show => show_main_window(ctx),
+                    crate::tray::TrayAction::Quit => {
+                        self.quitting = true;
+                        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+                    }
+                }
+            }
+            if let Some(tray) = &self.tray
+                && self.tray_lang != self.cfg.general.language
+            {
+                self.tray_lang = self.cfg.general.language;
+                let t = self.t();
+                tray.set_labels(t.tray_open, t.tray_quit);
+            }
+            self.tray.is_some()
+        };
+        #[cfg(not(windows))]
+        let has_tray = false;
+
+        let close = ctx.input(|i| i.viewport().close_requested());
+        if close && !self.quitting && has_tray && self.cfg.general.close_to_tray && self.devshot.is_none() {
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Visible(false));
+            tracing::debug!("main window hidden to the tray");
+        }
+    }
+}
+
+/// Brings the main window back from the tray (or from the taskbar if minimized).
+fn show_main_window(ctx: &egui::Context) {
+    ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Visible(true));
+    ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Minimized(false));
+    ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
+    ctx.request_repaint();
+}
+
+impl eframe::App for ValtrixApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        // Transparent so the overlay's rounded corners show the game behind.
+        [0.0; 4]
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(mut shot) = self.devshot.take() {
+            // Screenshots stay offline and deterministic.
+            if !self.cfg.price_check.demo_mode {
+                self.cfg.price_check.demo_mode = true;
+                lock(&self.shared).set_config(self.cfg.clone());
+            }
+            if let Some(page) = shot.page.as_deref() {
+                self.page = match page {
+                    "settings" => Page::Settings,
+                    "about" => Page::About,
+                    "logs" => Page::Logs,
+                    "planned" => Page::Planned(FeatureId::Shop),
+                    "economy" => Page::Economy,
+                    "build" => Page::Build,
+                    "craft" => Page::Craft,
+                    "shop" => Page::Shop,
+                    "dashboard" => Page::Dashboard,
+                    _ => Page::PriceCheck,
+                };
+                self.pc_settings = page == "pc-settings";
+                if page == "build" {
+                    // Offline: the bundled synthetic character (or `VALTRIX_DEV_BUILD=refused|notfound|empty`).
+                    self.build
+                        .dev_fixture(std::env::var("VALTRIX_DEV_BUILD").ok().as_deref());
+                }
+                if page == "shop" || page == "settings" {
+                    // Offline: a synthetic demo history (`VALTRIX_DEV_TAB=off|ask|import|notfound|empty|edit`).
+                    self.shop.dev_fixture(&mut self.cfg);
+                }
+                if page == "dashboard" {
+                    // Offline: synthetic play statistics, fixture prices (`VALTRIX_DEV_LOG=off`).
+                    self.dashboard.dev_fixture();
+                }
+                if page == "craft" {
+                    // Offline: a seeded session, fixture prices (`VALTRIX_DEV_TAB=db|paste|empty`).
+                    self.craft.dev_fixture();
+                }
+            }
+            if let Some(lang) = shot.lang.take() {
+                self.cfg.general.language = Language::from_code(&lang).unwrap_or_default();
+                lock(&self.shared).set_config(self.cfg.clone());
+            }
+            if let Some(style) = shot.style.take() {
+                self.cfg.overlay.style = if style == "compact" {
+                    valtrix_core::config::OverlayStyle::Compact
+                } else {
+                    valtrix_core::config::OverlayStyle::Detailed
+                };
+                lock(&self.shared).set_config(self.cfg.clone());
+            }
+            if let Some(name) = shot.theme.take()
+                && let Some(th) = valtrix_core::config::ThemeId::ALL
+                    .into_iter()
+                    .find(|th| format!("{th:?}").eq_ignore_ascii_case(&name))
+            {
+                self.cfg.appearance.set_theme(th);
+            }
+            if let Some(glow) = shot.glow.take() {
+                let preset = valtrix_core::config::GlowPreset::ALL
+                    .into_iter()
+                    .find(|p| format!("{p:?}").eq_ignore_ascii_case(&glow));
+                if let Some(p) = preset {
+                    self.cfg.appearance.glow_preset = p;
+                }
+            }
+            if shot.tick(ctx, overlay_id())
+                && let Some(d) = self.demo_items.get(shot.item)
+            {
+                let text = d.text;
+                self.check_text(ctx, text, Some((140, 120)));
+            }
+            self.devshot = Some(shot);
+        }
+        self.tray_and_close(ctx);
+        self.shop.sync(&self.cfg, self.page == Page::Shop);
+        self.dashboard.tick(&self.cfg, &lock(&self.shared).history);
+        match self.updates.tick(&self.cfg) {
+            Some(crate::pages::updates::Event::Toast(text)) => self.toast(text, OK),
+            Some(crate::pages::updates::Event::Quit) => {
+                // The new version is already started and waits for the instance lock.
+                self.quitting = true;
+                ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
+            }
+            None => {}
+        }
+        let pc_id = self.hotkeys.as_ref().and_then(|h| h.price_check_id());
+        while let Ok(id) = self.hotkey_rx.try_recv() {
+            if Some(id) == pc_id && !self.capturing_hotkey && self.cfg.price_check.enabled {
+                self.on_price_check_hotkey(ctx);
+            }
+        }
+        while let Ok((result, cursor)) = self.capture_rx.try_recv() {
+            self.capture_busy = false;
+            // The hotkey toggles: pressed again while the overlay is open, it closes the
+            // overlay — on the same item, on empty space or on something that is not an
+            // item. On a different item the card switches to that item.
+            let (open, same_item) = {
+                let sh = lock(&self.shared);
+                let same = matches!((&result, sh.last_text.as_deref()), (Ok(o), Some(last)) if o.text == last);
+                (sh.overlay.open, same)
+            };
+            let not_item = match &result {
+                Ok(o) => valtrix_poe_data::parse_item(&o.text).is_err(),
+                Err(_) => true,
+            };
+            if open && (same_item || not_item) {
+                self.close_overlay(ctx);
+                continue;
+            }
+            match result {
+                Ok(outcome) => self.check_text(ctx, &outcome.text, cursor),
+                Err(e) => {
+                    tracing::info!("capture failed: {e}");
+                    let t = self.t();
+                    let msg = match e {
+                        CaptureError::NoText => t.toast_clipboard_empty.to_owned(),
+                        other => fmt1(t.toast_capture_failed_fmt, other),
+                    };
+                    let (pos, work) = self.overlay_position(ctx, cursor);
+                    let mut sh = lock(&self.shared);
+                    sh.session.clear();
+                    sh.overlay.error = Some(msg);
+                    sh.overlay.pos = pos;
+                    sh.overlay.work = Some(work);
+                    sh.overlay.fit_pending = true;
+                    if !sh.overlay.open {
+                        sh.overlay.shown_at = Instant::now();
+                    }
+                    sh.overlay.open = true;
+                }
+            }
+        }
+
+        let open = {
+            let mut sh = lock(&self.shared);
+            sh.poll();
+            sh.overlay.open
+        };
+        // The hub may be minimized: make sure a root pass runs to open/close the overlay.
+        if open != self.overlay_was_open {
+            self.overlay_was_open = open;
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint();
+        }
+
+        if (self.cfg.overlay.scale - self.applied_scale).abs() > f32::EPSILON {
+            self.applied_scale = self.cfg.overlay.scale;
+            theme::apply(ctx, self.applied_scale, self.applied_palette);
+        }
+        let palette = theme::Palette::from_config(&self.cfg.appearance);
+        if palette != self.applied_palette {
+            self.applied_palette = palette;
+            theme::set_palette(ctx, palette);
+            ctx.request_repaint_of(overlay_id());
+        }
+        self.save_config_if_idle();
+        if self.cfg_changed_at.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(700));
+        }
+        self.toasts.retain(|t| t.until > Instant::now());
+        if !self.toasts.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let rad = if maximized { 0 } else { R_LG };
+        let full = ui.max_rect();
+
+        // Backgrounds, painted once with the window's rounded corners: content colour
+        // everywhere, darker navigation column on the left.
+        {
+            let p = ui.painter();
+            p.rect_filled(full, CornerRadius::same(rad), skin().bg1);
+            let nav = egui::Rect::from_min_max(full.min, pos2(full.left() + NAV_W, full.bottom()));
+            p.rect_filled(
+                nav,
+                CornerRadius {
+                    nw: rad,
+                    sw: rad,
+                    ne: 0,
+                    se: 0,
+                },
+                skin().bg0,
+            );
+        }
+        // Title strip: drag to move, double-click to maximise (registered first, so
+        // anything placed on top of it keeps its own clicks).
+        let bar = egui::Rect::from_min_max(full.min, pos2(full.right(), full.top() + TITLE_H));
+        let drag = ui.interact(bar, ui.scope_id().with("titlebar"), Sense::click_and_drag());
+        if drag.double_clicked() {
+            ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+        } else if drag.drag_started() {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+
+        egui::Panel::left("nav")
+            .exact_size(NAV_W)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(Frame::new().inner_margin(Margin::symmetric(12, 16)))
+            .show(ui, |ui| self.nav(ui));
+        egui::CentralPanel::no_frame()
+            .frame(Frame::new().inner_margin(Margin {
+                left: 28,
+                right: 20,
+                top: TITLE_H as i8,
+                bottom: 18,
+            }))
+            .show(ui, |ui| {
+                // Ambient neon light in the top-right corner of the content area.
+                let r = ui.max_rect();
+                let spot = egui::Rect::from_center_size(pos2(r.right() - 120.0, r.top() - 60.0), vec2(360.0, 160.0));
+                if !flat() {
+                    ui.painter().add(
+                        egui::epaint::Shadow {
+                            offset: [0, 0],
+                            blur: 200,
+                            spread: 0,
+                            color: accent2().gamma_multiply(0.10 * glow_k()),
+                        }
+                        .as_shape(spot, CornerRadius::same(80)),
+                    );
+                }
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    let w = ui.available_width().min(1000.0);
+                    ui.set_max_width(w);
+                    match self.page {
+                        Page::Dashboard => {
+                            use crate::pages::dashboard::{Action, Shell};
+                            let shell = Shell {
+                                hotkey: &self.cfg.hotkeys.price_check,
+                                hotkey_ok: self.hotkey_error.is_none() && self.hotkeys.is_some(),
+                                shop: self.shop.service(),
+                            };
+                            match self.dashboard.show(ui, &self.cfg, &shell) {
+                                Some(Action::Open(page)) => self.page = page,
+                                Some(Action::EnableLog) => {
+                                    self.cfg.general.client_log.enabled = true;
+                                    self.mark_config_changed();
+                                }
+                                None => {}
+                            }
+                        }
+                        Page::PriceCheck => self.page_price_check(ui),
+                        Page::Economy => self.economy.show(ui, &self.cfg),
+                        Page::Build => {
+                            if self.build.show(ui, &mut self.cfg) {
+                                self.mark_config_changed();
+                            }
+                            if self.build.take_go_settings() {
+                                self.page = Page::Settings;
+                            }
+                        }
+                        Page::Craft => self.craft.show(ui, &self.cfg),
+                        Page::Shop => {
+                            if self.shop.show(ui, &mut self.cfg) {
+                                self.mark_config_changed();
+                            }
+                            if self.shop.take_go_settings() {
+                                self.page = Page::Settings;
+                            }
+                        }
+                        Page::Planned(id) => self.page_planned(ui, id),
+                        Page::Settings => self.page_settings(ui),
+                        Page::Logs => self.page_logs(ui),
+                        Page::About => self.page_about(ui),
+                    }
+                });
+            });
+
+        // Separator between navigation and content, fading out at both ends.
+        let sep_x = full.left() + NAV_W;
+        ui.painter().line_segment(
+            [pos2(sep_x, full.top() + 14.0), pos2(sep_x, full.bottom() - 14.0)],
+            Stroke::new(1.0, skin().border_soft),
+        );
+
+        window_buttons(ui, bar, maximized, rad);
+        if !maximized {
+            ui.painter().rect_stroke(
+                full,
+                CornerRadius::same(rad),
+                Stroke::new(1.0, skin().border),
+                egui::StrokeKind::Inside,
+            );
+            resize_handles(ui, full);
+        }
+        self.show_toasts(&ctx);
+        overlay::show(&ctx, &self.shared);
+    }
+}
+
+const NAV_W: f32 = 224.0;
+const TITLE_H: f32 = 40.0;
+
+/// Minimise / maximise / close, Windows-style hit areas with our own drawing.
+fn window_buttons(ui: &mut Ui, bar: egui::Rect, maximized: bool, rad: u8) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum B {
+        Min,
+        Max,
+        Close,
+    }
+    let (w, h) = (46.0, 34.0);
+    for (i, b) in [B::Close, B::Max, B::Min].into_iter().enumerate() {
+        let rect = egui::Rect::from_min_size(pos2(bar.right() - w * (i as f32 + 1.0), bar.top()), vec2(w, h));
+        let resp = ui.interact(rect, ui.scope_id().with(("winbtn", i)), Sense::click());
+        let hov = anim(ui.ctx(), resp.id, resp.hovered(), 0.1);
+        let p = ui.painter();
+        if hov > 0.0 {
+            let (fill, corner) = match b {
+                B::Close => (
+                    Color32::from_rgb(0xd9, 0x34, 0x3f).gamma_multiply(hov),
+                    CornerRadius {
+                        ne: rad,
+                        ..Default::default()
+                    },
+                ),
+                _ => (skin().bg4.gamma_multiply(hov * 0.8), CornerRadius::ZERO),
+            };
+            p.rect_filled(rect, corner, fill);
+        }
+        let fg = lerp_color(skin().text_dim, Color32::WHITE, hov);
+        let c = rect.center();
+        let s = Stroke::new(1.1, fg);
+        match b {
+            B::Min => {
+                p.line_segment([pos2(c.x - 5.0, c.y), pos2(c.x + 5.0, c.y)], s);
+            }
+            B::Max if maximized => {
+                p.rect_stroke(
+                    egui::Rect::from_center_size(c + vec2(-1.5, 1.5), vec2(8.0, 8.0)),
+                    1.5,
+                    s,
+                    egui::StrokeKind::Middle,
+                );
+                p.line_segment([pos2(c.x - 2.5, c.y - 4.5), pos2(c.x + 4.5, c.y - 4.5)], s);
+                p.line_segment([pos2(c.x + 4.5, c.y - 4.5), pos2(c.x + 4.5, c.y + 2.5)], s);
+            }
+            B::Max => {
+                p.rect_stroke(
+                    egui::Rect::from_center_size(c, vec2(10.0, 10.0)),
+                    2.0,
+                    s,
+                    egui::StrokeKind::Middle,
+                );
+            }
+            B::Close => {
+                p.line_segment([c + vec2(-5.0, -5.0), c + vec2(5.0, 5.0)], s);
+                p.line_segment([c + vec2(5.0, -5.0), c + vec2(-5.0, 5.0)], s);
+            }
+        }
+        if resp.clicked() {
+            let cmd = match b {
+                B::Min => ViewportCommand::Minimized(true),
+                B::Max => ViewportCommand::Maximized(!maximized),
+                B::Close => ViewportCommand::Close,
+            };
+            ui.ctx().send_viewport_cmd(cmd);
+        }
+    }
+}
+
+/// Invisible resize borders for the frameless window (registered last = on top).
+fn resize_handles(ui: &mut Ui, full: egui::Rect) {
+    use egui::CursorIcon as C;
+    use egui::ResizeDirection as D;
+    let (e, k) = (5.0, 12.0); // edge thickness, corner size
+    let (l, r, t, b) = (full.left(), full.right(), full.top(), full.bottom());
+    let zones = [
+        (
+            egui::Rect::from_min_max(pos2(l + k, t), pos2(r - k, t + e)),
+            D::North,
+            C::ResizeVertical,
+        ),
+        (
+            egui::Rect::from_min_max(pos2(l + k, b - e), pos2(r - k, b)),
+            D::South,
+            C::ResizeVertical,
+        ),
+        (
+            egui::Rect::from_min_max(pos2(l, t + k), pos2(l + e, b - k)),
+            D::West,
+            C::ResizeHorizontal,
+        ),
+        (
+            egui::Rect::from_min_max(pos2(r - e, t + k), pos2(r, b - k)),
+            D::East,
+            C::ResizeHorizontal,
+        ),
+        (
+            egui::Rect::from_min_max(pos2(l, t), pos2(l + k, t + k)),
+            D::NorthWest,
+            C::ResizeNwSe,
+        ),
+        (
+            egui::Rect::from_min_max(pos2(r - k, b - k), pos2(r, b)),
+            D::SouthEast,
+            C::ResizeNwSe,
+        ),
+        (
+            egui::Rect::from_min_max(pos2(r - k, t), pos2(r, t + k)),
+            D::NorthEast,
+            C::ResizeNeSw,
+        ),
+        (
+            egui::Rect::from_min_max(pos2(l, b - k), pos2(l + k, b)),
+            D::SouthWest,
+            C::ResizeNeSw,
+        ),
+    ];
+    for (i, (rect, dir, cursor)) in zones.into_iter().enumerate() {
+        let resp = ui.interact(rect, ui.scope_id().with(("resize", i)), Sense::drag());
+        if resp.hovered() || resp.dragged() {
+            ui.ctx().set_cursor_icon(cursor);
+        }
+        if resp.drag_started() {
+            ui.ctx().send_viewport_cmd(ViewportCommand::BeginResize(dir));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Navigation
+// ---------------------------------------------------------------------------
+
+impl ValtrixApp {
+    fn nav(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+            let p = ui.painter();
+            let c = r.center();
+            let d = 12.0;
+            glow(p, r.shrink(6.0), 8, accent(), 0.6);
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    pos2(c.x, c.y - d),
+                    pos2(c.x + d, c.y),
+                    pos2(c.x, c.y + d),
+                    pos2(c.x - d, c.y),
+                ],
+                skin().bg1,
+                Stroke::new(1.5, accent()),
+            ));
+            p.add(egui::Shape::convex_polygon(
+                vec![
+                    pos2(c.x, c.y - 5.0),
+                    pos2(c.x + 5.0, c.y),
+                    pos2(c.x, c.y + 5.0),
+                    pos2(c.x - 5.0, c.y),
+                ],
+                accent2(),
+                Stroke::NONE,
+            ));
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(sb("VALTRIX", 16.0).color(skin().text).extra_letter_spacing(3.0));
+                ui.label(RichText::new(t.app_subtitle).size(11.0).color(skin().text_faint));
+            });
+        });
+        ui.add_space(22.0);
+        caption(ui, t.nav_modules);
+        ui.add_space(2.0);
+        for f in FEATURES {
+            let name = match f.id {
+                FeatureId::Dashboard => crate::pages::dashboard::strings::dt(self.cfg.general.language).title,
+                FeatureId::PriceCheck => t.feat_price_check,
+                FeatureId::Economy => t.feat_economy,
+                FeatureId::BuildTracker => t.feat_build_tracker,
+                FeatureId::Crafting => t.feat_crafting,
+                FeatureId::Shop => t.feat_shop,
+            };
+            let page = match f.id {
+                FeatureId::Dashboard => Page::Dashboard,
+                FeatureId::PriceCheck => Page::PriceCheck,
+                FeatureId::Economy => Page::Economy,
+                FeatureId::BuildTracker => Page::Build,
+                FeatureId::Crafting => Page::Craft,
+                FeatureId::Shop => Page::Shop,
+                #[allow(unreachable_patterns)]
+                other => Page::Planned(other),
+            };
+            let badge = (f.status == FeatureStatus::Planned).then_some(t.soon);
+            if nav_item(ui, feature_icon(f.id), name, self.page == page, badge).clicked() {
+                self.page = page;
+            }
+        }
+
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            self.nav_status(ui);
+            ui.add_space(10.0);
+            for (icon, name, page) in [
+                (Icon::Info, t.nav_about, Page::About),
+                (Icon::Doc, t.nav_logs, Page::Logs),
+                (Icon::Gear, t.nav_settings, Page::Settings),
+            ] {
+                let resp = nav_item(ui, icon, name, self.page == page, None);
+                if page == Page::Settings && self.updates.has_update() {
+                    crate::pages::updates::nav_badge(ui, &resp, t.upd_badge);
+                }
+                if resp.clicked() {
+                    if page == Page::Logs {
+                        self.reload_logs();
+                    }
+                    self.page = page;
+                }
+            }
+        });
+    }
+
+    fn nav_status(&self, ui: &mut Ui) {
+        let t = self.t();
+        let active = self.hotkey_error.is_none() && self.hotkeys.is_some();
+        let demo = |ui: &mut Ui| {
+            if self.cfg.price_check.demo_mode {
+                chip(ui, t.demo_chip, skin().bg0, WARN).on_hover_text(t.demo_banner_text);
+            }
+        };
+        // Called inside a bottom-up layout: what is added first ends up lowest.
+        if active {
+            ui.horizontal(|ui| {
+                status_pill(ui, &fmt1(t.hotkey_active_fmt, &self.cfg.hotkeys.price_check), OK);
+                demo(ui);
+            });
+        } else {
+            // The "not registered" pill is too long to share its row with the chip.
+            demo(ui);
+            status_pill(ui, t.hotkey_inactive, DANGER).on_hover_text(self.hotkey_error.clone().unwrap_or_default());
+        }
+    }
+
+    fn show_toasts(&mut self, ctx: &egui::Context) {
+        if self.toasts.is_empty() {
+            return;
+        }
+        egui::Area::new(egui::Id::unique("valtrix-toasts"))
+            .anchor(Align2::RIGHT_BOTTOM, vec2(-18.0, -18.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                for toast in &self.toasts {
+                    Frame::new()
+                        .fill(skin().bg2)
+                        .stroke(Stroke::new(1.0, toast.color.gamma_multiply(0.6)))
+                        .corner_radius(CornerRadius::same(R_MD))
+                        .inner_margin(Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.set_max_width(360.0);
+                            ui.label(RichText::new(&toast.text).color(toast.color));
+                        });
+                    ui.add_space(6.0);
+                }
+            });
+    }
+}
+
+fn nav_item(ui: &mut Ui, icon: Icon, text: &str, selected: bool, badge: Option<&str>) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+    let p = ui.painter();
+    let planned = badge.is_some();
+    let sel = anim(ui.ctx(), resp.id.with("sel"), selected, 0.18);
+    let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+    if sel > 0.0 {
+        p.rect_filled(rect, CornerRadius::same(R_MD), skin().bg2.gamma_multiply(sel));
+        let bar = egui::Rect::from_min_size(pos2(rect.left(), rect.top() + 9.0), vec2(3.0, rect.height() - 18.0));
+        glow(p, bar, 2, accent(), sel);
+        gradient_rect(p, bar, 2, sel);
+    } else if h > 0.0 {
+        p.rect_filled(rect, CornerRadius::same(R_MD), skin().bg2.gamma_multiply(h * 0.6));
+    }
+    let fg = if selected {
+        accent()
+    } else if planned {
+        skin().text_faint
+    } else if resp.hovered() {
+        skin().text
+    } else {
+        skin().text_dim
+    };
+    paint_icon(
+        p,
+        egui::Rect::from_center_size(pos2(rect.left() + 22.0, rect.center().y), vec2(14.0, 14.0)),
+        icon,
+        fg,
+    );
+    p.text(
+        pos2(rect.left() + 40.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        if selected {
+            semibold(13.5)
+        } else {
+            egui::FontId::proportional(13.5)
+        },
+        if selected { skin().text } else { fg },
+    );
+    if let Some(b) = badge {
+        let galley = p.layout_no_wrap(b.to_owned(), egui::FontId::proportional(10.5), skin().text_dim);
+        let br = egui::Rect::from_min_size(
+            pos2(rect.right() - galley.size().x - 18.0, rect.center().y - 9.0),
+            vec2(galley.size().x + 10.0, 18.0),
+        );
+        p.rect_filled(br, CornerRadius::same(R_SM), skin().bg3);
+        p.galley(
+            pos2(br.left() + 5.0, br.center().y - galley.size().y / 2.0),
+            galley,
+            skin().text_dim,
+        );
+    }
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn feature_icon(id: FeatureId) -> Icon {
+    match id {
+        FeatureId::Dashboard => Icon::Grid,
+        FeatureId::PriceCheck => Icon::Coin,
+        FeatureId::Economy => Icon::Chart,
+        FeatureId::BuildTracker => Icon::Shield,
+        FeatureId::Crafting => Icon::Hammer,
+        FeatureId::Shop => Icon::Bag,
+    }
+}

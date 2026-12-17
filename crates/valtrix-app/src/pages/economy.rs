@@ -1,0 +1,570 @@
+//! Economy module: poe.ninja-style price table for exchange categories.
+//!
+//! Data is fetched only while this page is open (see `valtrix-economy`), cached on
+//! disk, and never sent anywhere.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use egui::{Align2, ColorImage, CornerRadius, FontId, Rect, RichText, Sense, Stroke, TextureHandle, Ui, pos2, vec2};
+use valtrix_core::config::AppConfig;
+use valtrix_core::paths::AppPaths;
+use valtrix_economy::{Category, CategoryState, EconItem, EconomyService, Overview};
+use valtrix_poe_data::trade_data::resolve_league;
+use valtrix_pricecheck::currency::Currency;
+
+use crate::card::format::value;
+use crate::i18n::{Tr, fmt1, tr};
+use crate::theme::*;
+use crate::widgets::*;
+
+const ROW_H: f32 = 40.0;
+const CAT_W: f32 = 188.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Display {
+    Adaptive,
+    Divine,
+    Exalted,
+    Chaos,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SortBy {
+    Name,
+    Value,
+    Change,
+    Volume,
+}
+
+pub struct EconomyPage {
+    svc: Arc<EconomyService>,
+    cat: Category,
+    filter: String,
+    display: Display,
+    sort: SortBy,
+    desc: bool,
+    icons: HashMap<String, TextureHandle>,
+}
+
+impl EconomyPage {
+    pub fn new(ctx: &egui::Context, paths: &AppPaths, cfg: &AppConfig) -> Self {
+        let waker_ctx = ctx.clone();
+        Self {
+            svc: Arc::new(EconomyService::new(
+                paths.data_dir.join("cache"),
+                cfg.user_agent(),
+                Arc::new(move || waker_ctx.request_repaint()),
+            )),
+            cat: Category::Currency,
+            filter: String::new(),
+            display: Display::Adaptive,
+            sort: SortBy::Value,
+            desc: true,
+            icons: HashMap::new(),
+        }
+    }
+
+    /// The poe.ninja service (also the price checker's source of currency rates).
+    pub fn service(&self) -> Arc<EconomyService> {
+        self.svc.clone()
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, cfg: &AppConfig) {
+        let t = tr(cfg.general.language);
+        let league = resolve_league(&cfg.price_check.league).to_owned();
+        self.svc.ensure(&league, self.cat);
+        let st = self.svc.state(&league, self.cat);
+
+        self.header(ui, t, &league, &st);
+        ui.add_space(14.0);
+
+        ui.horizontal_top(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(CAT_W);
+                self.categories(ui, cfg);
+            });
+            ui.add_space(14.0);
+            ui.vertical(|ui| {
+                self.toolbar(ui, t);
+                ui.add_space(8.0);
+                self.table(ui, t, &league, &st);
+            });
+        });
+    }
+
+    fn header(&mut self, ui: &mut Ui, t: &Tr, league: &str, st: &CategoryState) {
+        ui.horizontal(|ui| {
+            ui.label(sb(t.feat_economy, 26.0));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let can = st.can_refresh();
+                let resp = ui.add_enabled_ui(can, |ui| icon_text_button(ui, Icon::Refresh, t.btn_refresh, false));
+                if resp.inner.clicked() {
+                    self.svc.refresh(league, self.cat);
+                }
+                if !can && !st.loading {
+                    resp.response.on_hover_text(t.econ_refresh_wait);
+                }
+                if icon_text_button(ui, Icon::External, "poe.ninja", false)
+                    .on_hover_text(t.econ_open_ninja)
+                    .clicked()
+                {
+                    let _ = open::that("https://poe.ninja/poe2/economy");
+                }
+            });
+        });
+        let updated = match st.fetched_at.and_then(|at| at.elapsed().ok()) {
+            Some(age) if age.as_secs() < 60 => t.econ_updated_now.to_owned(),
+            Some(age) => fmt1(t.econ_updated_fmt, age_text(t, age.as_secs())),
+            None if st.loading => t.econ_loading.to_owned(),
+            None => String::new(),
+        };
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(fmt1(t.econ_subtitle_fmt, league)).color(skin().text_dim));
+            if !updated.is_empty() {
+                ui.label(RichText::new(format!("·  {updated}")).color(skin().text_faint));
+            }
+            if st.loading && st.data.is_some() {
+                ui.add(egui::Spinner::new().size(12.0).color(accent()));
+            }
+        });
+    }
+
+    fn categories(&mut self, ui: &mut Ui, cfg: &AppConfig) {
+        for cat in Category::ALL {
+            let label = crate::i18n::category_label(cat, cfg.general.language);
+            if category_item(ui, label, self.cat == cat).clicked() {
+                self.cat = cat;
+            }
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui, t: &Tr) {
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.filter)
+                    .hint_text(t.econ_filter_hint)
+                    .desired_width(240.0)
+                    .margin(vec2(10.0, 6.0)),
+            );
+            ui.add_space(8.0);
+            ui.label(RichText::new(t.econ_value_in).size(12.5).color(skin().text_dim));
+            segmented(
+                ui,
+                &mut self.display,
+                &[
+                    (Display::Adaptive, t.econ_adaptive),
+                    (Display::Divine, "div"),
+                    (Display::Exalted, "ex"),
+                    (Display::Chaos, "chaos"),
+                ],
+            );
+        });
+    }
+
+    fn table(&mut self, ui: &mut Ui, t: &Tr, league: &str, st: &CategoryState) {
+        let Some(data) = st.data.clone() else {
+            if let (Some(err), false) = (&st.error, st.loading) {
+                banner(ui, DANGER, t.econ_error_title, err);
+                ui.add_space(8.0);
+                if primary_button(ui, t.btn_retry).clicked() {
+                    self.svc.refresh(league, self.cat);
+                }
+            } else {
+                for _ in 0..10 {
+                    skeleton(ui, ui.available_width(), ROW_H - 8.0);
+                    ui.add_space(8.0);
+                }
+            }
+            return;
+        };
+        if let Some(err) = &st.error {
+            banner(ui, WARN, t.econ_error_title, &fmt1(t.econ_cached_fmt, err));
+            ui.add_space(8.0);
+        }
+
+        let needle = self.filter.trim().to_lowercase();
+        let mut rows: Vec<&EconItem> = data
+            .items
+            .iter()
+            .filter(|i| needle.is_empty() || i.name.to_lowercase().contains(&needle))
+            .collect();
+        rows.sort_by(|a, b| {
+            let o = match self.sort {
+                SortBy::Name => a.name.cmp(&b.name),
+                SortBy::Value => a.value_div.total_cmp(&b.value_div),
+                SortBy::Change => a
+                    .change_7d
+                    .unwrap_or(f64::MIN)
+                    .total_cmp(&b.change_7d.unwrap_or(f64::MIN)),
+                SortBy::Volume => a.volume_div.total_cmp(&b.volume_div),
+            };
+            let o = if self.desc { o.reverse() } else { o };
+            o.then_with(|| a.name.cmp(&b.name))
+        });
+
+        let width = ui.available_width();
+        let cols = Cols::new(width);
+        self.table_header(ui, t, &cols, width);
+        if rows.is_empty() {
+            ui.add_space(10.0);
+            ui.label(RichText::new(t.econ_nothing_found).color(skin().text_faint));
+        }
+        for (i, item) in rows.iter().enumerate() {
+            ui.push_id(&item.id, |ui| self.row(ui, t, item, &data, &cols, i));
+        }
+        ui.add_space(10.0);
+        ui.label(RichText::new(t.econ_note).size(11.5).italics().color(skin().text_faint));
+    }
+
+    fn table_header(&mut self, ui: &mut Ui, t: &Tr, c: &Cols, width: f32) {
+        let (rect, _) = ui.allocate_exact_size(vec2(width, 26.0), Sense::hover());
+        let cells = [
+            (SortBy::Name, t.econ_col_name, rect.left() + 10.0, Align2::LEFT_CENTER),
+            (
+                SortBy::Value,
+                t.econ_col_value,
+                rect.left() + c.value_right,
+                Align2::RIGHT_CENTER,
+            ),
+            (
+                SortBy::Change,
+                t.econ_col_change,
+                rect.left() + c.change_x,
+                Align2::LEFT_CENTER,
+            ),
+            (
+                SortBy::Volume,
+                t.econ_col_volume,
+                rect.left() + c.volume_right,
+                Align2::RIGHT_CENTER,
+            ),
+        ];
+        for (key, label, x, align) in cells {
+            let active = self.sort == key;
+            let arrow = if active {
+                if self.desc { " ↓" } else { " ↑" }
+            } else {
+                ""
+            };
+            let text = format!("{}{arrow}", label.to_uppercase());
+            let g = ui.painter().layout_no_wrap(text, semibold(10.5), skin().text_faint);
+            let hit = align
+                .anchor_size(pos2(x, rect.center().y), g.size())
+                .expand2(vec2(6.0, 4.0));
+            let resp = ui.interact(hit, ui.scope_id().with(("sort", label)), Sense::click());
+            let h = anim(ui.ctx(), resp.id, resp.hovered(), 0.12);
+            let color = if active {
+                accent_hi()
+            } else {
+                lerp_color(skin().text_faint, skin().text, h)
+            };
+            ui.painter().galley(hit.shrink2(vec2(6.0, 4.0)).min, g, color);
+            if key == SortBy::Volume {
+                resp.clone().on_hover_text(t.econ_volume_tooltip);
+            }
+            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if active {
+                    self.desc = !self.desc;
+                } else {
+                    self.sort = key;
+                    self.desc = key != SortBy::Name;
+                }
+            }
+        }
+        ui.painter().line_segment(
+            [pos2(rect.left(), rect.bottom()), pos2(rect.right(), rect.bottom())],
+            Stroke::new(1.0, skin().border_soft),
+        );
+    }
+
+    fn row(&mut self, ui: &mut Ui, t: &Tr, item: &EconItem, data: &Overview, c: &Cols, index: usize) {
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+        let icon_tex = self.icon(ui.ctx(), item.icon_url.as_deref());
+        let p = ui.painter();
+        if index % 2 == 1 {
+            p.rect_filled(rect, CornerRadius::same(R_SM), skin().bg2.gamma_multiply(0.45));
+        }
+        if h > 0.0 {
+            p.rect_filled(rect, CornerRadius::same(R_SM), skin().bg3.gamma_multiply(h));
+        }
+        let y = rect.center().y;
+        let x0 = rect.left();
+
+        // Icon + name.
+        let icon_rect = Rect::from_center_size(pos2(x0 + 24.0, y), vec2(30.0, 30.0));
+        match icon_tex {
+            Some(id) => {
+                p.image(
+                    id,
+                    icon_rect,
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+            }
+            None => {
+                p.circle_filled(icon_rect.center(), 11.0, skin().bg3);
+            }
+        }
+        let name_w = c.value_right - c.value_w - 54.0;
+        let g = p.layout(
+            item.name.clone(),
+            FontId::proportional(13.5),
+            lerp_color(skin().text, egui::Color32::WHITE, h),
+            name_w,
+        );
+        let g = if g.rows.len() > 1 {
+            // Too long for one line: truncate.
+            let mut job = egui::text::LayoutJob::single_section(
+                item.name.clone(),
+                egui::TextFormat {
+                    font_id: FontId::proportional(13.5),
+                    color: skin().text,
+                    ..Default::default()
+                },
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(name_w);
+            ui.fonts_mut(|f| f.layout_job(job))
+        } else {
+            g
+        };
+        p.galley(pos2(x0 + 48.0, y - g.size().y / 2.0), g, skin().text);
+
+        // Value: amount right-aligned, currency icon after it.
+        let (amount, cur) = self.value_in(item, data);
+        let icon = Rect::from_center_size(pos2(x0 + c.value_right - 10.0, y), vec2(20.0, 20.0));
+        currency_icon(p, icon, cur);
+        p.text(
+            pos2(icon.left() - 5.0, y),
+            Align2::RIGHT_CENTER,
+            fmt_amount(amount),
+            semibold(13.5),
+            skin().text,
+        );
+
+        // 7-day sparkline + change.
+        let spark = Rect::from_min_size(pos2(x0 + c.change_x, y - 11.0), vec2(c.spark_w, 22.0));
+        let change = item.change_7d.unwrap_or(0.0);
+        let col = if change >= 0.0 { OK } else { DANGER };
+        sparkline(p, spark, &item.sparkline, col);
+        if let Some(ch) = item.change_7d {
+            p.text(
+                pos2(spark.right() + 8.0, y),
+                Align2::LEFT_CENTER,
+                format!("{}{:.0}%", if ch >= 0.0 { "+" } else { "" }, ch),
+                FontId::proportional(12.5),
+                col,
+            );
+        }
+
+        // Volume per hour (divines).
+        let vicon = Rect::from_center_size(pos2(x0 + c.volume_right - 8.0, y), vec2(16.0, 16.0));
+        currency_icon(p, vicon, Currency::Divine);
+        p.text(
+            pos2(vicon.left() - 4.0, y),
+            Align2::RIGHT_CENTER,
+            compact(item.volume_div),
+            FontId::proportional(12.5),
+            skin().text_dim,
+        );
+
+        smooth_tooltip(ui, &resp, 300.0, |ui| {
+            ui.label(sb(&item.name, 13.5));
+            ui.add_space(2.0);
+            for c in [Currency::Divine, Currency::Exalted, Currency::Chaos] {
+                ui.horizontal(|ui| {
+                    let v = convert(item.value_div, c, data);
+                    money(
+                        ui,
+                        &fmt_amount(v),
+                        c,
+                        13.0,
+                        skin().text,
+                        Some(crate::i18n::currency_name(t, c)),
+                    );
+                });
+            }
+            ui.label(
+                RichText::new(format!("{}: {}", t.econ_col_volume, compact(item.volume_div)))
+                    .size(11.5)
+                    .color(skin().text_faint),
+            );
+        });
+    }
+
+    fn value_in(&self, item: &EconItem, data: &Overview) -> (f64, Currency) {
+        let cur = match self.display {
+            Display::Divine => Currency::Divine,
+            Display::Exalted => Currency::Exalted,
+            Display::Chaos => Currency::Chaos,
+            Display::Adaptive => match item.id.as_str() {
+                // Base currencies are shown in another currency (1 div = 1 div says nothing).
+                "divine" | "exalted" => Currency::Chaos,
+                "chaos" => Currency::Exalted,
+                _ if item.value_div >= 1.0 => Currency::Divine,
+                _ if item.value_div * data.chaos_per_div >= 1.0 => Currency::Chaos,
+                _ => Currency::Exalted,
+            },
+        };
+        (convert(item.value_div, cur, data), cur)
+    }
+
+    /// Texture for an item icon; queues the download on first use.
+    fn icon(&mut self, ctx: &egui::Context, url: Option<&str>) -> Option<egui::TextureId> {
+        let url = url?;
+        if let Some(t) = self.icons.get(url) {
+            return Some(t.id());
+        }
+        let img = self.svc.take_icon(url)?;
+        let tex = ctx.load_texture(
+            format!("ninja:{url}"),
+            ColorImage::from_rgba_unmultiplied(img.size, &img.rgba),
+            egui::TextureOptions::LINEAR,
+        );
+        let id = tex.id();
+        self.icons.insert(url.to_owned(), tex);
+        Some(id)
+    }
+}
+
+/// Column x offsets inside the table.
+struct Cols {
+    value_right: f32,
+    value_w: f32,
+    change_x: f32,
+    spark_w: f32,
+    volume_right: f32,
+}
+
+impl Cols {
+    fn new(width: f32) -> Self {
+        let volume_right = width - 10.0;
+        let change_x = volume_right - 110.0 - 128.0;
+        let value_right = change_x - 26.0;
+        Self {
+            value_right,
+            value_w: 92.0,
+            change_x,
+            spark_w: 64.0,
+            volume_right,
+        }
+    }
+}
+
+fn convert(value_div: f64, cur: Currency, data: &Overview) -> f64 {
+    match cur {
+        Currency::Divine => value_div,
+        Currency::Exalted => value_div * data.ex_per_div,
+        Currency::Chaos => value_div * data.chaos_per_div,
+        _ => value_div,
+    }
+}
+
+fn fmt_amount(v: f64) -> String {
+    if !v.is_finite() {
+        return "—".into();
+    }
+    if v >= 1000.0 {
+        return compact(v);
+    }
+    if v >= 100.0 {
+        return format!("{v:.0}");
+    }
+    if v >= 0.01 {
+        return value((v * 100.0).round() / 100.0);
+    }
+    format!("{v:.4}").trim_end_matches('0').to_owned()
+}
+
+fn compact(v: f64) -> String {
+    if v >= 1_000_000.0 {
+        format!("{:.1}M", v / 1_000_000.0)
+    } else if v >= 10_000.0 {
+        format!("{:.0}k", v / 1000.0)
+    } else if v >= 1000.0 {
+        format!("{:.1}k", v / 1000.0)
+    } else if v >= 10.0 {
+        format!("{v:.0}")
+    } else {
+        format!("{v:.1}")
+    }
+}
+
+fn age_text(t: &Tr, secs: u64) -> String {
+    match secs {
+        0..3600 => fmt1(t.econ_minutes_fmt, secs / 60),
+        _ => fmt1(t.econ_hours_fmt, secs / 3600),
+    }
+}
+
+/// 7-day line with a soft fill below it; gaps (`None`) are skipped.
+fn sparkline(p: &egui::Painter, rect: Rect, data: &[Option<f64>], color: egui::Color32) {
+    let pts: Vec<(usize, f64)> = data.iter().enumerate().filter_map(|(i, v)| v.map(|v| (i, v))).collect();
+    if pts.len() < 2 {
+        p.line_segment(
+            [pos2(rect.left(), rect.center().y), pos2(rect.right(), rect.center().y)],
+            Stroke::new(1.0, skin().border),
+        );
+        return;
+    }
+    let (lo, hi) = pts
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(lo, hi), (_, v)| (lo.min(*v), hi.max(*v)));
+    let span = (hi - lo).max(1e-9);
+    let n = (data.len().max(2) - 1) as f32;
+    let at = |i: usize, v: f64| {
+        pos2(
+            rect.left() + rect.width() * i as f32 / n,
+            rect.bottom() - 2.0 - (rect.height() - 4.0) * ((v - lo) / span) as f32,
+        )
+    };
+    let line: Vec<egui::Pos2> = pts.iter().map(|(i, v)| at(*i, *v)).collect();
+    let mut fill = egui::Mesh::default();
+    for q in &line {
+        fill.colored_vertex(*q, color.gamma_multiply(0.22));
+        fill.colored_vertex(pos2(q.x, rect.bottom()), egui::Color32::TRANSPARENT);
+    }
+    for i in 0..line.len() as u32 - 1 {
+        let (a, b) = (i * 2, (i + 1) * 2);
+        fill.add_triangle(a, b, b + 1);
+        fill.add_triangle(a, b + 1, a + 1);
+    }
+    p.add(fill);
+    p.add(egui::Shape::line(line, Stroke::new(1.6, color)));
+}
+
+fn category_item(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    let sel = anim(ui.ctx(), resp.id.with("sel"), selected, 0.18);
+    let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    let p = ui.painter();
+    if sel > 0.0 {
+        p.rect_filled(rect, CornerRadius::same(R_MD), skin().bg2.gamma_multiply(sel));
+        let bar = Rect::from_min_size(pos2(rect.left(), rect.top() + 8.0), vec2(3.0, rect.height() - 16.0));
+        glow(p, bar, 2, accent(), sel);
+        gradient_rect(p, bar, 2, sel);
+    } else if h > 0.0 {
+        p.rect_filled(rect, CornerRadius::same(R_MD), skin().bg2.gamma_multiply(h * 0.6));
+    }
+    let color = if selected {
+        skin().text
+    } else {
+        lerp_color(skin().text_dim, skin().text, h)
+    };
+    p.text(
+        pos2(rect.left() + 14.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        text,
+        if selected {
+            semibold(13.0)
+        } else {
+            FontId::proportional(13.0)
+        },
+        color,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}

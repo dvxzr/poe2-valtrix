@@ -1,0 +1,363 @@
+//! Client-side limiter for the official trade API.
+//!
+//! GGG announces its limits in response headers:
+//!
+//! ```text
+//! X-Rate-Limit-Policy: trade-search-request-limit
+//! X-Rate-Limit-Rules: Ip
+//! X-Rate-Limit-Ip: 5:10:60,15:60:300,...        (max hits : window s : penalty s)
+//! X-Rate-Limit-Ip-State: 1:10:0,2:60:0,...      (current hits : window s : restricted s)
+//! ```
+//!
+//! The limiter keeps every window one request below the announced maximum, trusts the
+//! server's own counters (other tools or a browser on the same IP count too) and never
+//! retries a 429 on its own: it waits out `Retry-After` and reports the wait instead.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::market::MarketError;
+
+/// Which endpoint family a request belongs to; each has its own server policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Endpoint {
+    Search,
+    Fetch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rule {
+    pub max: u32,
+    pub window: Duration,
+}
+
+#[derive(Debug, Default)]
+struct Policy {
+    rules: Vec<Rule>,
+    sent: VecDeque<Instant>,
+    blocked_until: Option<Instant>,
+    /// Extra client-side spacing between requests (batch tools); not overwritten by
+    /// server headers.
+    min_interval: Duration,
+}
+
+/// Rules observed from the live API (December 2026); used until the first response
+/// tells us the current ones.
+fn initial_rules(e: Endpoint) -> Vec<Rule> {
+    let r = |max, secs| Rule {
+        max,
+        window: Duration::from_secs(secs),
+    };
+    match e {
+        Endpoint::Search => vec![r(5, 10), r(15, 60), r(30, 300), r(600, 21600)],
+        Endpoint::Fetch => vec![r(12, 4), r(16, 12), r(50, 300), r(1000, 21600)],
+    }
+}
+
+/// Requests kept free in every window: headroom for clock skew and for a browser
+/// tab the user may have open on the same IP.
+const HEADROOM: u32 = 1;
+
+#[derive(Debug, Default)]
+pub struct RateLimiter {
+    policies: Mutex<HashMap<Endpoint, Policy>>,
+    spacing: Mutex<Spacing>,
+}
+
+/// Optional random gap between any two requests (all endpoints together), for batch
+/// tools: an even, machine-like cadence is avoided and nothing goes out faster than `min`.
+#[derive(Debug, Default)]
+struct Spacing {
+    min: Duration,
+    max: Duration,
+    next_at: Option<Instant>,
+    rng: u64,
+}
+
+impl Spacing {
+    /// xorshift64*: plenty for jitter, no extra dependency.
+    fn next_gap(&mut self) -> Duration {
+        if self.rng == 0 {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0x9e37_79b9, |d| d.as_nanos() as u64);
+            self.rng = nanos | 1;
+        }
+        self.rng ^= self.rng >> 12;
+        self.rng ^= self.rng << 25;
+        self.rng ^= self.rng >> 27;
+        let unit = (self.rng.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 11) as f64 / (1u64 << 53) as f64;
+        let span = self.max.saturating_sub(self.min);
+        self.min + span.mul_f64(unit)
+    }
+}
+
+impl RateLimiter {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn with<R>(&self, e: Endpoint, f: impl FnOnce(&mut Policy) -> R) -> R {
+        let mut g = self.policies.lock().unwrap_or_else(|p| p.into_inner());
+        let p = g.entry(e).or_insert_with(|| Policy {
+            rules: initial_rules(e),
+            ..Policy::default()
+        });
+        f(p)
+    }
+
+    /// Keeps at least `interval` between two requests to `e`, on top of GGG's rules.
+    pub fn set_min_interval(&self, e: Endpoint, interval: Duration) {
+        self.with(e, |p| p.min_interval = interval);
+    }
+
+    /// Spaces every request (search and fetch alike) by a random gap in `min..=max`.
+    pub fn set_random_spacing(&self, min: Duration, max: Duration) {
+        let mut sp = self.spacing.lock().unwrap_or_else(|p| p.into_inner());
+        sp.min = min;
+        sp.max = max.max(min);
+    }
+
+    fn spacing_wait(&self, now: Instant) -> Duration {
+        let sp = self.spacing.lock().unwrap_or_else(|p| p.into_inner());
+        sp.next_at.map_or(Duration::ZERO, |t| t.saturating_duration_since(now))
+    }
+
+    fn schedule_next(&self, now: Instant) {
+        let mut sp = self.spacing.lock().unwrap_or_else(|p| p.into_inner());
+        if !sp.max.is_zero() {
+            let gap = sp.next_gap();
+            sp.next_at = Some(now + gap);
+        }
+    }
+
+    /// How long a request to `e` has to wait right now.
+    pub fn wait_time(&self, e: Endpoint, now: Instant) -> Duration {
+        self.with(e, |p| wait_for(p, now))
+    }
+
+    /// Blocks until a request to `e` is allowed, then records it.
+    /// Fails instead of waiting longer than `max_wait` (the UI shows the wait).
+    pub fn acquire(&self, e: Endpoint, cancel: &AtomicBool, max_wait: Duration) -> Result<(), MarketError> {
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(MarketError::Cancelled);
+            }
+            let now = Instant::now();
+            let gap = self.spacing_wait(now);
+            let wait = self.with(e, |p| {
+                let w = wait_for(p, now).max(gap);
+                if w.is_zero() {
+                    p.sent.push_back(now);
+                }
+                w
+            });
+            if wait.is_zero() {
+                self.schedule_next(now);
+                return Ok(());
+            }
+            if wait > max_wait {
+                tracing::warn!("{e:?} request held back: limiter wait {wait:?} exceeds {max_wait:?}");
+                return Err(MarketError::RateLimited {
+                    retry_after_secs: wait.as_secs().max(1),
+                });
+            }
+            std::thread::sleep(wait.min(Duration::from_millis(100)));
+        }
+    }
+
+    /// Learns the current rules and counters from a response's headers.
+    pub fn update(&self, e: Endpoint, header: impl Fn(&str) -> Option<String>) {
+        let now = Instant::now();
+        let Some(names) = header("x-rate-limit-rules") else {
+            return;
+        };
+        let mut rules = Vec::new();
+        let mut block = Duration::ZERO;
+        for name in names.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+            let limits = header(&format!("x-rate-limit-{name}")).map(|v| parse_triples(&v));
+            let state = header(&format!("x-rate-limit-{name}-state")).map(|v| parse_triples(&v));
+            if let Some(limits) = &limits {
+                rules.extend(limits.iter().map(|&(max, window, _)| Rule {
+                    max,
+                    window: Duration::from_secs(u64::from(window)),
+                }));
+            }
+            // Trust the server's counters: if a window is (nearly) full — possibly because
+            // of requests we did not make — wait the whole window out.
+            for &(current, window, restricted) in state.iter().flatten() {
+                if restricted > 0 {
+                    block = block.max(Duration::from_secs(u64::from(restricted)));
+                }
+                let max = limits
+                    .iter()
+                    .flatten()
+                    .find(|l| l.1 == window)
+                    .map_or(u32::MAX, |l| l.0);
+                if current.saturating_add(HEADROOM) >= max {
+                    block = block.max(Duration::from_secs(u64::from(window)));
+                }
+            }
+        }
+        self.with(e, |p| {
+            if !rules.is_empty() {
+                p.rules = rules;
+            }
+            if !block.is_zero() {
+                p.blocked_until = Some(p.blocked_until.map_or(now + block, |b| b.max(now + block)));
+            }
+        });
+    }
+
+    /// A 429 answer: honour `Retry-After` (seconds), at least the shortest window.
+    pub fn penalise(&self, e: Endpoint, retry_after_secs: Option<u64>) -> u64 {
+        let now = Instant::now();
+        self.with(e, |p| {
+            let min_window = p.rules.iter().map(|r| r.window.as_secs()).min().unwrap_or(60);
+            let secs = retry_after_secs.unwrap_or(min_window).max(1);
+            p.blocked_until = Some(now + Duration::from_secs(secs));
+            secs
+        })
+    }
+}
+
+fn wait_for(p: &mut Policy, now: Instant) -> Duration {
+    let longest = p.rules.iter().map(|r| r.window).max().unwrap_or_default();
+    while p.sent.front().is_some_and(|t| now.duration_since(*t) > longest) {
+        p.sent.pop_front();
+    }
+    let mut wait = p
+        .blocked_until
+        .map_or(Duration::ZERO, |b| b.saturating_duration_since(now));
+    if let Some(last) = p.sent.back() {
+        wait = wait.max((*last + p.min_interval).saturating_duration_since(now));
+    }
+    for r in &p.rules {
+        let allowed = r.max.saturating_sub(HEADROOM).max(1) as usize;
+        let in_window: Vec<&Instant> = p.sent.iter().filter(|t| now.duration_since(**t) < r.window).collect();
+        if in_window.len() >= allowed {
+            // The request that has to leave the window before another one fits.
+            let oldest = in_window[in_window.len() - allowed];
+            wait = wait.max((*oldest + r.window).saturating_duration_since(now));
+        }
+    }
+    wait
+}
+
+/// `"5:10:60,15:60:300"` → `[(5, 10, 60), (15, 60, 300)]`.
+fn parse_triples(v: &str) -> Vec<(u32, u32, u32)> {
+    v.split(',')
+        .filter_map(|part| {
+            let mut it = part.trim().split(':').map(|n| n.trim().parse::<u32>().ok());
+            Some((it.next()??, it.next()??, it.next()??))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn headers(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                .map(|(_, v)| (*v).to_owned())
+        }
+    }
+
+    #[test]
+    fn parses_rule_triples() {
+        assert_eq!(parse_triples("5:10:60, 15:60:300"), vec![(5, 10, 60), (15, 60, 300)]);
+        assert_eq!(parse_triples("bad,1:2:3"), vec![(1, 2, 3)]);
+    }
+
+    #[test]
+    fn keeps_one_request_of_headroom() {
+        let l = RateLimiter::new();
+        let t0 = Instant::now();
+        // Search: 5 per 10 s → at most 4 back to back.
+        for _ in 0..4 {
+            assert!(l.wait_time(Endpoint::Search, t0).is_zero());
+            l.with(Endpoint::Search, |p| p.sent.push_back(t0));
+        }
+        let w = l.wait_time(Endpoint::Search, t0);
+        assert!(w > Duration::from_secs(9) && w <= Duration::from_secs(10), "{w:?}");
+        // Fetch has its own budget.
+        assert!(l.wait_time(Endpoint::Fetch, t0).is_zero());
+    }
+
+    #[test]
+    fn server_counters_and_restrictions_block() {
+        let l = RateLimiter::new();
+        // Someone else on this IP already used 4 of 5 searches in the 10 s window.
+        l.update(
+            Endpoint::Search,
+            headers(&[
+                ("X-Rate-Limit-Rules", "Ip"),
+                ("X-Rate-Limit-Ip", "5:10:60,15:60:300"),
+                ("X-Rate-Limit-Ip-State", "4:10:0,4:60:0"),
+            ]),
+        );
+        let w = l.wait_time(Endpoint::Search, Instant::now());
+        assert!(w > Duration::from_secs(8), "{w:?}");
+
+        let l = RateLimiter::new();
+        l.update(
+            Endpoint::Fetch,
+            headers(&[
+                ("X-Rate-Limit-Rules", "Ip"),
+                ("X-Rate-Limit-Ip", "12:4:10"),
+                ("X-Rate-Limit-Ip-State", "13:4:10"),
+            ]),
+        );
+        let w = l.wait_time(Endpoint::Fetch, Instant::now());
+        assert!(w > Duration::from_secs(8), "{w:?}");
+    }
+
+    #[test]
+    fn min_interval_spaces_requests() {
+        let l = RateLimiter::new();
+        l.set_min_interval(Endpoint::Search, Duration::from_secs(20));
+        let t0 = Instant::now();
+        l.with(Endpoint::Search, |p| p.sent.push_back(t0));
+        let w = l.wait_time(Endpoint::Search, t0);
+        assert!(w > Duration::from_secs(19), "{w:?}");
+    }
+
+    #[test]
+    fn too_long_wait_is_reported_not_slept() {
+        let l = RateLimiter::new();
+        let secs = l.penalise(Endpoint::Search, Some(120));
+        assert_eq!(secs, 120);
+        let err = l
+            .acquire(Endpoint::Search, &AtomicBool::new(false), Duration::from_secs(5))
+            .unwrap_err();
+        assert!(matches!(err, MarketError::RateLimited { retry_after_secs } if retry_after_secs >= 100));
+    }
+
+    #[test]
+    fn random_spacing_applies_across_endpoints() {
+        let l = RateLimiter::new();
+        l.set_random_spacing(Duration::from_secs(10), Duration::from_secs(30));
+        let cancel = AtomicBool::new(false);
+        l.acquire(Endpoint::Search, &cancel, Duration::from_secs(1)).unwrap();
+        // The next request, even to the other endpoint, has to wait 10..=30 s.
+        let err = l.acquire(Endpoint::Fetch, &cancel, Duration::from_secs(1)).unwrap_err();
+        let MarketError::RateLimited { retry_after_secs } = err else {
+            panic!("{err:?}");
+        };
+        assert!((9..=30).contains(&retry_after_secs), "{retry_after_secs}");
+        let mut sp = Spacing {
+            min: Duration::from_secs(10),
+            max: Duration::from_secs(30),
+            ..Spacing::default()
+        };
+        let gaps: Vec<Duration> = (0..200).map(|_| sp.next_gap()).collect();
+        assert!(gaps.iter().all(|g| (10.0..=30.0).contains(&g.as_secs_f64())));
+        assert!(gaps.iter().any(|g| g.as_secs_f64() < 15.0) && gaps.iter().any(|g| g.as_secs_f64() > 25.0));
+    }
+}

@@ -1,0 +1,312 @@
+//! Background fetching with a disk cache. The UI thread only reads snapshots and
+//! queues requests; two worker threads do the network work (category data, icons).
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::category::Category;
+use crate::model::{Overview, parse_overview};
+use crate::{FRESH_FOR, MIN_REFETCH, MIRROR, league_slug};
+
+const API: &str = "https://poe.ninja/poe2/api/economy/exchange/current/overview";
+
+/// What the UI knows about one category of one league.
+#[derive(Debug, Clone, Default)]
+pub struct CategoryState {
+    pub data: Option<Arc<Overview>>,
+    /// When `data` was fetched from poe.ninja (file time for disk-cached data).
+    pub fetched_at: Option<SystemTime>,
+    pub loading: bool,
+    pub error: Option<String>,
+    last_request: Option<Instant>,
+    /// The disk cache was already read for a cache-only request.
+    cache_read: bool,
+}
+
+impl CategoryState {
+    pub fn is_fresh(&self) -> bool {
+        self.fetched_at
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < FRESH_FOR)
+    }
+
+    /// Manual refresh allowed (not loading, last request older than [`MIN_REFETCH`]).
+    pub fn can_refresh(&self) -> bool {
+        !self.loading && self.last_request.is_none_or(|t| t.elapsed() >= MIN_REFETCH)
+    }
+}
+
+/// Decoded item icon (RGBA8, unpremultiplied).
+#[derive(Debug, Clone)]
+pub struct IconImage {
+    pub size: [usize; 2],
+    pub rgba: Vec<u8>,
+}
+
+type Key = (String, Category);
+
+/// What a queued data request may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Disk cache, then the network when the cache is stale.
+    Normal,
+    /// Network now (manual refresh).
+    Force,
+    /// Disk cache only, never the network.
+    CacheOnly,
+}
+type Waker = Arc<dyn Fn() + Send + Sync>;
+
+#[derive(Default)]
+struct Inner {
+    categories: HashMap<Key, CategoryState>,
+    icons_requested: HashSet<String>,
+    icons_ready: HashMap<String, IconImage>,
+}
+
+pub struct EconomyService {
+    inner: Arc<Mutex<Inner>>,
+    data_tx: Sender<(Key, Mode)>,
+    icon_tx: Sender<String>,
+}
+
+fn lock(m: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl EconomyService {
+    /// `cache_dir`: where JSON and icons are cached; `user_agent`: sent with every request.
+    pub fn new(cache_dir: PathBuf, user_agent: String, waker: Waker) -> Self {
+        let inner = Arc::new(Mutex::new(Inner::default()));
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(20)))
+            .user_agent(user_agent)
+            .build()
+            .into();
+
+        let (data_tx, data_rx) = channel();
+        {
+            let (inner, agent, dir, waker) = (inner.clone(), agent.clone(), cache_dir.clone(), waker.clone());
+            let _ = std::thread::Builder::new()
+                .name("economy-data".into())
+                .spawn(move || data_worker(data_rx, &inner, &agent, &dir, &waker));
+        }
+        let (icon_tx, icon_rx) = channel();
+        {
+            let (inner, dir) = (inner.clone(), cache_dir.join("ninja-icons"));
+            let _ = std::thread::Builder::new()
+                .name("economy-icons".into())
+                .spawn(move || icon_worker(icon_rx, &inner, &agent, &dir, &waker));
+        }
+        Self {
+            inner,
+            data_tx,
+            icon_tx,
+        }
+    }
+
+    pub fn state(&self, league: &str, cat: Category) -> CategoryState {
+        lock(&self.inner)
+            .categories
+            .get(&(league.to_owned(), cat))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Loads the category if there is no fresh data (disk cache first, then network).
+    pub fn ensure(&self, league: &str, cat: Category) {
+        self.request(league, cat, false);
+    }
+
+    /// Shows whatever is in the disk cache (any age) without touching the network.
+    /// For passive views such as the dashboard; the Economy page uses [`Self::ensure`].
+    pub fn ensure_cached(&self, league: &str, cat: Category) {
+        let key = (league.to_owned(), cat);
+        let mut inner = lock(&self.inner);
+        let st = inner.categories.entry(key.clone()).or_default();
+        if st.data.is_none() && !st.loading && !st.cache_read {
+            st.cache_read = true;
+            let _ = self.data_tx.send((key, Mode::CacheOnly));
+        }
+    }
+
+    /// Re-downloads now, if [`CategoryState::can_refresh`].
+    pub fn refresh(&self, league: &str, cat: Category) {
+        self.request(league, cat, true);
+    }
+
+    fn request(&self, league: &str, cat: Category, force: bool) {
+        let key = (league.to_owned(), cat);
+        let mut inner = lock(&self.inner);
+        let st = inner.categories.entry(key.clone()).or_default();
+        let wanted = if force {
+            st.can_refresh()
+        } else {
+            !st.loading && !st.is_fresh() && st.last_request.is_none_or(|t| t.elapsed() >= MIN_REFETCH)
+        };
+        if wanted {
+            st.loading = true;
+            st.last_request = Some(Instant::now());
+            let _ = self.data_tx.send((key, if force { Mode::Force } else { Mode::Normal }));
+        }
+    }
+
+    /// Decoded icon for `url` once downloaded (returned once; the UI keeps the texture).
+    /// The first call queues the download.
+    pub fn take_icon(&self, url: &str) -> Option<IconImage> {
+        let mut inner = lock(&self.inner);
+        if let Some(img) = inner.icons_ready.remove(url) {
+            return Some(img);
+        }
+        if inner.icons_requested.insert(url.to_owned()) {
+            let _ = self.icon_tx.send(url.to_owned());
+        }
+        None
+    }
+}
+
+fn cache_file(dir: &Path, league: &str, cat: Category) -> PathBuf {
+    let league: String = league
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    dir.join("ninja").join(league).join(format!("{}.json", cat.api_type()))
+}
+
+fn data_worker(rx: Receiver<(Key, Mode)>, inner: &Mutex<Inner>, agent: &ureq::Agent, dir: &Path, waker: &Waker) {
+    for ((league, cat), mode) in rx {
+        let force = mode == Mode::Force;
+        let key = (league.clone(), cat);
+        let file = cache_file(dir, &league, cat);
+
+        // Disk cache: show it right away; skip the network while it is fresh.
+        let mut fresh_on_disk = false;
+        if let Ok(text) = std::fs::read_to_string(&file)
+            && let Ok(data) = parse_overview(&text)
+        {
+            let at = std::fs::metadata(&file).and_then(|m| m.modified()).ok();
+            fresh_on_disk = at.and_then(|t| t.elapsed().ok()).is_some_and(|a| a < FRESH_FOR);
+            let mut g = lock(inner);
+            let st = g.categories.entry(key.clone()).or_default();
+            if st.data.is_none() || force {
+                st.data = Some(Arc::new(data));
+                st.fetched_at = at;
+            }
+            if fresh_on_disk && !force {
+                st.loading = false;
+            }
+            drop(g);
+            waker();
+        }
+        if fresh_on_disk && !force {
+            continue;
+        }
+        if mode == Mode::CacheOnly {
+            continue;
+        }
+
+        let result = fetch(agent, &league, cat);
+        let mut g = lock(inner);
+        let st = g.categories.entry(key).or_default();
+        st.loading = false;
+        match result {
+            Ok((data, text)) => {
+                tracing::info!("poe.ninja {} / {}: {} items", league, cat.api_type(), data.items.len());
+                st.data = Some(Arc::new(data));
+                st.fetched_at = Some(SystemTime::now());
+                st.error = None;
+                drop(g);
+                if let Some(parent) = file.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if let Err(e) = std::fs::write(&file, text) {
+                    tracing::warn!("economy cache write failed: {e}");
+                }
+            }
+            Err(e) => {
+                tracing::warn!("poe.ninja {} / {} failed: {e}", league, cat.api_type());
+                st.error = Some(e);
+                drop(g);
+            }
+        }
+        waker();
+    }
+}
+
+/// The project's mirror first; poe.ninja itself only while the mirror is unavailable.
+fn fetch(agent: &ureq::Agent, league: &str, cat: Category) -> Result<(Overview, String), String> {
+    let get_text = |req: ureq::RequestBuilder<ureq::typestate::WithoutBody>| {
+        req.call()
+            .and_then(|mut r| r.body_mut().read_to_string())
+            .map_err(|e| e.to_string())
+            .and_then(|text| parse_overview(&text).map(|o| (o, text)).map_err(|e| e.to_string()))
+    };
+    let mirror = std::env::var("VALTRIX_NINJA_MIRROR").unwrap_or_else(|_| MIRROR.to_owned());
+    if mirror != "off" {
+        let url = format!(
+            "{}/{}/{}.json",
+            mirror.trim_end_matches('/'),
+            league_slug(league),
+            cat.api_type()
+        );
+        match get_text(agent.get(&url)) {
+            Ok(r) => return Ok(r),
+            Err(e) => tracing::warn!("economy mirror unavailable ({url}): {e}; asking poe.ninja directly"),
+        }
+    }
+    get_text(agent.get(API).query("league", league).query("type", cat.api_type()))
+}
+
+fn icon_file(dir: &Path, url: &str) -> PathBuf {
+    let tail = url.split("://").nth(1).unwrap_or(url);
+    let name: String = tail
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' { c } else { '_' })
+        .collect();
+    dir.join(name)
+}
+
+fn icon_worker(rx: Receiver<String>, inner: &Mutex<Inner>, agent: &ureq::Agent, dir: &Path, waker: &Waker) {
+    for url in rx {
+        let file = icon_file(dir, &url);
+        let bytes = match std::fs::read(&file) {
+            Ok(b) => Some(b),
+            Err(_) => {
+                let fetched = agent
+                    .get(&url)
+                    .call()
+                    .and_then(|mut r| r.body_mut().with_config().limit(2 << 20).read_to_vec());
+                match fetched {
+                    Ok(b) => {
+                        let _ = std::fs::create_dir_all(dir);
+                        let _ = std::fs::write(&file, &b);
+                        Some(b)
+                    }
+                    Err(e) => {
+                        tracing::debug!("icon {url}: {e}");
+                        None
+                    }
+                }
+            }
+        };
+        let Some(img) = bytes.and_then(|b| image::load_from_memory(&b).ok()) else {
+            continue;
+        };
+        let img = img.to_rgba8();
+        let icon = IconImage {
+            size: [img.width() as usize, img.height() as usize],
+            rgba: img.into_raw(),
+        };
+        lock(inner).icons_ready.insert(url, icon);
+        waker();
+    }
+}
