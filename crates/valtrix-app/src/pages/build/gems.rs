@@ -1,26 +1,53 @@
-//! Skills: one card per skill group. The active gem with its picture, level, quality,
-//! tags and description (bundled Path of Building gem data); the damage Path of
-//! Building computed (total, and for the main skill its hit / damage-over-time parts
-//! as a stacked bar); the damage types it deals (`valtrix_build::damage`: gem tags,
-//! ailments, the build's conversions — no per-element numbers exist); the weapon sets it
-//! is enabled in (I / II tabs like the paper doll's; dimmed when off in the doll's set);
-//! supports as small gems with names; in-game style tooltips.
+//! Skills: the main skill as a wide card, the others as compact cards (damaging skills
+//! first). Each shows the active gem with its picture and level; its damage (Path of
+//! Building's export for the main skill, the embedded Path of Building engine for every
+//! skill — see `engine.rs`); the damage types it deals with their share of the hit (from
+//! the engine; before it has run, `valtrix_build::damage`'s types from gem tags, supports,
+//! ailments and the build's conversions); a bar of the types under the number with the
+//! detail on hover; the weapon sets it is enabled in (I / II tabs like the paper doll's;
+//! dimmed when off in the doll's set); supports as small gems with names. Tags and the
+//! description are in the gem tooltip.
 
 use egui::{Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use valtrix_build::damage::{Element, ElementTag, Source, skill_elements};
 use valtrix_build::data::{GemInfo, gems};
-use valtrix_build::{Character, Gem, SkillGroup, WeaponSets};
+use valtrix_build::{Character, EngineCalc, Gem, SkillGroup, WeaponSets};
 
+use super::engine::Status;
 use super::strings::Bt;
 use super::*;
 use crate::icons::{Icons, gem_keys};
 
 /// `doll_set`: the weapon set shown on the paper doll; skills not enabled in it are dimmed.
+///
+/// Layout: the main skill (or the one with the most damage) first, as a wide card with
+/// its damage; the others as compact cards, damaging skills before buffs. Descriptions
+/// and gem tags are in the hover tooltip only.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn skills_section(ui: &mut Ui, t: &Tr, s: &Bt, lang: Language, icons: &Icons, ch: &Character, doll_set: u8) {
+pub(super) fn skills_section(
+    ui: &mut Ui,
+    t: &Tr,
+    s: &Bt,
+    lang: Language,
+    icons: &Icons,
+    ch: &Character,
+    doll_set: u8,
+    calc: Status,
+) {
     section_title(ui, s.skills_title, Some(ch.skills.len().to_string()));
+    if calc == Status::Running {
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.add(egui::Spinner::new().size(11.0).color(accent()));
+            ui.label(RichText::new(s.calc_running).size(11.5).color(skin().text_faint));
+        });
+    }
     ui.add_space(8.0);
-    if ch.skills.is_empty() {
+    let shown: Vec<usize> = (0..ch.skills.len())
+        .filter(|&i| ch.skills[i].main().is_some())
+        .collect();
+    if shown.is_empty() {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(s.no_skills).size(12.5).color(skin().text_dim));
@@ -38,31 +65,72 @@ pub(super) fn skills_section(ui: &mut Ui, t: &Tr, s: &Bt, lang: Language, icons:
             off: (!g.weapon_sets.contains(doll_set)).then_some(doll_set),
         })
     };
+    let elements: Vec<Vec<ElementTag>> = ch.skills.iter().map(|g| skill_elements(ch, g)).collect();
+
+    // Order: main skill, then by damage, then damaging skills without numbers, then the rest.
+    let lead = shown
+        .iter()
+        .copied()
+        .find(|&i| ch.skills[i].main_skill)
+        .or(top.filter(|i| shown.contains(i)));
+    let rank = |i: usize| -> (u8, f64) {
+        let g = &ch.skills[i];
+        match total_dps(g) {
+            Some(v) => (0, -v),
+            None if !elements[i].is_empty() => (1, 0.0),
+            None => (2, 0.0),
+        }
+    };
+    let mut rest: Vec<usize> = shown.iter().copied().filter(|&i| Some(i) != lead).collect();
+    rest.sort_by(|&a, &b| {
+        let (ka, va) = rank(a);
+        let (kb, vb) = rank(b);
+        ka.cmp(&kb).then(va.total_cmp(&vb))
+    });
+
+    if let Some(i) = lead {
+        let g = &ch.skills[i];
+        ui.push_id(("lead", i), |ui| {
+            dimmed(ui, set_of(g), |ui| {
+                skill_card_body(ui, t, s, lang, icons, g, true, set_of(g), &elements[i], calc, None);
+            });
+        });
+        ui.add_space(12.0);
+    }
+
     let gap = 12.0;
     let cols = if ui.available_width() > 760.0 { 2 } else { 1 };
     let w = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
-    let mut columns: Vec<Vec<usize>> = vec![Vec::new(); cols];
-    let mut heights = vec![0usize; cols];
-    for (i, g) in ch.skills.iter().enumerate() {
-        let c = (0..cols).min_by_key(|&c| heights[c]).unwrap_or(0);
-        heights[c] += 6 + g.gems.len() + if g.calc.is_some() { 4 } else { 0 };
-        columns[c].push(i);
-    }
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for col in columns {
-            ui.vertical(|ui| {
-                ui.set_width(w);
-                ui.spacing_mut().item_spacing.y = gap;
-                for i in col {
-                    let g = &ch.skills[i];
-                    let elements = skill_elements(ch, g);
+    // An even grid in reading order: rows of `cols` cards, the cards of a row equally tall.
+    ui.spacing_mut().item_spacing.y = gap;
+    for (r, row) in rest.chunks(cols).enumerate() {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (slot, &i) in row.iter().enumerate() {
+                let g = &ch.skills[i];
+                let pair = (row.len() > 1).then(|| Pair::new(&format!("skill-row-{r}"), slot));
+                ui.vertical(|ui| {
+                    ui.set_width(w);
                     ui.push_id(i, |ui| {
-                        skill_card(ui, t, s, lang, icons, g, top == Some(i), set_of(g), &elements);
+                        dimmed(ui, set_of(g), |ui| {
+                            skill_card_body(ui, t, s, lang, icons, g, false, set_of(g), &elements[i], calc, pair);
+                        });
                     });
-                }
-            });
+                });
+            }
+        });
+    }
+}
+
+/// Draws a skill not enabled in the weapon set the doll shows quietly dimmed.
+fn dimmed(ui: &mut Ui, set: Option<SetsShown>, add: impl FnOnce(&mut Ui)) {
+    let off = set.and_then(|v| v.off);
+    let dim = anim(ui.ctx(), ui.scope_id().with("set-dim"), off.is_some(), 0.2);
+    ui.scope(|ui| {
+        if dim > 0.0 {
+            ui.multiply_opacity(1.0 - 0.45 * dim);
         }
+        add(ui);
     });
 }
 
@@ -76,19 +144,6 @@ fn attr_color(info: Option<&GemInfo>) -> Color32 {
     }
 }
 
-fn tag_color(tag: &str) -> Color32 {
-    match tag {
-        "Fire" => FIRE,
-        "Cold" => COLD,
-        "Lightning" => LIGHTNING,
-        "Chaos" => CHAOS,
-        "Physical" => PHYSICAL,
-        "Minion" | "Companion" => EVASION,
-        "Persistent" | "Herald" | "Aura" | "Buff" => SPIRIT,
-        _ => skin().text_dim,
-    }
-}
-
 /// A skill's weapon sets as shown on its card.
 #[derive(Clone, Copy)]
 struct SetsShown {
@@ -97,33 +152,8 @@ struct SetsShown {
     off: Option<u8>,
 }
 
-/// `set`: the weapon sets, when worth showing; `elements`: its damage types.
-#[allow(clippy::too_many_arguments)]
-fn skill_card(
-    ui: &mut Ui,
-    t: &Tr,
-    s: &Bt,
-    lang: Language,
-    icons: &Icons,
-    g: &SkillGroup,
-    top: bool,
-    set: Option<SetsShown>,
-    elements: &[ElementTag],
-) {
-    if g.main().is_none() {
-        return;
-    }
-    // Not enabled in the weapon set the doll shows: quietly dimmed.
-    let off = set.and_then(|v| v.off);
-    let dim = anim(ui.ctx(), ui.scope_id().with("set-dim"), off.is_some(), 0.2);
-    ui.scope(|ui| {
-        if dim > 0.0 {
-            ui.multiply_opacity(1.0 - 0.45 * dim);
-        }
-        skill_card_body(ui, t, s, lang, icons, g, top, set, elements);
-    });
-}
-
+/// One skill. `lead`: the wide card on top (bigger picture, damage breakdown);
+/// otherwise a compact card. The gem tooltip (tags, description) is on the head.
 #[allow(clippy::too_many_arguments)]
 fn skill_card_body(
     ui: &mut Ui,
@@ -132,45 +162,67 @@ fn skill_card_body(
     lang: Language,
     icons: &Icons,
     g: &SkillGroup,
-    top: bool,
+    lead: bool,
     set: Option<SetsShown>,
     elements: &[ElementTag],
+    calc: Status,
+    pair: Option<Pair>,
 ) {
     let Some(main) = g.main() else {
         return;
     };
     let db = gems();
     let info = db.find(&main.gem_id, &main.skill_id, &main.name);
-    let frame_color = if g.main_skill || top {
+    let frame_color = if lead {
         accent().gamma_multiply(0.5)
     } else {
         skin().border_soft
+    };
+    let total = total_dps(g);
+    // The engine's split of the hit by damage type, when it has run.
+    let shares: Vec<(Element, f64)> = g.engine.as_ref().map(EngineCalc::shares).unwrap_or_default();
+    // The damage number takes the colour of the skill's own damage type when there is one
+    // (or one type makes most of the hit).
+    let own: Vec<Element> = elements
+        .iter()
+        .filter(|e| e.source != Source::Build)
+        .map(|e| e.element)
+        .collect();
+    let dps_color = match (shares.first(), own.as_slice()) {
+        (Some(&(e, share)), _) if share >= 0.6 => lerp_color(element_color(e), skin().text, 0.2),
+        (None, [e]) => lerp_color(element_color(*e), skin().text, 0.2),
+        _ if lead => accent_hi(),
+        _ => skin().text,
     };
     Frame::new()
         .fill(skin().bg2)
         .stroke(Stroke::new(1.0, frame_color))
         .corner_radius(CornerRadius::same(R_LG))
-        .inner_margin(Margin::same(14))
+        .inner_margin(Margin::same(if lead { 16 } else { 12 }))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            // Head: gem, name, level / quality, meta; total DPS on the right.
-            let total = g.calc.as_ref().and_then(|c| c.combined).or(g.best_dps().map(|d| d.dps));
+            let top = ui.cursor().top();
+            let pic = if lead { 52.0 } else { 38.0 };
+            let dps_w = if lead { 120.0 } else { 78.0 };
             let head = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
-                gem_picture(ui, r, icons, main, info, g.main_skill || top);
-                let dps_w = if total.is_some() { 96.0 } else { 0.0 };
+                let (r, _) = ui.allocate_exact_size(vec2(pic, pic), Sense::hover());
+                gem_picture(ui, r, icons, main, info, lead);
                 ui.vertical(|ui| {
                     ui.set_width((ui.available_width() - dps_w).max(80.0));
-                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    // Name, level / quality, main skill, weapon sets.
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label(sb(&main.name, 15.5).color(skin().text));
-                        if let Some(l) = main.level {
-                            chip(ui, &fmt1(t.build_gem_level_fmt, l), skin().text_dim, skin().bg3);
+                        ui.label(
+                            sb(crate::game_text::gem(&main.name), if lead { 17.0 } else { 14.5 }).color(skin().text),
+                        );
+                        let mut lvl = main.level.map(|l| fmt1(t.build_gem_level_fmt, l)).unwrap_or_default();
+                        if let Some(q) = main.quality.filter(|q| *q > 0) {
+                            lvl = format!("{lvl} · {q}%");
                         }
-                        if let Some(q) = main.quality {
-                            chip(ui, &format!("{q}%"), skin().text_dim, skin().bg3);
+                        if !lvl.is_empty() {
+                            ui.label(RichText::new(lvl).size(11.5).color(skin().text_faint));
                         }
                         if g.main_skill {
                             chip(ui, s.main_skill, accent_hi(), accent().gamma_multiply(0.18));
@@ -179,12 +231,13 @@ fn skill_card_body(
                             sets_badge(ui, s, v.sets, v.off);
                         }
                     });
+                    // Kind and requirements, then the damage types.
                     let mut meta = Vec::new();
                     if let Some(i) = info {
                         if !i.kind.is_empty() {
                             meta.push(i.kind.clone());
                         }
-                        if let Some(req) = main.level.and_then(|l| db.level_req(i, l)).filter(|r| *r > 0) {
+                        if lead && let Some(req) = main.level.and_then(|l| db.level_req(i, l)).filter(|r| *r > 0) {
                             meta.push(fmt1(s.req_level_fmt, req));
                         }
                         if i.spirit > 0 {
@@ -194,70 +247,97 @@ fn skill_card_body(
                     if !g.slot.is_empty() {
                         meta.push(fmt1(s.from_slot_fmt, pob_slot_label(s, &g.slot)));
                     }
-                    if !meta.is_empty() {
-                        ui.label(RichText::new(meta.join("  ·  ")).size(11.5).color(skin().text_faint));
+                    let meta = RichText::new(meta.join("  ·  ")).size(11.5).color(skin().text_faint);
+                    if shares.is_empty() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
+                            ui.label(meta);
+                            for tag in elements {
+                                element_chip(ui, s, *tag);
+                            }
+                        });
+                    } else {
+                        share_chips_row(ui, s, meta, &shares);
                     }
                 });
-                if let Some(v) = total {
-                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                        ui.with_layout(Layout::top_down(Align::Max), |ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.label(RichText::new("DPS").size(10.0).color(skin().text_faint));
-                            ui.label(sb(compact(v), 20.0).color(if g.main_skill || top {
-                                accent_hi()
-                            } else {
-                                skin().text
-                            }))
-                            .on_hover_text(format!("{} DPS", group_int(v, lang)));
-                        });
+                ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
+                    ui.with_layout(Layout::top_down(Align::Max), |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        match total {
+                            Some(v) => {
+                                ui.label(RichText::new("DPS").size(10.0).color(skin().text_faint));
+                                let num = ui.label(sb(compact(v), if lead { 26.0 } else { 18.0 }).color(dps_color));
+                                // The damage types under the number; the detail on hover.
+                                let resp = if shares.is_empty() {
+                                    num
+                                } else {
+                                    ui.add_space(3.0);
+                                    let w = num.rect.width().max(if lead { 72.0 } else { 44.0 });
+                                    num | type_bar(ui, &shares, w)
+                                };
+                                resp.on_hover_ui(|ui| dps_tooltip(ui, s, lang, v, &shares));
+                            }
+                            // A damaging skill without a number: say why.
+                            None if !elements.is_empty() => {
+                                let why = match calc {
+                                    Status::Running => s.calc_running,
+                                    Status::Done if g.engine.is_some() => s.no_dps_engine_tip,
+                                    _ => s.no_dps_tip,
+                                };
+                                ui.label(RichText::new("DPS").size(10.0).color(skin().text_faint));
+                                ui.label(sb("—", 18.0).color(skin().text_faint)).on_hover_text(why);
+                            }
+                            None => {}
+                        }
                     });
-                }
+                });
             });
             gem_tooltip(ui, s, icons, main, info, &head.response);
-            // Gem tags without the damage types (those have their own row).
-            let tags: Vec<String> = info
-                .map(|i| {
-                    i.tags
-                        .iter()
-                        .filter(|t| !Element::ALL.iter().any(|e| e.name() == t.as_str()))
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default();
-            if !tags.is_empty() {
-                ui.add_space(6.0);
-                tags_row(ui, &tags);
-            }
-            if !elements.is_empty() {
-                ui.add_space(8.0);
-                elements_row(ui, s, elements);
-            }
-            damage(ui, s, lang, g);
-            if let Some(d) = info.map(|i| i.description.as_str()).filter(|d| !d.is_empty()) {
-                ui.add_space(8.0);
-                ui.add(egui::Label::new(RichText::new(d).size(12.0).color(skin().text_dim)).wrap());
+            if lead {
+                damage(ui, s, lang, g);
             }
             let supports: Vec<&Gem> = g.supports().collect();
             if !supports.is_empty() {
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    ui.label(sb(s.supports.to_uppercase(), 10.0).color(skin().text_faint));
-                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
-                    ui.painter().line_segment(
-                        [pos2(r.left() + 4.0, r.center().y), pos2(r.right(), r.center().y)],
-                        Stroke::new(1.0, skin().border_soft),
-                    );
-                });
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    // No `push_id` here: a child scope would break the wrapping.
-                    for (i, sup) in supports.into_iter().enumerate() {
-                        support_chip(ui, t, s, icons, sup, i);
-                    }
-                });
+                ui.add_space(if lead { 12.0 } else { 8.0 });
+                if lead {
+                    ui.horizontal(|ui| {
+                        ui.label(sb(s.supports.to_uppercase(), 10.0).color(skin().text_faint));
+                        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
+                        ui.painter().line_segment(
+                            [pos2(r.left() + 4.0, r.center().y), pos2(r.right(), r.center().y)],
+                            Stroke::new(1.0, skin().border_soft),
+                        );
+                    });
+                    ui.add_space(6.0);
+                }
+                support_grid(ui, t, s, icons, &supports, lead);
+            }
+            // Same height as the other card of the row.
+            pad_to_pair(ui, pair, top);
+        });
+}
+
+/// Supports in an even grid of equal cells (a skill has at most 5): one row of five on
+/// the wide card (three per row when narrow), two per row on a compact card.
+fn support_grid(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, supports: &[&Gem], lead: bool) {
+    let gap = 6.0;
+    let avail = ui.available_width();
+    let cols: usize = match lead {
+        true if avail >= 5.0 * 150.0 => 5,
+        true => 3,
+        false if avail >= 300.0 => 2,
+        false => 1,
+    };
+    let cell = (avail - gap * (cols as f32 - 1.0)) / cols as f32;
+    ui.spacing_mut().item_spacing.y = gap;
+    for (r, row) in supports.chunks(cols).enumerate() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (c, sup) in row.iter().enumerate() {
+                support_chip(ui, t, s, icons, sup, r * cols + c, cell);
             }
         });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -311,6 +391,28 @@ pub(super) fn damage_parts(s: &Bt, g: &SkillGroup) -> Option<(Vec<Part>, Vec<Str
             facts.push(fmt1(s.crit_fmt, num1(v)));
         }
         note = s.dmg_note_main;
+    } else if let Some(e) = &g.engine {
+        // The embedded Path of Building engine: the same parts for every skill.
+        for (label, v, color) in [
+            (s.dmg_hit, e.hit, accent_hi()),
+            (s.dmg_dot, e.dot, accent2()),
+            (s.dmg_ignite, e.ignite, FIRE),
+            (s.dmg_bleed, e.bleed, PHYSICAL),
+            (s.dmg_poison, e.poison, CHAOS),
+        ] {
+            if v.is_finite() && v > 0.0 {
+                parts.push(Part { label, value: v, color });
+            }
+        }
+        if parts.is_empty() {
+            let value = e.dps()?;
+            parts.push(Part {
+                label: s.dmg_hit,
+                value,
+                color: accent_hi(),
+            });
+        }
+        note = s.dmg_note_engine;
     } else {
         // poe.ninja: hit and damage over time; Path of Building's Full DPS: a total.
         let d = g.best_dps()?;
@@ -335,17 +437,117 @@ pub(super) fn damage_parts(s: &Bt, g: &SkillGroup) -> Option<(Vec<Part>, Vec<Str
 }
 
 /// The skill's total damage per second (Path of Building's combined number for the
-/// main skill, else its Full DPS / poe.ninja number).
+/// main skill, else the embedded engine's, else its Full DPS / poe.ninja number).
 pub(super) fn total_dps(g: &SkillGroup) -> Option<f64> {
-    g.calc.as_ref().and_then(|c| c.combined).or(g.best_dps().map(|d| d.dps))
+    g.calc
+        .as_ref()
+        .and_then(|c| c.combined)
+        .or(g.engine.as_ref().and_then(EngineCalc::dps))
+        .or(g.best_dps().map(|d| d.dps))
+}
+
+/// A thin stacked bar of the damage types (largest first), `w` wide, right-aligned
+/// under the DPS number.
+fn type_bar(ui: &mut Ui, shares: &[(Element, f64)], w: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 4.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(2), skin().bg0);
+        let mut x = rect.left();
+        for &(e, share) in shares {
+            let seg_w = share as f32 * rect.width();
+            if seg_w < 0.5 {
+                continue;
+            }
+            let seg = Rect::from_min_max(pos2(x, rect.top()), pos2((x + seg_w).min(rect.right()), rect.bottom()));
+            p.rect_filled(seg, CornerRadius::ZERO, element_color(e));
+            x += seg_w;
+        }
+        // Rounded ends over the segments.
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(2),
+            Stroke::new(1.0, skin().bg2),
+            StrokeKind::Outside,
+        );
+    }
+    resp
+}
+
+/// `88%`, `<1%` for a share of the hit.
+fn pct(share: f64) -> String {
+    let v = share * 100.0;
+    if v > 0.0 && v < 1.0 {
+        "<1%".to_owned()
+    } else {
+        format!("{v:.0}%")
+    }
+}
+
+/// The DPS number's tooltip: the exact number and, from the engine, each damage type's
+/// share of the hit as a bar.
+fn dps_tooltip(ui: &mut Ui, s: &Bt, lang: Language, dps: f64, shares: &[(Element, f64)]) {
+    ui.label(sb(format!("{} DPS", group_int(dps, lang)), 13.0).color(skin().text));
+    if shares.is_empty() {
+        return;
+    }
+    ui.add_space(6.0);
+    ui.label(sb(s.dmg_types_title.to_uppercase(), 10.0).color(skin().text_faint));
+    ui.add_space(2.0);
+    let name_w = shares
+        .iter()
+        .map(|(e, _)| {
+            ui.painter()
+                .layout_no_wrap(
+                    element_name(s, *e).to_owned(),
+                    FontId::proportional(12.0),
+                    Color32::WHITE,
+                )
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    for &(e, share) in shares {
+        let c = element_color(e);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (dot, _) = ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 3.6, c);
+            let (name_r, _) = ui.allocate_exact_size(vec2(name_w, 14.0), Sense::hover());
+            ui.painter().text(
+                name_r.left_center(),
+                egui::Align2::LEFT_CENTER,
+                element_name(s, e),
+                FontId::proportional(12.0),
+                lerp_color(c, skin().text, 0.35),
+            );
+            let (bar, _) = ui.allocate_exact_size(vec2(120.0, 6.0), Sense::hover());
+            let (txt, _) = ui.allocate_exact_size(vec2(34.0, 14.0), Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(bar, CornerRadius::same(3), skin().bg0);
+            let fill = Rect::from_min_size(bar.min, vec2(bar.width() * share as f32, bar.height()));
+            p.rect_filled(fill, CornerRadius::same(3), c);
+            p.text(
+                txt.right_center(),
+                egui::Align2::RIGHT_CENTER,
+                pct(share),
+                semibold(12.0),
+                skin().text,
+            );
+        });
+    }
+    ui.add_space(4.0);
+    ui.set_max_width(name_w + 8.0 + 120.0 + 34.0 + 32.0);
+    ui.label(RichText::new(s.dmg_types_note).size(11.0).color(skin().text_faint));
 }
 
 fn damage(ui: &mut Ui, s: &Bt, lang: Language, g: &SkillGroup) {
     let Some((parts, facts, note)) = damage_parts(s, g) else {
         return;
     };
-    ui.add_space(10.0);
-    if !parts.is_empty() {
+    ui.add_space(12.0);
+    // A bar only when there is something to split (hits and damage over time, ...).
+    if parts.len() >= 2 {
         damage_bar(ui, &parts, lang);
         ui.add_space(5.0);
         ui.horizontal_wrapped(|ui| {
@@ -360,13 +562,17 @@ fn damage(ui: &mut Ui, s: &Bt, lang: Language, g: &SkillGroup) {
                 });
             }
         });
+        ui.add_space(4.0);
     }
-    if !facts.is_empty() {
-        ui.add_space(2.0);
-        ui.label(RichText::new(facts.join("  ·  ")).size(11.5).color(skin().text_dim));
+    // Facts in one line; where the numbers come from on hover.
+    let mut line = facts;
+    if parts.len() == 1 {
+        line.insert(0, format!("{} {}", parts[0].label, compact(parts[0].value)));
     }
-    ui.add_space(2.0);
-    ui.add(egui::Label::new(RichText::new(note).size(10.5).color(skin().text_faint)).wrap());
+    if !line.is_empty() {
+        ui.label(RichText::new(line.join("  ·  ")).size(12.0).color(skin().text_dim))
+            .on_hover_text(note);
+    }
 }
 
 /// Stacked bar of the damage parts; each part's share and number on hover.
@@ -409,24 +615,6 @@ pub(super) fn damage_bar(ui: &mut Ui, parts: &[Part], lang: Language) {
                 ))
                 .size(12.0)
                 .color(lerp_color(part.color, skin().text, 0.3)),
-            );
-        }
-    });
-}
-
-fn tags_row(ui: &mut Ui, tags: &[String]) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
-        for tag in tags {
-            let c = tag_color(tag);
-            pill(
-                ui,
-                &tag.to_uppercase(),
-                semibold(9.5),
-                lerp_color(c, skin().text, 0.15),
-                c.gamma_multiply(0.08),
-                c.gamma_multiply(0.25),
-                vec2(6.0, 2.5),
             );
         }
     });
@@ -529,6 +717,101 @@ pub(super) fn element_name(s: &Bt, e: Element) -> &'static str {
     }
 }
 
+/// The kind / slot line and the damage types with their shares, all in one row when
+/// they fit; else the types in a row of their own, the smaller ones as just a dot and
+/// a share (the name on hover) when even that row is too narrow.
+fn share_chips_row(ui: &mut Ui, s: &Bt, meta: RichText, shares: &[(Element, f64)]) {
+    let shares: Vec<(Element, f64)> = shares.iter().copied().filter(|(_, v)| *v >= 0.005).collect();
+    let gap = 4.0;
+    let widths = |short: bool| -> f32 {
+        shares
+            .iter()
+            .enumerate()
+            .map(|(i, &(e, v))| share_chip_width(ui, s, e, v, short && i > 0) + gap)
+            .sum::<f32>()
+    };
+    let full = widths(false);
+    let avail = ui.available_width();
+    let meta_w = ui
+        .painter()
+        .layout_no_wrap(meta.text().to_owned(), FontId::proportional(11.5), Color32::WHITE)
+        .size()
+        .x;
+    let chips = |ui: &mut Ui, short: bool| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (i, &(e, v)) in shares.iter().enumerate() {
+                share_chip(ui, s, e, v, short && i > 0);
+            }
+        });
+    };
+    if meta.text().is_empty() || meta_w + 8.0 + full <= avail {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            if !meta.text().is_empty() {
+                ui.label(meta);
+                ui.add_space(4.0);
+            }
+            for &(e, v) in &shares {
+                share_chip(ui, s, e, v, false);
+            }
+        });
+    } else {
+        ui.label(meta);
+        chips(ui, full > avail);
+    }
+}
+
+/// Width of [`share_chip`].
+fn share_chip_width(ui: &Ui, s: &Bt, e: Element, share: f64, short: bool) -> f32 {
+    let v = ui
+        .painter()
+        .layout_no_wrap(pct(share), FontId::proportional(10.5), Color32::WHITE)
+        .size()
+        .x;
+    if short {
+        return v + 24.0;
+    }
+    let g = ui
+        .painter()
+        .layout_no_wrap(element_name(s, e).to_owned(), semibold(10.5), Color32::WHITE)
+        .size()
+        .x;
+    g + v + 28.0
+}
+
+/// A damage type with its share of the hit (the engine's numbers). `short`: only the
+/// dot and the share (the name on hover).
+fn share_chip(ui: &mut Ui, s: &Bt, e: Element, share: f64, short: bool) -> egui::Response {
+    let c = element_color(e);
+    let name = element_name(s, e);
+    let fg = lerp_color(c, skin().text, 0.3);
+    let w = share_chip_width(ui, s, e, share, short);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 18.0), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.rect(
+            rect,
+            CornerRadius::same(9),
+            c.gamma_multiply(0.12),
+            Stroke::new(1.0, c.gamma_multiply(0.5)),
+            StrokeKind::Inside,
+        );
+        p.circle_filled(pos2(rect.left() + 9.0, rect.center().y), 3.2, c);
+        let mut x = rect.left() + 16.0;
+        if !short {
+            let g = p.layout_no_wrap(name.to_owned(), semibold(10.5), fg);
+            let gw = g.size().x;
+            p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g, fg);
+            x += gw + 4.0;
+        }
+        let v = p.layout_no_wrap(pct(share), FontId::proportional(10.5), skin().text_dim);
+        p.galley(pos2(x, rect.center().y - v.size().y / 2.0), v, skin().text_dim);
+    }
+    let tip = fmt1(s.el_src_calc_fmt, format!("{:.0}", share * 100.0));
+    resp.on_hover_text(if short { format!("{name}: {tip}") } else { tip })
+}
+
 /// One damage type: a coloured dot and its name; dashed-looking (fainter) when it only
 /// comes from the build's conversion / extra damage mods. Why it is listed on hover.
 pub(super) fn element_chip(ui: &mut Ui, s: &Bt, tag: ElementTag) -> egui::Response {
@@ -563,42 +846,26 @@ pub(super) fn element_chip(ui: &mut Ui, s: &Bt, tag: ElementTag) -> egui::Respon
     }
     let why = match tag.source {
         Source::Skill => s.el_src_skill,
+        Source::Support => s.el_src_support,
         Source::Ailment => s.el_src_ailment,
         Source::Build => s.el_src_build,
     };
     resp.on_hover_text(why)
 }
 
-/// "Deals" and the skill's damage types; the honest hint on hover of the caption.
-fn elements_row(ui: &mut Ui, s: &Bt, elements: &[ElementTag]) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(5.0, 5.0);
-        ui.label(sb(s.el_deals.to_uppercase(), 10.0).color(skin().text_faint))
-            .on_hover_text(s.el_hint);
-        for tag in elements {
-            element_chip(ui, s, *tag);
-        }
-    });
-}
-
 // ---------------------------------------------------------------------------
 // Gems
 // ---------------------------------------------------------------------------
 
-/// A support: small gem, name and level; the gem tooltip on hover.
-fn support_chip(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, gem: &Gem, i: usize) {
+/// A support filling a `width`-wide grid cell (a long name is cut with "…").
+fn support_chip(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, gem: &Gem, i: usize, width: f32) {
     let db = gems();
     let info = db.find(&gem.gem_id, &gem.skill_id, &gem.name);
-    let name = ui
-        .painter()
-        .layout_no_wrap(gem.name.clone(), semibold(12.0), skin().text);
     let lvl = gem.level.map(|l| fmt1(t.build_gem_level_fmt, l)).unwrap_or_default();
     let lvl_g = ui
         .painter()
         .layout_no_wrap(lvl, FontId::proportional(10.5), skin().text_faint);
-    let max_w = ui.available_width().max(120.0);
-    let want = 6.0 + 20.0 + 6.0 + name.size().x + 6.0 + lvl_g.size().x + 9.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(want.min(max_w), 28.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width.max(80.0), 28.0), Sense::hover());
     let resp = ui
         .interact(rect, ui.make_persistent_id(("support", i)), Sense::hover())
         .union(resp);
@@ -616,18 +883,34 @@ fn support_chip(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, gem: &Gem, i: usize)
         let ir = Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(20.0, 20.0));
         gem_picture(ui, ir, icons, gem, info, false);
         let x = ir.right() + 6.0;
-        let name_w = (rect.right() - 9.0 - lvl_g.size().x - 6.0 - x).max(30.0);
-        let name = truncated(ui, &gem.name, semibold(12.0), skin().text, name_w);
+        // The level only when the whole name fits next to it; the name comes first.
+        let full_w = ui
+            .painter()
+            .layout_no_wrap(crate::game_text::gem(&gem.name).to_owned(), semibold(12.0), skin().text)
+            .size()
+            .x;
+        let room = rect.right() - 9.0 - x;
+        let show_lvl = lvl_g.size().x > 0.0 && full_w + 6.0 + lvl_g.size().x <= room;
+        let name_w = if show_lvl { room - lvl_g.size().x - 6.0 } else { room }.max(30.0);
+        let name = truncated(
+            ui,
+            crate::game_text::gem(&gem.name),
+            semibold(12.0),
+            skin().text,
+            name_w,
+        );
         let p = ui.painter();
         p.galley(pos2(x, rect.center().y - name.size().y / 2.0), name, skin().text);
-        p.galley(
-            pos2(
-                rect.right() - 9.0 - lvl_g.size().x,
-                rect.center().y - lvl_g.size().y / 2.0,
-            ),
-            lvl_g,
-            skin().text_faint,
-        );
+        if show_lvl {
+            p.galley(
+                pos2(
+                    rect.right() - 9.0 - lvl_g.size().x,
+                    rect.center().y - lvl_g.size().y / 2.0,
+                ),
+                lvl_g,
+                skin().text_faint,
+            );
+        }
     }
     gem_tooltip(ui, s, icons, gem, info, &resp);
 }
@@ -729,7 +1012,7 @@ fn gem_tooltip_content(ui: &mut Ui, s: &Bt, icons: &Icons, gem: &Gem, info: Opti
                 let (r, _) = ui.allocate_exact_size(vec2(44.0, 44.0), Sense::hover());
                 gem_picture(ui, r, icons, gem, info, false);
                 ui.add_space(2.0);
-                ui.label(sb(&gem.name, 15.0).color(color));
+                ui.label(sb(crate::game_text::gem(&gem.name), 15.0).color(color));
                 if let Some(i) = info.filter(|i| !i.tags.is_empty()) {
                     ui.add(
                         egui::Label::new(RichText::new(i.tags.join(", ")).size(11.5).color(skin().text_faint)).wrap(),

@@ -11,7 +11,7 @@ use valtrix_poe_data::{ItemData, ParseError, ParseWarning, parse_item};
 use crate::demo::DemoMarket;
 use crate::filters::{FilterDefaults, SearchFilters};
 use crate::market::{MarketError, MarketSource};
-use crate::valuation::{Progress, StepKind, ValuationConfig, ValuationResult, run_valuation};
+use crate::valuation::{Progress, StepKind, ValuationConfig, ValuationResult, ladder_len, load_more, run_valuation};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Phase {
@@ -39,6 +39,8 @@ pub fn is_unsupported_for_valuation(item: &ItemData) -> bool {
 enum WorkerMsg {
     Progress(u64, Progress),
     Done(u64, Box<Result<ValuationResult, MarketError>>),
+    /// Answer to [`PriceCheckSession::load_more`].
+    More(u64, Box<Result<ValuationResult, MarketError>>),
 }
 
 /// Which market source new checks use.
@@ -71,6 +73,16 @@ pub struct PriceCheckSession {
     /// Shared official-trade source (one instance: its rate limiter and cache must
     /// outlive single checks).
     pub trade: Option<Arc<dyn MarketSource>>,
+    /// More listings of the displayed result are being fetched.
+    pub more_loading: bool,
+    /// Why the last "more listings" fetch failed.
+    pub more_error: Option<MarketError>,
+    /// Clipboard text of the current check (a repeat press on the same item while
+    /// it is still being checked does not start a second one).
+    checked_text: Option<String>,
+    /// The user asked for the wider searches (relaxed tiers, whole item class) for
+    /// this item; until then a check is a single search.
+    pub widened: bool,
     source: Option<Arc<dyn MarketSource>>,
     generation: u64,
     cancel: Arc<AtomicBool>,
@@ -97,6 +109,10 @@ impl Default for PriceCheckSession {
             defaults: FilterDefaults::default(),
             config: ValuationConfig::default(),
             trade: None,
+            more_loading: false,
+            more_error: None,
+            checked_text: None,
+            widened: false,
             source: None,
             generation: 0,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -115,7 +131,12 @@ impl PriceCheckSession {
 
     /// Parses clipboard text and immediately starts a valuation.
     pub fn check_text(&mut self, text: &str) -> Result<(), ParseError> {
+        if self.checked_text.as_deref() == Some(text) && matches!(self.phase, Phase::Searching { .. }) {
+            tracing::info!("price check: same item again while it is being checked, not searching twice");
+            return Ok(());
+        }
         let parsed = parse_item(text)?;
+        self.checked_text = Some(text.to_owned());
         let filters = SearchFilters::from_item(&parsed.item, &self.defaults);
         self.source = Some(match (self.source_mode, &self.trade) {
             (SourceMode::Trade, Some(trade)) => trade.clone(),
@@ -128,6 +149,7 @@ impl PriceCheckSession {
         self.result = None;
         self.result_filters = None;
         self.result_time = None;
+        self.widened = false;
         if self.item.as_ref().is_some_and(is_unsupported_for_valuation) {
             self.phase = Phase::Unsupported;
         } else {
@@ -148,12 +170,19 @@ impl PriceCheckSession {
         let cancel = self.cancel.clone();
         let tx = self.tx.clone();
         let wake = self.wake.clone();
-        let cfg = self.config;
+        let mut cfg = self.config;
+        if self.widened {
+            cfg.save_budget = false;
+        } else {
+            cfg.max_steps = 1;
+        }
         self.phase = Phase::Searching {
             step: 0,
             kind: StepKind::Exact,
         };
         self.partial = None;
+        self.more_loading = false;
+        self.more_error = None;
 
         let spawned = std::thread::Builder::new().name("valuation".into()).spawn(move || {
             let notify = |msg: WorkerMsg| {
@@ -173,6 +202,58 @@ impl PriceCheckSession {
         }
     }
 
+    /// How many more searches [`widen`](Self::widen) would make (0 = nothing to
+    /// widen: still checking, already wide, or no wider steps for these filters).
+    pub fn wider_searches(&self) -> usize {
+        if self.widened || self.phase != Phase::Ready {
+            return 0;
+        }
+        self.filters
+            .as_ref()
+            .map_or(0, |f| ladder_len(f, self.config.max_steps).saturating_sub(1))
+    }
+
+    /// Re-runs the check with the wider searches (the first one comes from the
+    /// source's cache).
+    pub fn widen(&mut self) {
+        self.widened = true;
+        self.search();
+    }
+
+    /// Fetches the next listings of the displayed result (one request, no new search)
+    /// and re-scores it. Does nothing while a check or another fetch runs.
+    pub fn load_more(&mut self) {
+        if self.more_loading || self.phase != Phase::Ready {
+            return;
+        }
+        let (Some(prev), Some(filters), Some(source)) =
+            (self.result.clone(), self.result_filters.clone(), self.source.clone())
+        else {
+            return;
+        };
+        if prev.more.is_empty() {
+            return;
+        }
+        let generation = self.generation;
+        let cancel = self.cancel.clone();
+        let tx = self.tx.clone();
+        let wake = self.wake.clone();
+        let cfg = self.config;
+        self.more_loading = true;
+        self.more_error = None;
+        let spawned = std::thread::Builder::new().name("more-listings".into()).spawn(move || {
+            let result = load_more(source.as_ref(), &filters, &cfg, &prev, &cancel);
+            let _ = tx.send(WorkerMsg::More(generation, Box::new(result)));
+            if let Some(w) = &wake {
+                w();
+            }
+        });
+        if let Err(e) = spawned {
+            tracing::error!("failed to spawn listings worker: {e}");
+            self.more_loading = false;
+        }
+    }
+
     pub fn reset_filters(&mut self) {
         self.filters = self.original_filters.clone();
     }
@@ -184,6 +265,11 @@ impl PriceCheckSession {
 
     pub fn filters_modified(&self) -> bool {
         self.filters != self.original_filters
+    }
+
+    /// Changes with every check started (new item or re-search).
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 
     /// The listings to show: the running check's partial ones while it searches,
@@ -240,8 +326,220 @@ impl PriceCheckSession {
                         self.last_error = Some(e);
                     }
                 },
+                // Not a new check: `result_time` stays, so history records it once.
+                WorkerMsg::More(g, res) if g == self.generation => {
+                    self.more_loading = false;
+                    match *res {
+                        Ok(r) => self.result = Some(r),
+                        Err(MarketError::Cancelled) => {}
+                        Err(e) => {
+                            tracing::warn!("more listings failed: {e}");
+                            self.more_error = Some(e);
+                        }
+                    }
+                }
                 _ => {} // stale message from a cancelled run
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use crate::currency::{Currency, Price, Rates};
+    use crate::market::{Listing, MoreListings, SearchQuery, SearchResponse};
+
+    fn text(name: &str) -> String {
+        let path = format!(
+            "{}/../../tests/fixtures/items/ee2/{name}.txt",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    fn listing(id: &str) -> Listing {
+        Listing {
+            id: id.into(),
+            seller: format!("seller {id}"),
+            price: Price {
+                amount: 10.0,
+                currency: Currency::Exalted,
+            },
+            indexed_hours_ago: 1.0,
+            online: true,
+            base_type: String::new(),
+            item_level: None,
+            stats: Vec::new(),
+        }
+    }
+
+    /// A source whose searches wait until `open` (or until cancelled); counts calls.
+    #[derive(Default)]
+    struct Gate {
+        open: AtomicBool,
+        searches: AtomicUsize,
+        cancelled: AtomicUsize,
+        fetches: AtomicUsize,
+    }
+
+    impl MarketSource for Gate {
+        fn name(&self) -> &str {
+            "gate"
+        }
+        fn is_demo(&self) -> bool {
+            false
+        }
+        fn rates(&self) -> Result<Rates, MarketError> {
+            Ok(Rates::DEMO)
+        }
+        fn spare_search(&self) -> bool {
+            false // one search per check
+        }
+        fn search(&self, _: &SearchQuery, cancel: &AtomicBool) -> Result<SearchResponse, MarketError> {
+            self.searches.fetch_add(1, Ordering::SeqCst);
+            while !self.open.load(Ordering::SeqCst) {
+                if cancel.load(Ordering::SeqCst) {
+                    self.cancelled.fetch_add(1, Ordering::SeqCst);
+                    return Err(MarketError::Cancelled);
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Ok(SearchResponse {
+                total: 15,
+                listings: (0..10).map(|i| listing(&format!("a{i}"))).collect(),
+                web_url: None,
+                more: Some(MoreListings {
+                    query_id: "q".into(),
+                    ids: (0..5).map(|i| format!("b{i}")).collect(),
+                }),
+            })
+        }
+        fn fetch_more(
+            &self,
+            _: &SearchQuery,
+            more: &MoreListings,
+            _: &AtomicBool,
+        ) -> Result<(Vec<Listing>, Option<MoreListings>), MarketError> {
+            self.fetches.fetch_add(1, Ordering::SeqCst);
+            Ok((more.ids.iter().map(|id| listing(id)).collect(), None))
+        }
+    }
+
+    fn session(gate: &Arc<Gate>) -> PriceCheckSession {
+        let mut s = PriceCheckSession {
+            source_mode: SourceMode::Trade,
+            ..PriceCheckSession::default()
+        };
+        s.trade = Some(gate.clone());
+        s
+    }
+
+    fn wait(what: &str, mut done: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn same_item_while_checking_is_not_searched_twice() {
+        let gate = Arc::new(Gate::default());
+        let mut s = session(&gate);
+        let t = text("RareItem");
+        s.check_text(&t).unwrap();
+        wait("the search", || gate.searches.load(Ordering::SeqCst) == 1);
+        s.check_text(&t).unwrap();
+        gate.open.store(true, Ordering::SeqCst);
+        wait("the result", || {
+            s.poll();
+            s.phase == Phase::Ready
+        });
+        assert_eq!(gate.searches.load(Ordering::SeqCst), 1);
+        assert_eq!(gate.cancelled.load(Ordering::SeqCst), 0);
+        // Once finished, the same item can be checked again.
+        s.check_text(&t).unwrap();
+        wait("the second search", || gate.searches.load(Ordering::SeqCst) == 2);
+    }
+
+    #[test]
+    fn a_new_item_cancels_the_stale_check() {
+        let gate = Arc::new(Gate::default());
+        let mut s = session(&gate);
+        s.check_text(&text("RareItem")).unwrap();
+        wait("the first search", || gate.searches.load(Ordering::SeqCst) == 1);
+        s.check_text(&text("WandRareItem")).unwrap();
+        wait("the stale search to stop", || {
+            gate.cancelled.load(Ordering::SeqCst) == 1
+        });
+        wait("the second search", || gate.searches.load(Ordering::SeqCst) == 2);
+        gate.open.store(true, Ordering::SeqCst);
+        wait("the result", || {
+            s.poll();
+            s.phase == Phase::Ready
+        });
+        assert!(s.item.as_ref().unwrap().display_name() != "", "item kept");
+        assert_eq!(s.result_filters, s.filters);
+        assert_eq!(gate.cancelled.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn more_listings_extend_the_result_without_a_new_check() {
+        let gate = Arc::new(Gate::default());
+        gate.open.store(true, Ordering::SeqCst);
+        let mut s = session(&gate);
+        s.check_text(&text("RareItem")).unwrap();
+        wait("the result", || {
+            s.poll();
+            s.phase == Phase::Ready
+        });
+        let first = s.result.clone().unwrap();
+        assert_eq!(first.listings.len(), 10);
+        assert_eq!(first.more_count(), 5);
+        let time = s.result_time;
+        s.load_more();
+        assert!(s.more_loading);
+        s.load_more(); // ignored while loading
+        wait("more listings", || {
+            s.poll();
+            !s.more_loading
+        });
+        let r = s.result.as_ref().unwrap();
+        assert_eq!(r.listings.len(), 15);
+        assert_eq!(r.more_count(), 0);
+        assert_eq!(r.steps[0].fetched, 15);
+        assert_eq!(gate.fetches.load(Ordering::SeqCst), 1);
+        assert_eq!(gate.searches.load(Ordering::SeqCst), 1);
+        assert_eq!(s.result_time, time, "not recorded as a new check");
+    }
+
+    #[test]
+    fn one_search_until_widened() {
+        let gate = Arc::new(Gate::default());
+        gate.open.store(true, Ordering::SeqCst);
+        let mut s = session(&gate);
+        s.check_text(&text("RareItem")).unwrap();
+        wait("the result", || {
+            s.poll();
+            s.phase == Phase::Ready
+        });
+        assert_eq!(gate.searches.load(Ordering::SeqCst), 1);
+        let wider = s.wider_searches();
+        assert!(wider > 0);
+        s.widen();
+        wait("the wider result", || {
+            s.poll();
+            s.phase == Phase::Ready
+        });
+        // The source says its budget is busy, but the user asked: every step runs.
+        assert_eq!(gate.searches.load(Ordering::SeqCst), 1 + 1 + wider);
+        assert_eq!(s.wider_searches(), 0);
+        // A new item starts narrow again.
+        s.check_text(&text("WandRareItem")).unwrap();
+        assert!(!s.widened);
     }
 }

@@ -18,12 +18,17 @@
 //! with a note); picking one compares it with the user's build ([`compare`]).
 
 mod compare;
+mod conditions;
+mod defence;
 mod doll;
+mod engine;
 mod gear;
 mod gems;
 mod library;
+mod power;
 mod sheet;
-mod strings;
+pub(crate) mod strings;
+mod supports;
 mod trade;
 mod tree;
 
@@ -82,6 +87,21 @@ struct Watch {
     baseline: Option<u64>,
     /// Character name shown for the imported build.
     name: String,
+}
+
+/// Tabs of the character view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CharTab {
+    /// Paper doll, sheet, skills and tree.
+    Character,
+    /// Engine defences: effective hit pool, the biggest hits survived, mitigation.
+    Defence,
+    /// Passive power: best next points and a heat map on the tree.
+    Passives,
+    /// Support gems ranked by the damage they add.
+    Supports,
+    /// Calculation options (boss, charges, conditions) with a recalculation.
+    Conditions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,10 +178,27 @@ pub struct BuildPage {
     cmp_tree: tree::TreeView,
     /// Every next step shown (not only the first few).
     all_steps: bool,
+    /// Every skill's damage from the embedded Path of Building engine.
+    engine: engine::DamageEngine,
+    /// Character view: which tab is open.
+    char_tab: CharTab,
+    /// Passives tab: heat map and the path shown on the tree.
+    power: power::PowerView,
+    /// Supports tab: the skill group looked at (Path of Building index).
+    supports_group: Option<usize>,
+    /// Saved builds being read again from their links: ticket → build id.
+    refreshing: HashMap<u64, u64>,
+    /// The last refresh: build id, error (if any), when.
+    refresh_note: Option<(u64, Option<String>, Instant)>,
 }
 
 impl BuildPage {
-    pub fn new(ctx: &egui::Context, paths: &AppPaths, cfg: &AppConfig) -> Self {
+    pub fn new(
+        ctx: &egui::Context,
+        paths: &AppPaths,
+        cfg: &AppConfig,
+        engine: Arc<crate::engine::EngineService>,
+    ) -> Self {
         let waker_ctx = ctx.clone();
         let svc = Arc::new(BuildService::new(
             paths.data_dir.join("cache"),
@@ -207,6 +244,12 @@ impl BuildPage {
             cmp: None,
             cmp_tree: tree::TreeView::default(),
             all_steps: false,
+            engine: engine::DamageEngine::new(engine),
+            char_tab: CharTab::Character,
+            power: power::PowerView::default(),
+            supports_group: None,
+            refreshing: HashMap::new(),
+            refresh_note: None,
         }
     }
 
@@ -227,7 +270,8 @@ impl BuildPage {
     /// synthetic target), `view` (the target on its own page), `pair` (two saved builds
     /// compared), `library` (adding a build), `edit` (editing a saved build), `nomine`
     /// (a saved build without a build of one's own).
-    /// `VALTRIX_DEV_TAB=skills|tree|steps|gear` scrolls to that section.
+    /// `VALTRIX_DEV_TAB=skills|tree|steps|gear` scrolls to that section;
+    /// `defence|passives|supports|conditions` opens that tab of the character.
     pub fn dev_fixture(&mut self, state: Option<&str>) {
         if self.offline {
             return;
@@ -237,9 +281,15 @@ impl BuildPage {
         self.account = "ExileExample#0000".into();
         self.character = "ExampleChar".into();
         self.league = resolve_league("").to_owned();
-        self.dev_focus = std::env::var("VALTRIX_DEV_TAB")
-            .ok()
-            .filter(|v| matches!(v.as_str(), "skills" | "tree" | "steps" | "gear"));
+        let tab = std::env::var("VALTRIX_DEV_TAB").unwrap_or_default();
+        self.char_tab = match tab.as_str() {
+            "defence" => CharTab::Defence,
+            "passives" => CharTab::Passives,
+            "supports" => CharTab::Supports,
+            "conditions" => CharTab::Conditions,
+            _ => CharTab::Character,
+        };
+        self.dev_focus = Some(tab).filter(|v| matches!(v.as_str(), "skills" | "tree" | "steps" | "gear"));
         self.tree.dev_zoom = std::env::var("VALTRIX_DEV_ZOOM")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -430,18 +480,35 @@ impl BuildPage {
             self.load_open = true;
         }
 
+        self.engine.svc.set_keep(cfg.build.keep_engine);
         ui.horizontal(|ui| {
             ui.label(sb(t.feat_build_tracker, 26.0));
-            if let Some(r) = self.profile() {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icon_text_button(ui, Icon::External, "poe.ninja", false)
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(r) = self.profile()
+                    && icon_text_button(ui, Icon::External, "poe.ninja", false)
                         .on_hover_text(t.build_open_ninja)
                         .clicked()
-                    {
-                        let _ = open::that(r.page_url());
-                    }
-                });
-            }
+                {
+                    let _ = open::that(r.page_url());
+                }
+                ui.add_space(8.0);
+                let state = match (cfg.build.keep_engine, self.engine.svc.loaded()) {
+                    (true, true) => Some(s.engine_loaded),
+                    (true, false) => Some(s.engine_starting),
+                    (false, _) => None,
+                };
+                let tip = match state {
+                    Some(st) => format!("{}\n\n{st}", s.keep_engine_tip),
+                    None => s.keep_engine_tip.to_owned(),
+                };
+                if crate::widgets::toggle(ui, &mut cfg.build.keep_engine, s.keep_engine)
+                    .on_hover_text(tip)
+                    .changed()
+                {
+                    changed = true;
+                    self.engine.svc.set_keep(cfg.build.keep_engine);
+                }
+            });
         });
         ui.label(RichText::new(s.page_subtitle).color(skin().text_dim));
         ui.add_space(14.0);
@@ -1103,9 +1170,6 @@ impl BuildPage {
     // -----------------------------------------------------------------------
 
     fn character_view(&mut self, ui: &mut Ui, t: &Tr, s: &Bt, lang: Language, ch: &Character) {
-        // Character screen: paper doll left, sheet right (stacked when narrow).
-        let gap = 12.0;
-        let avail = ui.available_width();
         // A newly shown character opens on the weapon set Path of Building has active.
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (&ch.name, &ch.class, ch.level, ch.weapon_set, ch.equipment.len()).hash(&mut h);
@@ -1114,7 +1178,73 @@ impl BuildPage {
         if key != self.weapon_set_for {
             self.weapon_set_for = key;
             self.weapon_set = self.dev_weapon_set.unwrap_or(if ch.weapon_set == 2 { 2 } else { 1 });
+            self.supports_group = None;
+            self.power.plan = None;
         }
+        // Every skill's damage for the shown weapon set, once the Path of Building
+        // engine has calculated it.
+        let (merged, calc) = self.engine.merged(ch, self.weapon_set);
+        let ch: &Character = merged.as_deref().unwrap_or(ch);
+        let xml = ch.pob_xml.clone();
+
+        // Tabs: the engine's tabs only for Path of Building builds.
+        if xml.is_some() {
+            let tabs = [
+                (CharTab::Character, s.tab_character),
+                (CharTab::Defence, s.tab_defence),
+                (CharTab::Passives, s.tab_passives),
+                (CharTab::Supports, s.tab_supports),
+                (CharTab::Conditions, s.tab_conditions),
+            ];
+            ui.horizontal(|ui| {
+                segmented(ui, &mut self.char_tab, &tabs);
+                let changes = self.engine.svc.config_changes(xml.as_deref().unwrap_or_default()).len();
+                if changes > 0 {
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(fmt1(s.cond_changed_fmt, changes)).size(11.5).color(WARN))
+                        .on_hover_text(s.cond_changed_tip);
+                }
+                if self.engine.svc.busy() {
+                    ui.add_space(8.0);
+                    ui.add(egui::Spinner::new().size(13.0).color(accent()));
+                    ui.label(RichText::new(s.engine_working).size(11.5).color(skin().text_faint));
+                }
+            });
+            ui.add_space(12.0);
+        } else {
+            self.char_tab = CharTab::Character;
+        }
+
+        match (self.char_tab, &xml) {
+            (CharTab::Defence, Some(xml)) => defence::show(ui, s, lang, &self.engine.svc, xml, ch),
+            (CharTab::Passives, Some(xml)) => {
+                power::show(ui, s, lang, &self.engine.svc, xml, &mut self.power);
+                ui.add_space(14.0);
+                let overlay = self.power.overlay(s, &self.engine.svc, xml);
+                self.tree.show_with(ui, s, &self.icons, ch, overlay.as_ref());
+            }
+            (CharTab::Supports, Some(xml)) => supports::show(
+                ui,
+                s,
+                lang,
+                &self.icons,
+                &self.engine.svc,
+                xml,
+                ch,
+                &mut self.supports_group,
+            ),
+            (CharTab::Conditions, Some(xml)) => conditions::show(ui, s, lang, &self.engine.svc, xml, ch),
+            _ => self.character_tab(ui, t, s, lang, ch, calc),
+        }
+        ui.add_space(12.0);
+        ui.label(RichText::new(s.data_note).size(11.5).italics().color(skin().text_faint));
+    }
+
+    /// Paper doll, character sheet, skills and the tree.
+    fn character_tab(&mut self, ui: &mut Ui, t: &Tr, s: &Bt, lang: Language, ch: &Character, calc: engine::Status) {
+        // Character screen: paper doll left, sheet right (stacked when narrow).
+        let gap = 12.0;
+        let avail = ui.available_width();
         let trade = self.trade_ctx(lang);
         if avail >= 760.0 {
             let doll_w = (avail * 0.46).clamp(360.0, 470.0);
@@ -1122,26 +1252,25 @@ impl BuildPage {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.vertical(|ui| {
                     ui.set_width(doll_w);
-                    doll::doll_card(ui, t, s, &self.icons, ch, &mut self.weapon_set, Some(&trade));
+                    let pair = Some(Pair::new("character-cards", 0));
+                    doll::doll_card(ui, t, s, &self.icons, ch, &mut self.weapon_set, Some(&trade), pair);
                 });
                 ui.vertical(|ui| {
                     ui.set_width(avail - doll_w - gap);
-                    sheet::sheet_card(ui, s, lang, ch);
+                    sheet::sheet_card(ui, s, lang, ch, Some(Pair::new("character-cards", 1)));
                 });
             });
         } else {
-            doll::doll_card(ui, t, s, &self.icons, ch, &mut self.weapon_set, Some(&trade));
+            doll::doll_card(ui, t, s, &self.icons, ch, &mut self.weapon_set, Some(&trade), None);
             ui.add_space(gap);
-            sheet::sheet_card(ui, s, lang, ch);
+            sheet::sheet_card(ui, s, lang, ch, None);
         }
         ui.add_space(20.0);
         self.dev_scroll(ui, "skills");
-        gems::skills_section(ui, t, s, lang, &self.icons, ch, self.weapon_set);
+        gems::skills_section(ui, t, s, lang, &self.icons, ch, self.weapon_set, calc);
         ui.add_space(20.0);
         self.dev_scroll(ui, "tree");
         self.tree.show(ui, s, &self.icons, ch);
-        ui.add_space(12.0);
-        ui.label(RichText::new(s.data_note).size(11.5).italics().color(skin().text_faint));
     }
 
     /// What a clickable item needs to open its trade search.
@@ -1436,6 +1565,41 @@ fn link(ui: &mut Ui, text: &str) -> egui::Response {
 }
 
 /// Section title used inside the tabs: caption + optional count on the right.
+/// One of two cards shown side by side that should end at the same height.
+#[derive(Clone, Copy)]
+pub(super) struct Pair {
+    id: egui::Id,
+    slot: usize,
+}
+
+impl Pair {
+    pub(super) fn new(name: &str, slot: usize) -> Self {
+        Self {
+            id: egui::Id::unique("equal-cards").with(name),
+            slot: slot.min(1),
+        }
+    }
+}
+
+/// Call at the end of a card's content (`top`: where the content began): pads the
+/// shorter card of the pair to the taller one's height, measured on the last frame.
+pub(super) fn pad_to_pair(ui: &mut Ui, pair: Option<Pair>, top: f32) {
+    let Some(pair) = pair else {
+        return;
+    };
+    let natural = ui.cursor().top() - top;
+    let mut heights = ui.ctx().data(|d| d.get_temp::<[f32; 2]>(pair.id)).unwrap_or([0.0; 2]);
+    if (heights[pair.slot] - natural).abs() > 0.5 {
+        heights[pair.slot] = natural;
+        ui.ctx().data_mut(|d| d.insert_temp(pair.id, heights));
+        ui.ctx().request_repaint();
+    }
+    let target = heights[0].max(heights[1]);
+    if target > natural + 0.5 {
+        ui.add_space(target - natural);
+    }
+}
+
 fn section_title(ui: &mut Ui, title: &str, right: Option<String>) {
     ui.horizontal(|ui| {
         caption(ui, title);
@@ -1556,7 +1720,7 @@ mod tests {
         };
         let mut cfg = AppConfig::default();
         let ctx = egui::Context::default();
-        let mut page = BuildPage::new(&ctx, &paths, &cfg);
+        let mut page = BuildPage::new(&ctx, &paths, &cfg, crate::engine::EngineService::new(&ctx, false));
         page.dev_fixture(None);
         let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1120.0, 4000.0));
         let mut time = 0.0;

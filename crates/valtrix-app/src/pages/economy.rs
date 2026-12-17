@@ -14,6 +14,7 @@ use valtrix_poe_data::trade_data::resolve_league;
 use valtrix_pricecheck::currency::Currency;
 
 use crate::card::format::value;
+use crate::game_text::name as game_name;
 use crate::i18n::{Tr, fmt1, tr};
 use crate::theme::*;
 use crate::widgets::*;
@@ -187,11 +188,15 @@ impl EconomyPage {
         let mut rows: Vec<&EconItem> = data
             .items
             .iter()
-            .filter(|i| needle.is_empty() || i.name.to_lowercase().contains(&needle))
+            .filter(|i| {
+                needle.is_empty()
+                    || i.name.to_lowercase().contains(&needle)
+                    || game_name(&i.name).to_lowercase().contains(&needle)
+            })
             .collect();
         rows.sort_by(|a, b| {
             let o = match self.sort {
-                SortBy::Name => a.name.cmp(&b.name),
+                SortBy::Name => game_name(&a.name).cmp(game_name(&b.name)),
                 SortBy::Value => a.value_div.total_cmp(&b.value_div),
                 SortBy::Change => a
                     .change_7d
@@ -200,7 +205,7 @@ impl EconomyPage {
                 SortBy::Volume => a.volume_div.total_cmp(&b.volume_div),
             };
             let o = if self.desc { o.reverse() } else { o };
-            o.then_with(|| a.name.cmp(&b.name))
+            o.then_with(|| game_name(&a.name).cmp(game_name(&b.name)))
         });
 
         let width = ui.available_width();
@@ -312,7 +317,7 @@ impl EconomyPage {
         }
         let name_w = c.value_right - c.value_w - 54.0;
         let g = p.layout(
-            item.name.clone(),
+            game_name(&item.name).to_owned(),
             FontId::proportional(13.5),
             lerp_color(skin().text, egui::Color32::WHITE, h),
             name_w,
@@ -320,7 +325,7 @@ impl EconomyPage {
         let g = if g.rows.len() > 1 {
             // Too long for one line: truncate.
             let mut job = egui::text::LayoutJob::single_section(
-                item.name.clone(),
+                game_name(&item.name).to_owned(),
                 egui::TextFormat {
                     font_id: FontId::proportional(13.5),
                     color: skin().text,
@@ -373,7 +378,7 @@ impl EconomyPage {
         );
 
         smooth_tooltip(ui, &resp, 300.0, |ui| {
-            ui.label(sb(&item.name, 13.5));
+            ui.label(sb(game_name(&item.name), 13.5));
             ui.add_space(2.0);
             for c in [Currency::Divine, Currency::Exalted, Currency::Chaos] {
                 ui.horizontal(|ui| {

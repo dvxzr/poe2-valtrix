@@ -268,6 +268,10 @@ fn links(item: &ItemData, lang: Lang, t: &Tr) -> Vec<(&'static str, String)> {
     let db_lang = match lang {
         Lang::En => "us",
         Lang::Ru => "ru",
+        Lang::De => "de",
+        Lang::Fr => "fr",
+        Lang::Es => "sp",
+        Lang::Pt => "pt",
     };
     vec![
         (t.link_db, format!("https://poe2db.tw/{db_lang}/{page}")),

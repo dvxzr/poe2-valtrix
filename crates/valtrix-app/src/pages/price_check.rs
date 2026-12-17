@@ -117,9 +117,10 @@ impl ValtrixApp {
         for (i, h) in history.iter().enumerate() {
             let mut sub = format::clock(h.time);
             if let Some(b) = &h.base {
-                sub = format!("{b} · {sub}");
+                sub = format!("{} · {sub}", crate::game_text::name(b));
             }
-            let resp = list_row(ui, rarity_color(h.rarity.as_ref()), &h.name, &sub, |ui| {
+            let name = crate::game_text::name(&h.name);
+            let resp = list_row(ui, rarity_color(h.rarity.as_ref()), name, &sub, |ui| {
                 if let Some(c) = h.confidence {
                     status_pill(ui, confidence_text(t, c), confidence_color(c));
                 }

@@ -83,6 +83,17 @@ impl LogTime {
         self.0.div_euclid(Self::DAY)
     }
 
+    /// A UTC instant (Unix seconds) on the local wall clock, with the current UTC
+    /// offset (rounded to 15 minutes; a daylight-saving change in between is ignored).
+    pub fn from_unix_utc(secs: i64) -> Self {
+        let utc_now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let offset = Self::now_local().0 - utc_now;
+        let offset = (offset as f64 / 900.0).round() as i64 * 900;
+        Self(secs + offset)
+    }
+
     /// The local wall clock now, on the same scale as the log.
     pub fn now_local() -> Self {
         local_now().unwrap_or_else(|| {

@@ -96,10 +96,16 @@ impl ValtrixApp {
 
         // poe.ninja service: Economy page data and the price checker's currency rates.
         let economy = crate::pages::economy::EconomyPage::new(&ctx, &paths, &config);
+        // The embedded Path of Building engine (Build page, Price Checker, Crafting).
+        let engine = crate::engine::EngineService::new(&ctx, config.build.keep_engine);
         // poe.ninja character profiles (Build page), only on user action.
-        let build = crate::pages::build::BuildPage::new(&ctx, &paths, &config);
+        let build = crate::pages::build::BuildPage::new(&ctx, &paths, &config, engine.clone());
+        if config.build.keep_engine {
+            // The Price Checker compares items with the saved build.
+            build.service().load_last();
+        }
         // Crafting simulator (offline data; currency costs from the Economy prices).
-        let craft = crate::pages::craft::CraftPage::new(&ctx, economy.service());
+        let craft = crate::pages::craft::CraftPage::new(&ctx, economy.service(), engine.clone(), build.service());
         // Trade history from Client.txt (reading is opt-in; today's values from the Economy prices).
         let shop = crate::pages::shop::ShopPage::new(&ctx, &paths, economy.service());
         // Start page: summaries of the other modules, play statistics from Client.txt (opt-in).
@@ -118,7 +124,7 @@ impl ValtrixApp {
             });
             Arc::new(valtrix_pricecheck::trade::TradeMarket::new(&config.user_agent(), rates))
         };
-        let shared: SharedRef = Arc::new(Mutex::new(Shared::new(config.clone(), trade)));
+        let shared: SharedRef = Arc::new(Mutex::new(Shared::new(config.clone(), trade, engine.clone())));
         {
             let wake_ctx = ctx.clone();
             lock(&shared).session.set_waker(Arc::new(move || {
@@ -260,7 +266,10 @@ impl ValtrixApp {
     pub(crate) fn check_text(&mut self, ctx: &egui::Context, text: &str, cursor: Option<(i32, i32)>) {
         let t = self.t();
         let (pos, work) = self.overlay_position(ctx, cursor);
+        // The saved build the item is compared with (Path of Building builds only).
+        let my_build = self.build.service().state().mine.and_then(|m| m.data.pob_xml.clone());
         let mut sh = lock(&self.shared);
+        sh.my_build = my_build;
         sh.last_text = Some(text.to_owned());
         sh.overlay.error = None;
         sh.roll_multiplier = 1.0;
@@ -276,6 +285,9 @@ impl ValtrixApp {
         }
         // A new check replaces the card: unless pinned, the overlay re-opens (fade) next
         // to the new item.
+        if !sh.overlay.open {
+            sh.overlay.staged = Some(0);
+        }
         if !(sh.overlay.open && sh.overlay.pinned) {
             sh.overlay.pos = pos;
             sh.overlay.work = Some(work);
@@ -471,8 +483,10 @@ impl eframe::App for ValtrixApp {
                     self.dashboard.dev_fixture();
                 }
                 if page == "craft" {
-                    // Offline: a seeded session, fixture prices (`VALTRIX_DEV_TAB=db|paste|empty`).
+                    // Offline: a seeded session, fixture prices (`VALTRIX_DEV_TAB=db|paste|empty`),
+                    // and the bundled build for the "For your build" card.
                     self.craft.dev_fixture();
+                    self.build.dev_fixture(None);
                 }
             }
             if let Some(lang) = shot.lang.take() {
@@ -552,6 +566,8 @@ impl eframe::App for ValtrixApp {
                     let t = self.t();
                     let msg = match e {
                         CaptureError::NoText => t.toast_clipboard_empty.to_owned(),
+                        CaptureError::Timeout => t.capture_timeout.to_owned(),
+                        CaptureError::InputBlocked => t.capture_blocked.to_owned(),
                         other => fmt1(t.toast_capture_failed_fmt, other),
                     };
                     let (pos, work) = self.overlay_position(ctx, cursor);
@@ -563,6 +579,7 @@ impl eframe::App for ValtrixApp {
                     sh.overlay.fit_pending = true;
                     if !sh.overlay.open {
                         sh.overlay.shown_at = Instant::now();
+                        sh.overlay.staged = Some(0);
                     }
                     sh.overlay.open = true;
                 }
@@ -602,6 +619,7 @@ impl eframe::App for ValtrixApp {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        crate::game_text::set_lang(self.cfg.general.language);
         let ctx = ui.ctx().clone();
         let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let rad = if maximized { 0 } else { R_LG };

@@ -110,6 +110,8 @@ pub struct Activity {
     pub in_area: bool,
     /// An area was generated and its `[SCENE]` name has not been seen yet.
     pending_scene: bool,
+    /// Lines before this time (the current league's start) are skipped.
+    pub since: Option<LogTime>,
 }
 
 impl Activity {
@@ -123,6 +125,9 @@ impl Activity {
 
     /// Feeds one parsed line. Returns `true` when it was an event.
     pub fn feed(&mut self, time: LogTime, message: &str) -> bool {
+        if self.since.is_some_and(|s| time < s) {
+            return false;
+        }
         let event = parse_event(message);
         let opened = matches!(event, Some(Event::LogOpened));
         self.tick(time, opened);
@@ -317,6 +322,21 @@ impl Activity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_lines_before_the_league_start() {
+        let mut a = Activity {
+            since: LogTime::parse("2026/12/11 21:00:00"),
+            ..Activity::default()
+        };
+        a.feed_line("2026/12/10 20:00:00 1 2 [INFO Client 1] : DemoExile (Monk) is now level 90");
+        a.feed_line("2026/12/10 20:01:00 1 2 [INFO Client 1] : DemoExile has been slain.");
+        assert!(a.characters.is_empty() && a.days.is_empty());
+        a.feed_line("2026/12/12 20:00:00 1 2 [INFO Client 1] : DemoExile (Monk) is now level 2");
+        a.feed_line("2026/12/12 20:01:00 1 2 [INFO Client 1] : DemoExile has been slain.");
+        assert_eq!(a.characters.len(), 1);
+        assert_eq!((a.characters[0].level, a.characters[0].deaths), (2, 1));
+    }
 
     /// Synthetic lines in the real format; names are made up.
     fn line(t: &str, msg: &str) -> String {

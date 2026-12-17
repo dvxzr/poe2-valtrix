@@ -6,6 +6,7 @@ use valtrix_build::{Item, ModKind, Rarity};
 
 use super::strings::Bt;
 use super::*;
+use crate::game_text as gt;
 use crate::icons::{IconKey, Icons};
 
 /// Pack keys for an item's picture: a unique's own art, then its base type.
@@ -96,8 +97,9 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
                     );
                     ui.add_space(4.0);
                 }
-                ui.add(egui::Label::new(sb(item.title(), 15.0).color(color)).wrap());
-                if let Some(sub) = item.subtitle() {
+                // Unique names and bases in the interface language; rare names stay.
+                ui.add(egui::Label::new(sb(gt::item_line(item.title()), 15.0).color(color)).wrap());
+                if let Some(sub) = item.subtitle().map(gt::name) {
                     ui.add(egui::Label::new(RichText::new(sub).size(12.5).color(color.gamma_multiply(0.8))).wrap());
                 }
             });
@@ -137,7 +139,7 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
         if !item.properties.is_empty() {
             sep(ui);
             for p in &item.properties {
-                property_line(ui, p);
+                property_line(ui, s, p);
             }
         }
         if item.level_req.is_some() || (!with_slot && item.item_level.is_some()) {
@@ -161,7 +163,7 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
                 last = Some(group);
             }
             centered(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(text).size(12.5).color(mod_color(*kind))).wrap());
+                ui.add(egui::Label::new(RichText::new(gt::stat(text)).size(12.5).color(mod_color(*kind))).wrap());
             });
         }
         if !item.socketed.is_empty() {
@@ -169,9 +171,13 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
             centered(ui, |ui| {
                 ui.add(
                     egui::Label::new(
-                        RichText::new(format!("{}: {}", t.build_runes, item.socketed.join(", ")))
-                            .size(11.5)
-                            .color(MOD_ENCHANT.gamma_multiply(0.8)),
+                        RichText::new(format!(
+                            "{}: {}",
+                            t.build_runes,
+                            item.socketed.iter().map(|r| gt::name(r)).collect::<Vec<_>>().join(", ")
+                        ))
+                        .size(11.5)
+                        .color(MOD_ENCHANT.gamma_multiply(0.8)),
                     )
                     .wrap(),
                 );
@@ -196,9 +202,18 @@ fn centered(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
 }
 
 /// `Energy Shield: 248` → dim key, bright value, centered.
-fn property_line(ui: &mut Ui, p: &str) {
+fn property_line(ui: &mut Ui, s: &Bt, p: &str) {
     centered(ui, |ui| match p.split_once(": ") {
         Some((k, v)) => {
+            // Common property names in the interface language; others stay as given.
+            let k = match k {
+                "Quality" => s.gem_quality,
+                "Armour" => s.armour,
+                "Evasion" | "Evasion Rating" => s.evasion,
+                "Energy Shield" => s.energy_shield,
+                "Spirit" => s.spirit,
+                other => other,
+            };
             let mut job = LayoutJob::default();
             job.append(
                 &format!("{k}: "),

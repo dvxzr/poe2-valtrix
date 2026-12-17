@@ -63,6 +63,10 @@ enum LastImport {
 
 pub struct CraftPage {
     econ: Arc<EconomyService>,
+    /// Path of Building engine and the saved build: what the item gives the build.
+    engine: Arc<crate::engine::EngineService>,
+    build: Arc<valtrix_build::BuildService>,
+    build_requested: bool,
     icons: Icons,
     tab: Tab,
     start_mode: StartMode,
@@ -86,9 +90,17 @@ pub struct CraftPage {
 }
 
 impl CraftPage {
-    pub fn new(ctx: &egui::Context, econ: Arc<EconomyService>) -> Self {
+    pub fn new(
+        ctx: &egui::Context,
+        econ: Arc<EconomyService>,
+        engine: Arc<crate::engine::EngineService>,
+        build: Arc<valtrix_build::BuildService>,
+    ) -> Self {
         Self {
             econ,
+            engine,
+            build,
+            build_requested: false,
             icons: Icons::new(ctx),
             tab: Tab::Sim,
             start_mode: StartMode::Base,
@@ -246,14 +258,14 @@ impl CraftPage {
             fixed_columns(ui, &[left_w, mid_w, right_w], gap, |i, ui| match i {
                 0 => self.start_card(ui, t, s, lang),
                 1 => self.center(ui, s, lang),
-                _ => self.right(ui, s, league),
+                _ => self.right(ui, s, lang, league),
             });
         } else {
             self.start_card(ui, t, s, lang);
             ui.add_space(gap);
             self.center(ui, s, lang);
             ui.add_space(gap);
-            self.right(ui, s, league);
+            self.right(ui, s, lang, league);
         }
     }
 
@@ -283,7 +295,7 @@ impl CraftPage {
         }
     }
 
-    fn right(&mut self, ui: &mut Ui, s: &Ct, league: &str) {
+    fn right(&mut self, ui: &mut Ui, s: &Ct, lang: Language, league: &str) {
         let (prices, loading) = self.prices(league);
         let keys = [self.keys[0].as_str(), self.keys[1].as_str()];
         if let Some(a) = history::history_card(ui, s, self.sim.as_mut(), keys, self.recording) {
@@ -291,6 +303,34 @@ impl CraftPage {
         }
         ui.add_space(12.0);
         history::cost_card(ui, s, self.sim.as_ref(), &prices, loading, league);
+        if let Some(sim) = &self.sim {
+            ui.add_space(12.0);
+            let text = sim.steps()[sim.cursor()].item.copy_text();
+            self.build_card(ui, lang, &text);
+        }
+    }
+
+    /// The item at the current step on the saved Path of Building build.
+    fn build_card(&mut self, ui: &mut Ui, lang: Language, text: &str) {
+        let t = tr(lang);
+        let st = self.build.state();
+        if st.mine.is_none() && !st.loading && !self.build_requested && !self.offline {
+            // The saved build only (disk, no network), as the Build page does.
+            self.build_requested = true;
+            self.build.load_last();
+        }
+        let xml = st.mine.and_then(|m| m.data.pob_xml.clone());
+        card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(sb(t.fit_title, 15.0).color(skin().text));
+            ui.add_space(8.0);
+            match &xml {
+                Some(xml) => crate::card::for_build::compare(ui, t, lang, self.engine.item(xml, text)),
+                None => {
+                    ui.label(RichText::new(t.fit_no_build).size(12.0).color(skin().text_faint));
+                }
+            }
+        });
     }
 
     // -----------------------------------------------------------------------

@@ -19,6 +19,7 @@ use valtrix_build::{Attribute, Character};
 
 use super::strings::Bt;
 use super::*;
+use crate::game_text as gt;
 use crate::icons::{IconKey, Icons, Sheet};
 
 /// Allocated attribute passives by chosen attribute, plus those without a choice.
@@ -80,6 +81,18 @@ fn uv(r: &SpriteRect, size: [u32; 2]) -> Rect {
         pos2(r[0] as f32 / w, r[1] as f32 / h),
         pos2((r[0] + r[2]) as f32 / w, (r[1] + r[3]) as f32 / h),
     )
+}
+
+/// What the Passives tab draws over the tree.
+#[derive(Default)]
+pub(super) struct TreeOverlay {
+    /// Unallocated node → heat (0..1): how much it adds.
+    pub(super) heat: HashMap<u32, f32>,
+    pub(super) heat_color: Color32,
+    /// Node → a line for its tooltip ("+4.2% damage · +1.0% EHP").
+    pub(super) notes: HashMap<u32, String>,
+    /// A path to show as planned (dashed, in the "take" colour).
+    pub(super) plan: Option<HashSet<u32>>,
 }
 
 /// View state of the tree canvas.
@@ -145,6 +158,18 @@ fn ascendancy_index(tree: &PassiveTree, ch: &Character) -> u16 {
 
 impl TreeView {
     pub(super) fn show(&mut self, ui: &mut Ui, s: &Bt, icons: &Icons, ch: &Character) {
+        self.show_with(ui, s, icons, ch, None);
+    }
+
+    /// [`Self::show`] with a heat map and a planned path on the tree.
+    pub(super) fn show_with(
+        &mut self,
+        ui: &mut Ui,
+        s: &Bt,
+        icons: &Icons,
+        ch: &Character,
+        overlay: Option<&TreeOverlay>,
+    ) {
         let tree = passive_tree();
         let Some(spec) = ch.tree.as_ref().filter(|t| !t.nodes.is_empty()) else {
             card(ui, |ui| {
@@ -196,15 +221,20 @@ impl TreeView {
                 attributes_line(ui, s, &attrs);
             }
             ui.add_space(8.0);
+            // A planned path: the tree with it, its new nodes drawn as "take".
+            let planned: Option<HashSet<u32>> = overlay
+                .and_then(|o| o.plan.as_ref())
+                .map(|p| alloc.union(p).copied().collect());
             let view = View {
                 tree,
                 alloc: &alloc,
                 choice: &choice,
                 art: art.as_ref(),
-                target: None,
+                target: planned.as_ref(),
                 target_choice: None,
-                take: accent(),
+                take: if planned.is_some() { take_color() } else { accent() },
                 refund: accent(),
+                overlay,
             };
             self.canvas(ui, s, &view, asc);
             let version = valtrix_build::data::passive_tree().version.clone();
@@ -394,6 +424,7 @@ impl TreeView {
                 target_choice: Some(&tchoice),
                 take,
                 refund,
+                overlay: None,
             };
             self.canvas(ui, s, &view, asc);
         });
@@ -551,8 +582,13 @@ impl TreeView {
                 (false, true) => (s.node_take, v.take),
                 _ => ("", skin().text_faint),
             });
+            let note = v.overlay.and_then(|o| o.notes.get(&id));
             egui::Tooltip::for_widget(&resp).at_pointer().show(|ui| {
                 node_tooltip(ui, s, tree, n, v.alloc.contains(&id), v.chosen(id));
+                if let Some(note) = note {
+                    ui.add_space(4.0);
+                    ui.label(sb(note, 12.0).color(take_color()));
+                }
                 if let Some((text, color)) = status.filter(|(t, _)| !t.is_empty()) {
                     ui.add_space(4.0);
                     ui.label(sb(text.to_uppercase(), 10.5).color(color));
@@ -634,6 +670,7 @@ struct View<'a> {
     target_choice: Option<&'a HashMap<u32, Attribute>>,
     take: Color32,
     refund: Color32,
+    overlay: Option<&'a TreeOverlay>,
 }
 
 impl View<'_> {
@@ -808,6 +845,26 @@ fn draw_tree(
         let w = if col == lit { 1.5 } else { 2.2 };
         p.circle_stroke(c, r * 0.9, Stroke::new(w, col.gamma_multiply(0.9)));
     }
+    // Heat map: a ring around each node by how much it adds.
+    if let Some(o) = v.overlay.filter(|o| !o.heat.is_empty()) {
+        for n in tree.nodes.iter().filter(|n| show(n)) {
+            let Some(&t) = o.heat.get(&n.id) else {
+                continue;
+            };
+            let c = xf.pos(n.x, n.y);
+            if !clip.contains(c) || t <= 0.0 {
+                continue;
+            }
+            let r = (node_radius(n.kind) * z).max(3.0);
+            let col = o.heat_color;
+            p.circle_filled(c, r * 1.25 + 2.0, col.gamma_multiply(0.10 + 0.35 * t));
+            p.circle_stroke(
+                c,
+                r * 1.25 + 2.0,
+                Stroke::new(1.0 + 2.0 * t, col.gamma_multiply(0.35 + 0.65 * t)),
+            );
+        }
+    }
     // Allocated keystone names; notable names once zoomed in enough to read them.
     for n in tree
         .nodes
@@ -826,7 +883,7 @@ fn draw_tree(
         p.text(
             c + vec2(0.0, r + 4.0),
             Align2::CENTER_TOP,
-            tree.name(n),
+            gt::passive(tree.name(n)),
             semibold(if keystone { 11.0 } else { 10.0 }),
             if keystone { skin().text } else { skin().text_dim },
         );
@@ -1109,7 +1166,7 @@ fn node_tooltip(ui: &mut Ui, s: &Bt, tree: &PassiveTree, n: &Node, allocated: bo
         _ if n.ascendancy > 0 => SPIRIT,
         _ => skin().text,
     };
-    ui.label(sb(tree.name(n), 14.0).color(color));
+    ui.label(sb(gt::passive(tree.name(n)), 14.0).color(color));
     let mut kind = kind_label(s, n.kind).to_owned();
     if let Some(a) = tree.ascendancy_name(n) {
         kind = format!("{kind} · {a}");
@@ -1129,7 +1186,7 @@ fn node_tooltip(ui: &mut Ui, s: &Bt, tree: &PassiveTree, n: &Node, allocated: bo
     if !stats.is_empty() {
         ui.add_space(4.0);
         for st in stats {
-            ui.add(egui::Label::new(RichText::new(st).size(12.0).color(MOD_EXPLICIT)).wrap());
+            ui.add(egui::Label::new(RichText::new(gt::stat(st)).size(12.0).color(MOD_EXPLICIT)).wrap());
         }
     }
 }
@@ -1181,14 +1238,14 @@ fn node_pills(ui: &mut Ui, tree: &PassiveTree, nodes: &[&Node], color: Color32, 
         return;
     }
     let mut sorted: Vec<&Node> = nodes.to_vec();
-    sorted.sort_by(|a, b| tree.name(a).cmp(tree.name(b)));
+    sorted.sort_by(|a, b| gt::passive(tree.name(a)).cmp(gt::passive(tree.name(b))));
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         for n in sorted {
             // No `push_id` here: a child scope would break the wrapping.
             let resp = pill(
                 ui,
-                tree.name(n),
+                gt::passive(tree.name(n)),
                 FontId::proportional(12.0),
                 lerp_color(color, skin().text, 0.3),
                 color.gamma_multiply(0.07),
@@ -1199,10 +1256,10 @@ fn node_pills(ui: &mut Ui, tree: &PassiveTree, nodes: &[&Node], color: Color32, 
             if !stats.is_empty() {
                 smooth_tooltip(ui, &resp, 320.0, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(sb(tree.name(n), 13.5).color(color));
+                    ui.label(sb(gt::passive(tree.name(n)), 13.5).color(color));
                     ui.add_space(2.0);
                     for st in stats {
-                        ui.add(egui::Label::new(RichText::new(st).size(12.0).color(MOD_EXPLICIT)).wrap());
+                        ui.add(egui::Label::new(RichText::new(gt::stat(st)).size(12.0).color(MOD_EXPLICIT)).wrap());
                     }
                 });
             }

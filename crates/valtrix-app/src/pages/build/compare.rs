@@ -24,6 +24,7 @@ use super::library::{CardIcon, PageView, SavedMode, Side, card_icon, skill_tile}
 use super::strings::Bt;
 use super::tree::{refund_color, take_color};
 use super::*;
+use crate::game_text as gt;
 use crate::icons::Icons;
 
 /// Steps shown before "Show all".
@@ -201,6 +202,8 @@ impl BuildPage {
             if !can_compare {
                 resp.on_hover_text(s.saved_no_mine_tip);
             }
+            ui.add_space(8.0);
+            self.saved_refresh_button(ui, s, id);
             if mode != before {
                 if mode == SavedMode::Compare && !can_compare {
                     mode = before;
@@ -231,6 +234,66 @@ impl BuildPage {
                     self.pair_pickers_ltr(ui, s, st, id)
                 });
             });
+        }
+    }
+
+    /// "Refresh": reads the saved build again from its link (pobb.in, pastebin, …).
+    fn saved_refresh_button(&mut self, ui: &mut Ui, s: &Bt, id: u64) {
+        let Some(b) = self.library.get(id) else {
+            return;
+        };
+        let link = b.link.clone().filter(|l| valtrix_build::pob::detect_link(l).is_some());
+        let busy = self.refreshing.values().any(|v| *v == id);
+        if busy {
+            ui.add(egui::Spinner::new().size(14.0).color(accent()));
+            ui.label(RichText::new(s.refresh_running).size(12.0).color(skin().text_dim));
+            return;
+        }
+        let can = link.is_some() && !self.offline;
+        let resp = ui
+            .add_enabled_ui(can, |ui| icon_text_button(ui, Icon::Refresh, s.refresh_saved, false))
+            .inner;
+        let tip = match (&link, b.refreshed) {
+            (None, _) => s.refresh_no_link_tip.to_owned(),
+            (Some(l), 0) => fmt1(s.refresh_tip_fmt, l),
+            (Some(l), t) => format!(
+                "{}\n{}",
+                fmt1(s.refresh_tip_fmt, l),
+                fmt1(
+                    s.refresh_last_fmt,
+                    age_text(
+                        s,
+                        SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs())
+                            .saturating_sub(t),
+                    ),
+                )
+            ),
+        };
+        let resp =
+            resp.on_hover_text(tip)
+                .on_disabled_hover_text(if link.is_none() { s.refresh_no_link_tip } else { "" });
+        if resp.clicked()
+            && let Some(l) = link
+            && let Some(ticket) = self.svc.resolve(&l)
+        {
+            self.refreshing.insert(ticket, id);
+            self.refresh_note = None;
+        }
+        // The result of the last refresh, for a few seconds.
+        if let Some((nid, err, at)) = &self.refresh_note
+            && *nid == id
+            && at.elapsed() < Duration::from_secs(6)
+        {
+            ui.add_space(6.0);
+            match err {
+                None => ui.label(RichText::new(s.refresh_done).size(12.0).color(OK)),
+                Some(e) => ui
+                    .label(RichText::new(s.refresh_failed).size(12.0).color(DANGER))
+                    .on_hover_text(e.as_str()),
+            };
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
     }
 
@@ -435,6 +498,7 @@ impl BuildPage {
         let words = Words::new(s, a, b);
         let names = (self.side_name(s, st, a), self.side_name(s, st, b));
         let (cmp, key_mods) = self.comparison(&mine, &target);
+        let numbers = engine_numbers(&self.engine.svc, &cmp, &mine, &target);
         self.compare_header(ui, t, s, &mine, &target, &names, &words, &cmp);
         ui.add_space(14.0);
 
@@ -453,14 +517,14 @@ impl BuildPage {
                 });
                 ui.vertical(|ui| {
                     ui.set_width(avail - left - gap);
-                    numbers_card(ui, s, lang, &cmp, &mine, &target, &words);
+                    numbers_card(ui, s, lang, &cmp, &numbers, &mine, &target, &words);
                 });
             });
         } else {
             self.dev_scroll(ui, "steps");
             self.steps_card(ui, t, s, lang, &cmp, ticks.as_ref(), &words);
             ui.add_space(gap);
-            numbers_card(ui, s, lang, &cmp, &mine, &target, &words);
+            numbers_card(ui, s, lang, &cmp, &numbers, &mine, &target, &words);
         }
         ui.add_space(20.0);
         self.dev_scroll(ui, "skills");
@@ -865,7 +929,7 @@ fn stat_value(key: StatKey, v: f64, lang: Language) -> String {
 fn node_name(id: u32) -> String {
     let tree = passive_tree();
     tree.node(id)
-        .map_or_else(|| id.to_string(), |n| tree.name(n).to_owned())
+        .map_or_else(|| id.to_string(), |n| gt::passive(tree.name(n)).to_owned())
 }
 
 /// Title, detail and picture of a step.
@@ -903,28 +967,28 @@ fn step_text<'a>(
             StepPic::Dot(stat_color(*key)),
         ),
         Step::AddSkill { skill, main } => (
-            fmt1(s.st_add_skill_fmt, skill),
+            fmt1(s.st_add_skill_fmt, gt::gem(skill)),
             if *main { s.st_add_main_d } else { words.add_skill_d }.to_owned(),
             StepPic::Gem(skill),
         ),
         Step::AddSupport { skill, support, .. } => (
-            fmt1(s.st_add_support_fmt, support),
-            fmt1(s.st_support_for_fmt, skill),
+            fmt1(s.st_add_support_fmt, gt::gem(support)),
+            fmt1(s.st_support_for_fmt, gt::gem(skill)),
             StepPic::Gem(support),
         ),
         Step::RemoveSupport { skill, support } => (
-            fmt1(s.st_remove_support_fmt, support),
-            fmt1(s.st_remove_support_d_fmt, skill),
+            fmt1(s.st_remove_support_fmt, gt::gem(support)),
+            fmt1(s.st_remove_support_d_fmt, gt::gem(skill)),
             StepPic::Gem(support),
         ),
         Step::GemLevel { gem, mine, target } => (
-            fmt2(&fmt1(s.st_gem_level_fmt, gem), mine, target),
+            fmt2(&fmt1(s.st_gem_level_fmt, gt::gem(gem)), mine, target),
             s.st_gem_level_d.to_owned(),
             StepPic::Gem(gem),
         ),
         Step::GemQuality { gem, mine, target } => (
             fmt2(
-                &fmt1(s.st_gem_quality_fmt, gem),
+                &fmt1(s.st_gem_quality_fmt, gt::gem(gem)),
                 format!("{mine}%"),
                 format!("{target}%"),
             ),
@@ -933,7 +997,7 @@ fn step_text<'a>(
         ),
         Step::WeaponSets { skill, sets } => (
             fmt1(
-                &s.st_weapon_sets_fmt.replacen("{}", skill, 1),
+                &s.st_weapon_sets_fmt.replacen("{}", gt::gem(skill), 1),
                 gems::sets_text(valtrix_build::WeaponSets::new(
                     sets.contains(&1),
                     sets.contains(&2),
@@ -954,7 +1018,7 @@ fn step_text<'a>(
             ),
             passive_tree()
                 .node(*node)
-                .and_then(|n| passive_tree().stats(n).first().cloned())
+                .and_then(|n| passive_tree().stats(n).first().map(|l| gt::stat(l).into_owned()))
                 .unwrap_or_default(),
             StepPic::Node(*node),
         ),
@@ -974,7 +1038,7 @@ fn step_text<'a>(
             StepPic::Dot(take_color()),
         ),
         Step::Unique { slot, name } => (
-            fmt1(s.st_unique_fmt, name),
+            fmt1(s.st_unique_fmt, gt::name(name)),
             fmt1(s.st_unique_d_fmt, gear::slot_label(s, slot)),
             slot_item(slot).map_or(StepPic::Dot(RARITY_UNIQUE), StepPic::Item),
         ),
@@ -1192,21 +1256,90 @@ fn item_pic(ui: &Ui, r: Rect, icons: &Icons, item: &Item) {
 // Key numbers
 // ---------------------------------------------------------------------------
 
+/// Both builds' key numbers from the embedded engine: one Path of Building version for
+/// both sides (an export carries the numbers of whatever version and options made it).
+enum EngineNumbers {
+    /// Not two Path of Building builds, or the engine failed: the exports' numbers.
+    Off,
+    Running,
+    Ready(Vec<StatDelta>),
+}
+
+fn engine_numbers(
+    svc: &crate::engine::EngineService,
+    cmp: &Comparison,
+    mine: &Character,
+    target: &Character,
+) -> EngineNumbers {
+    use crate::engine::Poll;
+    let (Some(a), Some(b)) = (&mine.pob_xml, &target.pob_xml) else {
+        return EngineNumbers::Off;
+    };
+    match (svc.defence(a), svc.defence(b)) {
+        (Poll::Ready(da), Poll::Ready(db)) => EngineNumbers::Ready(
+            cmp.stats
+                .iter()
+                .map(|d| StatDelta {
+                    key: d.key,
+                    mine: engine_value(&da.stats, d.key).or(d.mine),
+                    target: engine_value(&db.stats, d.key).or(d.target),
+                })
+                .collect(),
+        ),
+        (Poll::Failed(_), _) | (_, Poll::Failed(_)) => EngineNumbers::Off,
+        _ => EngineNumbers::Running,
+    }
+}
+
+/// The engine's number for a key. The main skill's damage stays the comparison's own
+/// (the skill cards below show every skill's engine damage; the build-wide calculation
+/// may pick another main skill than the export did).
+fn engine_value(st: &valtrix_pobcalc::Stats, key: StatKey) -> Option<f64> {
+    let v = match key {
+        StatKey::Life => st.life,
+        StatKey::EnergyShield => st.es,
+        StatKey::Mana => st.mana,
+        StatKey::Spirit => st.spirit,
+        StatKey::Ehp => st.ehp,
+        StatKey::Armour => st.armour,
+        StatKey::Evasion => st.evasion,
+        StatKey::FireRes => st.fire,
+        StatKey::ColdRes => st.cold,
+        StatKey::LightningRes => st.lightning,
+        StatKey::ChaosRes => st.chaos,
+        StatKey::Dps => return None,
+        StatKey::Str => st.str,
+        StatKey::Dex => st.dex,
+        StatKey::Int => st.int,
+    };
+    v.is_finite().then_some(v)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn numbers_card(
     ui: &mut Ui,
     s: &Bt,
     lang: Language,
     cmp: &Comparison,
+    numbers: &EngineNumbers,
     mine: &Character,
     target: &Character,
     words: &Words,
 ) {
+    let stats = match numbers {
+        EngineNumbers::Ready(stats) => stats.as_slice(),
+        _ => cmp.stats.as_slice(),
+    };
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         let w = ui.available_width();
         let (col_m, col_t, col_d) = (64.0, 64.0, 62.0);
         ui.horizontal(|ui| {
             caption(ui, s.key_numbers);
+            if matches!(numbers, EngineNumbers::Running) {
+                ui.add(egui::Spinner::new().size(11.0).color(accent()))
+                    .on_hover_text(s.cmp_engine_running);
+            }
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
             let p = ui.painter();
             let right = r.right();
@@ -1223,10 +1356,15 @@ fn numbers_card(
                 );
             }
         });
+        if matches!(numbers, EngineNumbers::Ready(_)) {
+            ui.add_space(2.0);
+            ui.label(RichText::new(s.cmp_engine_badge).size(10.5).color(accent_hi()))
+                .on_hover_text(s.cmp_engine_tip);
+        }
         ui.add_space(6.0);
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut last_group = 0;
-        for d in &cmp.stats {
+        for d in stats {
             // Thin gaps between pools, resistances, damage and attributes.
             let group = match d.key {
                 k if k.is_resist() => 2,
@@ -1465,7 +1603,7 @@ fn skill_card(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, k: &SkillDiff, cx: &Sk
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label(sb(&k.name, 14.5).color(if k.target.is_none() {
+                        ui.label(sb(gt::gem(&k.name), 14.5).color(if k.target.is_none() {
                             skin().text_dim
                         } else {
                             skin().text
@@ -1718,7 +1856,7 @@ fn gem_chip(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, g: &GemDiff, i: usize) {
         Some((a, b)) => format!("{a} › {b}"),
         None => gem.level.map(|l| fmt1(t.build_gem_level_fmt, l)).unwrap_or_default(),
     };
-    let name = format!("{prefix}{}", gem.name);
+    let name = format!("{prefix}{}", gt::gem(&gem.name));
     let ng = ui.painter().layout_no_wrap(name.clone(), semibold(12.0), fg);
     let lg = ui.painter().layout_no_wrap(
         lvl,
@@ -1960,9 +2098,18 @@ fn item_tile(
         let x = pic.right() + 10.0;
         let ext = if trade.is_some() { 18.0 } else { 0.0 };
         let tw = (rect.right() - 6.0 - ext - x).max(40.0);
-        let g1 = truncated(ui, item.title(), semibold(12.5), color, tw);
+        let g1 = truncated(
+            ui,
+            &crate::game_text::item_line(item.title()),
+            semibold(12.5),
+            color,
+            tw,
+        );
         let base = item.subtitle().unwrap_or(&item.type_line);
-        let g2 = (base != item.title()).then(|| truncated(ui, base, FontId::proportional(11.0), skin().text_faint, tw));
+        let g2 = (base != item.title()).then(|| {
+            let base = crate::game_text::item_line(base);
+            truncated(ui, &base, FontId::proportional(11.0), skin().text_faint, tw)
+        });
         let total = g1.size().y + g2.as_ref().map_or(0.0, |g| g.size().y);
         let y = rect.center().y - total / 2.0;
         let h1 = g1.size().y;

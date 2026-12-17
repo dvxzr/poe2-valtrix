@@ -4,6 +4,7 @@
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align2, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use valtrix_pricecheck::currency::Currency;
+use valtrix_pricecheck::session::Phase;
 use valtrix_pricecheck::valuation::{Exclusion, ScoredListing, ValuationResult};
 
 use super::forced_currency;
@@ -88,10 +89,11 @@ fn right_cell_width(ui: &Ui, cell: &RightCell) -> f32 {
     }
 }
 
-pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, compact: bool) {
+/// Returns true when "show more" was clicked.
+pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, compact: bool) -> bool {
     if r.listings.is_empty() {
         ui.label(RichText::new(t.listings_empty).color(skin().text_faint));
-        return;
+        return false;
     }
     let forced = forced_currency(sh.config.price_check.display_currency);
     let mut rows: Vec<&ScoredListing> = r.listings.iter().collect();
@@ -118,6 +120,7 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, compact: bool
                 .color(skin().text_faint),
         );
     }
+    let clicked = more_row(ui, sh, t, r);
     ui.add_space(6.0);
     ui.label(
         RichText::new(t.listing_disclaimer)
@@ -125,6 +128,36 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, compact: bool
             .italics()
             .color(skin().text_faint),
     );
+    clicked
+}
+
+/// "Show 10 more": the rest of the found listings, fetched only on request (one
+/// trade request, no new search).
+fn more_row(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult) -> bool {
+    let left = r.more_count();
+    let s = &sh.session;
+    if left == 0 || s.phase != Phase::Ready {
+        return false;
+    }
+    let mut clicked = false;
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if s.more_loading {
+            ui.add(egui::Spinner::new().size(13.0).color(accent()));
+            ui.label(RichText::new(t.more_loading).size(12.0).color(skin().text_dim));
+            return;
+        }
+        let label = fmt1(t.more_fmt, left.min(10));
+        clicked = ui
+            .add(egui::Button::new(RichText::new(label).size(12.5)))
+            .on_hover_text(t.more_tip)
+            .clicked();
+        if let Some(e) = &s.more_error {
+            let text = super::error_text(t, e).unwrap_or_else(|| e.to_string());
+            ui.label(RichText::new(text).size(11.5).color(DANGER));
+        }
+    });
+    clicked
 }
 
 fn header(ui: &mut Ui, t: &Tr, c: &Cols, width: f32) {
@@ -342,7 +375,7 @@ fn row(
 fn tooltip(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, s: &ScoredListing) {
     let lang = data_lang(sh.config.general.language);
     ui.set_max_width(340.0);
-    ui.label(sb(&s.listing.base_type, 13.0));
+    ui.label(sb(crate::game_text::name(&s.listing.base_type), 13.0));
     ui.label(
         RichText::new(format!("{} {}", t.col_seller, s.listing.seller))
             .size(11.5)

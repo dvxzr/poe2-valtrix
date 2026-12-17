@@ -249,9 +249,10 @@ mod tests {
             let (_, _, w, h) = p.images[i as usize];
             assert_eq!(img.resolution(), [w as usize, h as usize]);
         }
-        // Item art keeps its aspect (64 px on the long side).
+        // Item art keeps its aspect (192 px on the long side for a 2×3 body armour).
         let (_, _, w, h) = p.images[p.names["base:Vile Robe"] as usize];
-        assert_eq!(w.max(h), 64);
+        assert_eq!(w.max(h), 192);
+        assert!(w < h);
         // Tree sheets keep the size the sprite rectangles refer to.
         let (_, _, w, h) = p.images[p.names["sheet:tree-icons"] as usize];
         assert_eq!(

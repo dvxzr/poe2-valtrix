@@ -40,6 +40,8 @@ pub struct SavedBuild {
     pub fingerprint: String,
     /// Comparison steps the user ticked off (see `compare::NextStep::id`).
     pub done: Vec<String>,
+    /// Unix seconds of the last refresh from its link (0 = never).
+    pub refreshed: u64,
 }
 
 impl SavedBuild {
@@ -189,6 +191,7 @@ impl Library {
             main_skill: main_skill_name(ch).unwrap_or_default().to_owned(),
             fingerprint: fingerprint(ch),
             done: Vec::new(),
+            refreshed: 0,
         });
         if self.builds.len() > MAX_BUILDS {
             self.builds.remove(0);
@@ -205,6 +208,23 @@ impl Library {
                 b.name = name.to_owned();
             }
             b.note = note.trim().to_owned();
+            self.save();
+        }
+    }
+
+    /// Replaces a saved build with a newer version of it (read again from its link):
+    /// the text and the summary change; name, note and ticked steps stay.
+    pub fn refresh(&mut self, id: u64, ch: &Character, text: &str, link: Option<String>) {
+        if let Some(b) = self.get_mut(id) {
+            b.text = text.trim().to_owned();
+            if link.is_some() {
+                b.link = link;
+            }
+            b.class = ch.class.clone();
+            b.level = ch.level;
+            b.main_skill = main_skill_name(ch).unwrap_or_default().to_owned();
+            b.fingerprint = fingerprint(ch);
+            b.refreshed = now_secs();
             self.save();
         }
     }
@@ -337,5 +357,21 @@ mod tests {
         lib.add(&ch("Lich", 70), "eNx", None, "", "");
         assert!(lib.path().is_none());
         assert_eq!(lib.builds.len(), 1);
+    }
+
+    #[test]
+    fn refresh_keeps_name_note_and_steps() {
+        let a = crate::parse_text(include_str!("../../../tests/fixtures/build/pob-target.xml")).unwrap();
+        let mut lib = Library::in_memory(Vec::new());
+        let id = lib.add(&a, "old", Some("pobb.in/x".into()), "Mine", "note");
+        lib.set_done(id, "step", true);
+        lib.refresh(id, &a, "new", None);
+        let b = lib.get(id).unwrap();
+        assert_eq!(
+            (b.text.as_str(), b.name.as_str(), b.note.as_str()),
+            ("new", "Mine", "note")
+        );
+        assert_eq!(b.link.as_deref(), Some("pobb.in/x"));
+        assert!(b.is_done("step") && b.refreshed > 0);
     }
 }

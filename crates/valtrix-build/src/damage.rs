@@ -7,6 +7,8 @@
 //! read from what is known, never estimated as numbers:
 //! * [`Source::Skill`]: the active gem's tags (`Fire`, `Cold`, …); an attack without an
 //!   element tag deals its weapon's physical damage;
+//! * [`Source::Support`]: a support gem in the group adds the type ("Gain Chaos damage",
+//!   "Gains damage as extra Lightning damage", "granting extra Chaos damage");
 //! * [`Source::Ailment`]: Path of Building computed ignite (fire), bleeding (physical)
 //!   or poison (chaos) damage for the skill;
 //! * [`Source::Build`]: the build converts damage to, or gains extra damage as, that
@@ -47,6 +49,7 @@ impl Element {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Source {
     Skill,
+    Support,
     Ailment,
     Build,
 }
@@ -95,6 +98,14 @@ pub fn skill_elements(ch: &Character, g: &SkillGroup) -> Vec<ElementTag> {
             add(Element::Physical, Source::Skill);
         }
     }
+    for sup in g.supports() {
+        if let Some(e) = gems()
+            .find(&sup.gem_id, &sup.skill_id, &sup.name)
+            .and_then(|i| support_gain(&i.description))
+        {
+            add(e, Source::Support);
+        }
+    }
     if let Some(c) = &g.calc {
         let some = |v: Option<f64>| v.is_some_and(|v| v > 0.0);
         if some(c.ignite) {
@@ -134,6 +145,29 @@ pub fn build_gains(ch: &Character) -> Vec<Element> {
     out.sort();
     out.dedup();
     out
+}
+
+/// The damage type a support's description says it adds to the supported skill:
+/// "… causing it to Gain Chaos damage", "Gains damage as extra Lightning damage",
+/// "granting extra Chaos damage". Supports that give the damage to someone else
+/// ("… to nearby Allies") or only shape existing damage do not count.
+fn support_gain(description: &str) -> Option<Element> {
+    let lower = description.to_ascii_lowercase();
+    if lower.contains("allies") || lower.contains("thorns") {
+        return None;
+    }
+    Element::ALL.into_iter().find(|e| {
+        let name = e.name().to_ascii_lowercase();
+        [
+            format!("gain {name} damage"),
+            format!("as extra {name} damage"),
+            format!("granting extra {name} damage"),
+            format!("grants extra {name} damage"),
+            format!("deal extra {name} damage"),
+        ]
+        .iter()
+        .any(|p| lower.contains(p.as_str()))
+    })
 }
 
 /// "75% of Damage Converted to Fire Damage", "Gain 22% of Damage as Extra Cold Damage"
@@ -176,6 +210,40 @@ mod tests {
 
     fn character() -> Character {
         crate::pob::parse_xml("<PathOfBuilding2><Build level=\"1\"/></PathOfBuilding2>").unwrap()
+    }
+
+    #[test]
+    fn supports_that_add_a_damage_type() {
+        let d = |s: &str| support_gain(s);
+        assert_eq!(
+            d("Supports any Skill that Hits, causing it to Gain Chaos damage but cost more Mana."),
+            Some(Element::Chaos)
+        );
+        assert_eq!(
+            d("Every third shot with Supported Skills Gains damage as extra Lightning damage."),
+            Some(Element::Lightning)
+        );
+        assert_eq!(
+            d("Supports Skills that Hit, granting extra Chaos damage and causing Chaos damage to Break Armour."),
+            Some(Element::Chaos)
+        );
+        assert_eq!(
+            d("Totems generate a Font of Anger which grants extra Fire damage to nearby Allies."),
+            None
+        );
+        assert_eq!(d("Supports Melee Attacks, causing them to Stun more."), None);
+        // In a group: the attack's physical damage plus the support's chaos.
+        let ch = character();
+        let mut g = group("Blade of Night");
+        g.gems.push(gem("Chaos Attunement", true));
+        let found: Vec<(Element, Source)> = skill_elements(&ch, &g)
+            .into_iter()
+            .map(|t| (t.element, t.source))
+            .collect();
+        assert_eq!(
+            found,
+            vec![(Element::Physical, Source::Skill), (Element::Chaos, Source::Support)]
+        );
     }
 
     #[test]

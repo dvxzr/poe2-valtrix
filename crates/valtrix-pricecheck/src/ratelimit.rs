@@ -43,16 +43,31 @@ struct Policy {
     min_interval: Duration,
 }
 
+fn rule(max: u32, secs: u64) -> Rule {
+    Rule {
+        max,
+        window: Duration::from_secs(secs),
+    }
+}
+
 /// Rules observed from the live API (December 2026); used until the first response
 /// tells us the current ones.
 fn initial_rules(e: Endpoint) -> Vec<Rule> {
-    let r = |max, secs| Rule {
-        max,
-        window: Duration::from_secs(secs),
+    let mut rules = match e {
+        Endpoint::Search => vec![rule(5, 10), rule(15, 60), rule(30, 300), rule(600, 21600)],
+        Endpoint::Fetch => vec![rule(12, 4), rule(16, 12), rule(50, 300), rule(1000, 21600)],
     };
+    rules.extend(floor_rules(e));
+    rules
+}
+
+/// Our own ceiling, kept on top of whatever the server announces: the search rules
+/// GGG announced in December 2026 (5 per 10 s, 15 per minute, 30 per 5 minutes), so
+/// they hold even when a response (a 429, say) comes without rate-limit headers.
+fn floor_rules(e: Endpoint) -> Vec<Rule> {
     match e {
-        Endpoint::Search => vec![r(5, 10), r(15, 60), r(30, 300), r(600, 21600)],
-        Endpoint::Fetch => vec![r(12, 4), r(16, 12), r(50, 300), r(1000, 21600)],
+        Endpoint::Search => vec![rule(5, 10), rule(15, 60), rule(30, 300)],
+        Endpoint::Fetch => Vec::new(),
     }
 }
 
@@ -203,12 +218,37 @@ impl RateLimiter {
         }
         self.with(e, |p| {
             if !rules.is_empty() {
+                rules.extend(floor_rules(e));
+                if rules != p.rules {
+                    tracing::info!(
+                        "trade API {e:?} rules: {}",
+                        rules
+                            .iter()
+                            .map(|r| format!("{}/{}s", r.max, r.window.as_secs()))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                }
                 p.rules = rules;
             }
             if !block.is_zero() {
                 p.blocked_until = Some(p.blocked_until.map_or(now + block, |b| b.max(now + block)));
             }
         });
+    }
+
+    /// Whether one more request to `e` now still leaves at least half of every window
+    /// free (a wider ladder step is worth it only then).
+    pub fn spare(&self, e: Endpoint, now: Instant) -> bool {
+        self.with(e, |p| {
+            if p.blocked_until.is_some_and(|b| b > now) {
+                return false;
+            }
+            p.rules.iter().all(|r| {
+                let used = p.sent.iter().filter(|t| now.duration_since(**t) < r.window).count() as u32;
+                (used + 1) * 2 <= r.max
+            })
+        })
     }
 
     /// A 429 answer: honour `Retry-After` (seconds), at least the shortest window.
@@ -279,7 +319,7 @@ mod tests {
     fn keeps_one_request_of_headroom() {
         let l = RateLimiter::new();
         let t0 = Instant::now();
-        // Search: 5 per 10 s → at most 4 back to back.
+        // Search: our own 5 per 10 s → at most 4 back to back.
         for _ in 0..4 {
             assert!(l.wait_time(Endpoint::Search, t0).is_zero());
             l.with(Endpoint::Search, |p| p.sent.push_back(t0));
@@ -288,6 +328,41 @@ mod tests {
         assert!(w > Duration::from_secs(9) && w <= Duration::from_secs(10), "{w:?}");
         // Fetch has its own budget.
         assert!(l.wait_time(Endpoint::Fetch, t0).is_zero());
+    }
+
+    #[test]
+    fn floor_holds_when_the_server_allows_more() {
+        let l = RateLimiter::new();
+        l.update(
+            Endpoint::Search,
+            headers(&[("X-Rate-Limit-Rules", "Ip"), ("X-Rate-Limit-Ip", "30:60:600")]),
+        );
+        let t0 = Instant::now();
+        // 4 per 10 s, 14 per minute, whatever the server announced.
+        let mut sent = 0;
+        for k in 0..60 {
+            let t = t0 + Duration::from_secs(k);
+            if l.wait_time(Endpoint::Search, t).is_zero() {
+                l.with(Endpoint::Search, |p| p.sent.push_back(t));
+                sent += 1;
+            }
+        }
+        assert_eq!(sent, 14);
+    }
+
+    #[test]
+    fn spare_search_only_with_half_the_budget_left() {
+        let l = RateLimiter::new();
+        let t0 = Instant::now();
+        // One check: its first search, then a wider step still fits (2 of our 5 per 10 s).
+        l.with(Endpoint::Search, |p| p.sent.push_back(t0));
+        assert!(l.spare(Endpoint::Search, t0));
+        // The next item right away: 3 of 5 would be used, so it stays a single search.
+        l.with(Endpoint::Search, |p| p.sent.push_back(t0));
+        assert!(!l.spare(Endpoint::Search, t0));
+        assert!(l.spare(Endpoint::Search, t0 + Duration::from_secs(11)));
+        l.penalise(Endpoint::Search, Some(60));
+        assert!(!l.spare(Endpoint::Search, Instant::now()));
     }
 
     #[test]

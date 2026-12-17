@@ -25,13 +25,18 @@ pub fn tr(lang: Language) -> &'static Tr {
     }
 }
 
-/// Language of game data (stat texts, currency and league names, trade site) for the
-/// interface language. The bundled trade data and the item parser cover English and
-/// Russian only, so every other interface language uses the English game data.
+/// Language of game data (item names, stat texts, currency and passive names, trade
+/// site links) for the interface language. The game has no Ukrainian or Polish, so
+/// those use the English game data.
 pub fn data_lang(lang: Language) -> valtrix_poe_data::trade_data::Lang {
+    use valtrix_poe_data::trade_data::Lang;
     match lang {
-        Language::Ru => valtrix_poe_data::trade_data::Lang::Ru,
-        _ => valtrix_poe_data::trade_data::Lang::En,
+        Language::Ru => Lang::Ru,
+        Language::De => Lang::De,
+        Language::Fr => Lang::Fr,
+        Language::Es => Lang::Es,
+        Language::PtBr => Lang::Pt,
+        Language::En | Language::Uk | Language::Pl => Lang::En,
     }
 }
 
@@ -136,6 +141,10 @@ pub struct Tr {
     pub toast_not_item: &'static str,
     pub toast_clipboard_empty: &'static str,
     pub toast_capture_failed_fmt: &'static str,
+    /// Capture: the game put nothing into the clipboard in time.
+    pub capture_timeout: &'static str,
+    /// Capture: the game rejects synthetic key presses.
+    pub capture_blocked: &'static str,
     pub toast_hotkey_failed_fmt: &'static str,
 
     pub chip_corrupted: &'static str,
@@ -206,9 +215,40 @@ pub struct Tr {
     pub sorted_by_price: &'static str,
     pub s_language_hint: &'static str,
     pub btn_reset_filters: &'static str,
+    /// Re-check with the wider ladder steps; tooltip gets the number of extra searches.
+    pub btn_widen: &'static str,
+    pub widen_tip_fmt: &'static str,
     pub section_mods: &'static str,
     pub section_listings: &'static str,
     pub section_explain: &'static str,
+    pub fit_title: &'static str,
+    pub fit_no_build: &'static str,
+    pub fit_instead: &'static str,
+    pub fit_empty: &'static str,
+    pub fit_better: &'static str,
+    pub fit_worse: &'static str,
+    pub fit_mixed: &'static str,
+    pub fit_tip: &'static str,
+    pub fit_running: &'static str,
+    pub fit_no_slot: &'static str,
+    pub fit_same: &'static str,
+    pub fit_failed_fmt: &'static str,
+    pub fit_jewel_socket: &'static str,
+    pub fit_life: &'static str,
+    pub fit_es: &'static str,
+    pub fit_mana: &'static str,
+    pub fit_spirit: &'static str,
+    pub fit_armour: &'static str,
+    pub fit_evasion: &'static str,
+    pub fit_block: &'static str,
+    pub fit_move: &'static str,
+    pub fit_fire: &'static str,
+    pub fit_cold: &'static str,
+    pub fit_lightning: &'static str,
+    pub fit_chaos: &'static str,
+    pub fit_str: &'static str,
+    pub fit_dex: &'static str,
+    pub fit_int: &'static str,
     pub group_implicit: &'static str,
     pub group_prefix: &'static str,
     pub group_suffix: &'static str,
@@ -253,6 +293,10 @@ pub struct Tr {
     pub reason_roll_adj_fmt: &'static str,
     pub listing_adjusted_fmt: &'static str,
     pub listing_disclaimer: &'static str,
+    /// "Show {} more" listings button (one fetch, no new search).
+    pub more_fmt: &'static str,
+    pub more_loading: &'static str,
+    pub more_tip: &'static str,
     pub footer_source_fmt: &'static str,
     pub footer_esc: &'static str,
     pub pin_tooltip: &'static str,
@@ -281,6 +325,8 @@ pub struct Tr {
     pub copy_none: &'static str,
     pub copy_none_hint: &'static str,
     pub s_restore_clipboard: &'static str,
+    pub s_open_trade_limited: &'static str,
+    pub s_open_trade_limited_hint: &'static str,
     pub s_hotkey_game_note: &'static str,
     pub s_overlay: &'static str,
     pub s_anchor: &'static str,
@@ -503,6 +549,8 @@ pub static RU: Tr = Tr {
     toast_not_item: "В буфере обмена нет предмета Path of Exile",
     toast_clipboard_empty: "Буфер обмена пуст",
     toast_capture_failed_fmt: "Не удалось получить предмет: {}",
+    capture_timeout: "Игра ничего не скопировала. Наведи курсор на предмет (в инвентаре, тайнике или на земле) и нажми хоткей ещё раз.",
+    capture_blocked: "Игра не принимает нажатия клавиш от Valtrix. Если Path of Exile 2 запущена от имени администратора, запусти Valtrix так же.",
     toast_hotkey_failed_fmt: "Хоткей не зарегистрирован: {}",
 
     chip_corrupted: "Осквернён",
@@ -570,11 +618,41 @@ pub static RU: Tr = Tr {
     col_seller: "Продавец",
     listing_open_hint: "Нажми — откроются предложения этого продавца на трейде",
     sorted_by_price: "по возрастанию цены",
-    s_language_hint: "Также определяет язык характеристик и сайт трейда (ru.pathofexile.com).",
+    s_language_hint: "Также определяет язык игровых текстов (предметы, модификаторы, камни, пассивки) и сайт трейда (ru.pathofexile.com).",
     btn_reset_filters: "Сбросить",
+    btn_widen: "Расширить поиск",
+    widen_tip_fmt: "Ещё до {} поиск(а): ключевые моды на тир ниже, затем весь класс предметов. Оценка редких предметов точнее, но тратится лимит трейда.",
     section_mods: "Модификаторы и фильтры",
     section_listings: "Найденные объявления",
     section_explain: "Почему такая цена",
+    fit_title: "Для вашего билда",
+    fit_no_build: "Загрузите билд из Path of Building на странице «Билд», и здесь будет видно, что этот предмет даст вашему персонажу.",
+    fit_instead: "Вместо",
+    fit_empty: "Пустой слот",
+    fit_better: "Лучше",
+    fit_worse: "Хуже",
+    fit_mixed: "Компромисс",
+    fit_tip: "Path of Building надевает предмет на ваш билд (страница «Билд») и пересчитывает его, с условиями из вкладки «Условия».",
+    fit_running: "Path of Building примеряет предмет…",
+    fit_no_slot: "Не подходит ни в один слот билда.",
+    fit_same: "Почти ничего не меняет",
+    fit_failed_fmt: "Не удалось посчитать: {}",
+    fit_jewel_socket: "гнездо самоцвета",
+    fit_life: "здоровье",
+    fit_es: "энергощит",
+    fit_mana: "мана",
+    fit_spirit: "дух",
+    fit_armour: "броня",
+    fit_evasion: "уклонение",
+    fit_block: "блок",
+    fit_move: "скорость передвижения",
+    fit_fire: "сопр. огню",
+    fit_cold: "сопр. холоду",
+    fit_lightning: "сопр. молнии",
+    fit_chaos: "сопр. хаосу",
+    fit_str: "сила",
+    fit_dex: "ловкость",
+    fit_int: "интеллект",
     group_implicit: "Неявные",
     group_prefix: "Префиксы",
     group_suffix: "Суффиксы",
@@ -619,6 +697,9 @@ pub static RU: Tr = Tr {
     reason_roll_adj_fmt: "Цены {} аналогов скорректированы на разницу роллов",
     listing_adjusted_fmt: "С поправкой на роллы: ≈ {}",
     listing_disclaimer: "Цены — это запросы продавцов, а не подтверждённые продажи.",
+    more_fmt: "Показать ещё {}",
+    more_loading: "Загружаем ещё объявления…",
+    more_tip: "Следующие объявления этого же поиска: один запрос к трейду, без нового поиска.",
     footer_source_fmt: "Источник: {} · {} мс",
     footer_esc: "Esc — закрыть",
     pin_tooltip: "Закрепить позицию: не переносить overlay к курсору",
@@ -647,6 +728,8 @@ pub static RU: Tr = Tr {
     copy_none: "Ничего не отправлять",
     copy_none_hint: "Сам копируешь предмет, затем жмёшь хоткей.",
     s_restore_clipboard: "Восстанавливать буфер обмена после проверки",
+    s_open_trade_limited: "Открывать поиск в браузере, когда лимит трейда исчерпан",
+    s_open_trade_limited_hint: "Если трейд временно не отвечает из-за лимита запросов, этот же поиск откроется на сайте трейда в браузере. Браузер заберёт фокус у игры.",
     s_hotkey_game_note: "E — клавиша скилла по умолчанию в PoE 2. Проверь в игре, что Alt+E не активирует скилл; если активирует — выбери другую комбинацию.",
     s_overlay: "Overlay",
     s_anchor: "Позиция",
@@ -733,7 +816,7 @@ pub static RU: Tr = Tr {
     about_text: "Valtrix — настольный компаньон для Path of Exile 2. Первый модуль — прайс-чекер с умной оценкой редких предметов: лестница поиска, похожесть аналогов, честный диапазон и уверенность.",
     about_disclaimer: "This product isn't affiliated with or endorsed by Grinding Gear Games in any way.",
     about_data: "Path of Exile и игровые данные © Grinding Gear Games.",
-    about_licenses: "Примеры предметов: тесты Exiled Exchange 2 (MIT, © 2020 Alexander Drozdov). Данные камней и дерева пассивок: Path of Building Community (PoE 2) (MIT, © 2016 David Gowor); игровые данные © Grinding Gear Games. Изображения предметов и умений © Grinding Gear Games, извлечены через RePoE (repoe-fork); изображения дерева пассивок — из Path of Building. Данные крафта: экспорт RePoE (repoe-fork, MIT, © 2016 brather1ng) и таблица эссенций Path of Building Community (PoE 2) (MIT, © 2016 David Gowor); игровые данные © Grinding Gear Games.",
+    about_licenses: "Примеры предметов: тесты Exiled Exchange 2 (MIT, © 2020 Alexander Drozdov). Данные камней и дерева пассивок: Path of Building Community (PoE 2) (MIT, © 2016 David Gowor); игровые данные © Grinding Gear Games. Изображения предметов и умений © Grinding Gear Games, извлечены через RePoE (repoe-fork); изображения дерева пассивок — из Path of Building. Данные крафта: экспорт RePoE (repoe-fork, MIT, © 2016 brather1ng) и таблица эссенций Path of Building Community (PoE 2) (MIT, © 2016 David Gowor); игровые данные © Grinding Gear Games. Тексты игры на других языках: данные Exiled Exchange 2 (MIT, © 2020 Alexander Drozdov); игровые данные © Grinding Gear Games.",
     about_repo: "Репозиторий",
     about_developer: "Разработчик",
 
@@ -872,6 +955,8 @@ pub static EN: Tr = Tr {
     toast_not_item: "Clipboard does not contain a Path of Exile item",
     toast_clipboard_empty: "Clipboard is empty",
     toast_capture_failed_fmt: "Could not get the item: {}",
+    capture_timeout: "The game copied nothing. Hover the item (in the inventory, stash or on the ground) and press the hotkey again.",
+    capture_blocked: "The game does not accept key presses from Valtrix. If Path of Exile 2 runs as administrator, run Valtrix as administrator too.",
     toast_hotkey_failed_fmt: "Hotkey not registered: {}",
 
     chip_corrupted: "Corrupted",
@@ -939,11 +1024,41 @@ pub static EN: Tr = Tr {
     col_seller: "Seller",
     listing_open_hint: "Click to open this seller's offers on the trade site",
     sorted_by_price: "cheapest first",
-    s_language_hint: "Also sets the language of item stats and the trade site (www.pathofexile.com).",
+    s_language_hint: "Also sets the language of game texts (items, modifiers, gems, passives) and the trade site (www.pathofexile.com).",
     btn_reset_filters: "Reset",
+    btn_widen: "Wider search",
+    widen_tip_fmt: "Up to {} more searches: key mods one tier lower, then the whole item class. Better estimates for rare items, but uses more of the trade limit.",
     section_mods: "Modifiers & filters",
     section_listings: "Listings found",
     section_explain: "Why this price",
+    fit_title: "For your build",
+    fit_no_build: "Load a Path of Building build on the Build page to see here what this item gives your character.",
+    fit_instead: "Instead of",
+    fit_empty: "Empty slot",
+    fit_better: "Better",
+    fit_worse: "Worse",
+    fit_mixed: "Trade-off",
+    fit_tip: "Path of Building puts the item on your build (Build page) and recalculates it, with the conditions from the Conditions tab.",
+    fit_running: "Path of Building is trying the item on…",
+    fit_no_slot: "Does not fit any slot of your build.",
+    fit_same: "Changes almost nothing",
+    fit_failed_fmt: "Could not calculate: {}",
+    fit_jewel_socket: "jewel socket",
+    fit_life: "life",
+    fit_es: "energy shield",
+    fit_mana: "mana",
+    fit_spirit: "spirit",
+    fit_armour: "armour",
+    fit_evasion: "evasion",
+    fit_block: "block",
+    fit_move: "movement speed",
+    fit_fire: "fire res.",
+    fit_cold: "cold res.",
+    fit_lightning: "lightning res.",
+    fit_chaos: "chaos res.",
+    fit_str: "strength",
+    fit_dex: "dexterity",
+    fit_int: "intelligence",
     group_implicit: "Implicit",
     group_prefix: "Prefixes",
     group_suffix: "Suffixes",
@@ -988,6 +1103,9 @@ pub static EN: Tr = Tr {
     reason_roll_adj_fmt: "{} analog prices adjusted for roll differences",
     listing_adjusted_fmt: "Roll-adjusted: ≈ {}",
     listing_disclaimer: "Prices are asking prices, not confirmed sales.",
+    more_fmt: "Show {} more",
+    more_loading: "Loading more listings…",
+    more_tip: "The next listings of the same search: one trade request, no new search.",
     footer_source_fmt: "Source: {} · {} ms",
     footer_esc: "Esc — close",
     pin_tooltip: "Pin position: do not move the overlay to the cursor",
@@ -1016,6 +1134,8 @@ pub static EN: Tr = Tr {
     copy_none: "Send nothing",
     copy_none_hint: "You copy the item yourself, then press the hotkey.",
     s_restore_clipboard: "Restore clipboard after a check",
+    s_open_trade_limited: "Open the search in the browser when the trade limit is used up",
+    s_open_trade_limited_hint: "When the trade site stops answering because of its request limit, the same search opens on the trade site in your browser. The browser takes focus from the game.",
     s_hotkey_game_note: "E is a default skill key in PoE 2. Check in game that Alt+E does not trigger the skill; if it does, pick another combination.",
     s_overlay: "Overlay",
     s_anchor: "Position",
@@ -1095,7 +1215,7 @@ pub static EN: Tr = Tr {
     about_text: "Valtrix is a desktop companion for Path of Exile 2. Its first module is a price checker with smart rare-item valuation: search ladder, analog similarity, an honest range and confidence.",
     about_disclaimer: "This product isn't affiliated with or endorsed by Grinding Gear Games in any way.",
     about_data: "Path of Exile and game data © Grinding Gear Games.",
-    about_licenses: "Example items: Exiled Exchange 2 tests (MIT, © 2020 Alexander Drozdov). Gem and passive tree data: Path of Building Community (PoE 2) (MIT, © 2016 David Gowor); game data © Grinding Gear Games. Item and skill art © Grinding Gear Games, extracted via RePoE (repoe-fork); passive tree art from Path of Building. Crafting data: RePoE export (repoe-fork, MIT, © 2016 brather1ng) and the Path of Building Community (PoE 2) essence table (MIT, © 2016 David Gowor); game data © Grinding Gear Games.",
+    about_licenses: "Example items: Exiled Exchange 2 tests (MIT, © 2020 Alexander Drozdov). Gem and passive tree data: Path of Building Community (PoE 2) (MIT, © 2016 David Gowor); game data © Grinding Gear Games. Item and skill art © Grinding Gear Games, extracted via RePoE (repoe-fork); passive tree art from Path of Building. Crafting data: RePoE export (repoe-fork, MIT, © 2016 brather1ng) and the Path of Building Community (PoE 2) essence table (MIT, © 2016 David Gowor); game data © Grinding Gear Games. Game texts in other languages: Exiled Exchange 2 data (MIT, © 2020 Alexander Drozdov); game data © Grinding Gear Games.",
     about_repo: "Repository",
     about_developer: "Developer",
 
@@ -1193,12 +1313,14 @@ mod lang_tests {
                     "{l:?}"
                 );
             }
-            // Game data: English for every language without bundled game data.
+            // Game data: the game's language, English where the game has none.
             assert_eq!(tr(*l).data, data_lang(*l), "{l:?}");
         }
         assert!(std::ptr::eq(tr(Language::En), &EN));
         assert!(std::ptr::eq(tr(Language::Ru), &RU));
-        assert_eq!(data_lang(Language::De), valtrix_poe_data::trade_data::Lang::En);
+        assert_eq!(data_lang(Language::De), valtrix_poe_data::trade_data::Lang::De);
+        assert_eq!(data_lang(Language::Uk), valtrix_poe_data::trade_data::Lang::En);
+        assert_eq!(data_lang(Language::Pl), valtrix_poe_data::trade_data::Lang::En);
     }
 
     /// Placeholders must survive translation: `fmt1` / `fmt2` fill `{}` by position.

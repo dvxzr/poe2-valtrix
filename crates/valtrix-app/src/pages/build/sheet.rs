@@ -12,10 +12,11 @@ const RES_CAP: f64 = 75.0;
 
 /// The character sheet card: grouped stats in balanced columns and every computed
 /// stat behind an expander.
-pub(super) fn sheet_card(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character) {
+pub(super) fn sheet_card(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character, pair: Option<Pair>) {
     let groups = sheet_groups(s, lang, ch);
     card(ui, |ui| {
         ui.set_width(ui.available_width());
+        let top = ui.cursor().top();
         caption(ui, s.sheet_title);
         ui.add_space(10.0);
         if groups.is_empty() {
@@ -35,6 +36,7 @@ pub(super) fn sheet_card(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character) {
                 |ui| all_stats(ui, lang, all),
             );
         }
+        pad_to_pair(ui, pair, top);
     });
 }
 
@@ -251,37 +253,33 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
     out
 }
 
-/// Groups in up to three balanced columns.
+/// Groups in rows of two or three boxes; the boxes of a row share one height, so the
+/// grid reads as even rows (life | defence, max hit | resistances, ...).
 fn groups_grid(ui: &mut Ui, groups: &[Group]) {
     let cols = match ui.available_width() {
         w if w > 720.0 => 3,
         w if w > 360.0 => 2,
         _ => 1,
     };
-    let mut columns: Vec<Vec<&Group>> = vec![Vec::new(); cols];
-    let mut heights = vec![0usize; cols];
-    for g in groups {
-        let i = (0..cols).min_by_key(|&i| heights[i]).unwrap_or(0);
-        heights[i] += g.rows.len() + 2;
-        columns[i].push(g);
-    }
     let gap = 8.0;
     let w = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for col in columns {
-            ui.vertical(|ui| {
-                ui.set_width(w);
-                ui.spacing_mut().item_spacing.y = gap;
-                for g in col {
-                    group_box(ui, g);
-                }
-            });
-        }
-    });
+    ui.spacing_mut().item_spacing.y = gap;
+    for line in groups.chunks(cols) {
+        let rows = line.iter().map(|g| g.rows.len()).max().unwrap_or(0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for g in line {
+                ui.vertical(|ui| {
+                    ui.set_width(w);
+                    group_box(ui, g, rows);
+                });
+            }
+        });
+    }
 }
 
-fn group_box(ui: &mut Ui, g: &Group) {
+/// `rows`: the row count of the tallest box in the line; shorter boxes are padded.
+fn group_box(ui: &mut Ui, g: &Group, rows: usize) {
     Frame::new()
         .fill(skin().bg1)
         .stroke(Stroke::new(1.0, skin().border_soft))
@@ -294,11 +292,18 @@ fn group_box(ui: &mut Ui, g: &Group) {
             for r in &g.rows {
                 stat_row(ui, r);
             }
+            let missing = rows.saturating_sub(g.rows.len());
+            if missing > 0 {
+                ui.add_space(missing as f32 * (ROW_H + ui.spacing().item_spacing.y));
+            }
         });
 }
 
+/// Height of one stat row.
+const ROW_H: f32 = 21.0;
+
 fn stat_row(ui: &mut Ui, r: &Row) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 21.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
     let p = ui.painter();
     let dot = pos2(rect.left() + 3.0, rect.center().y);
     p.circle_filled(dot, 2.6, r.color);

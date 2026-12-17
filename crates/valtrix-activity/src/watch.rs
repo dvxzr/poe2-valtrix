@@ -73,8 +73,8 @@ pub struct Watcher {
     shared: Arc<Mutex<Snapshot>>,
     /// Bumped on every start / stop; a worker exits when it no longer matches.
     generation: Arc<AtomicU64>,
-    /// `(enabled, configured path)` the worker was started with.
-    running: Mutex<(bool, String)>,
+    /// `(enabled, configured path, league start)` the worker was started with.
+    running: Mutex<(bool, String, Option<LogTime>)>,
     cache_file: PathBuf,
     waker: Waker,
 }
@@ -89,7 +89,7 @@ impl Watcher {
         Self {
             shared: Arc::new(Mutex::new(Snapshot::default())),
             generation: Arc::new(AtomicU64::new(0)),
-            running: Mutex::new((false, String::new())),
+            running: Mutex::new((false, String::new(), None)),
             cache_file,
             waker,
         }
@@ -100,14 +100,16 @@ impl Watcher {
     }
 
     /// Starts or stops reading `path` (empty = auto-detect, as the config stores it).
-    /// Cheap to call every frame: only a change restarts the worker.
-    pub fn configure(&self, on: bool, path: &str) {
+    /// `since`: only what happened from then on counts (the current league's start);
+    /// statistics kept from another start are read again. Cheap to call every frame:
+    /// only a change restarts the worker.
+    pub fn configure(&self, on: bool, path: &str, since: Option<LogTime>) {
         let mut running = lock(&self.running);
         let path = path.trim();
-        if running.0 == on && (!on || running.1 == path) {
+        if running.0 == on && (!on || (running.1 == path && running.2 == since)) {
             return;
         }
-        *running = (on, path.to_owned());
+        *running = (on, path.to_owned(), since);
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         if !on {
             *lock(&self.shared) = Snapshot::default();
@@ -116,6 +118,7 @@ impl Watcher {
         lock(&self.shared).status = Status::Searching;
         let worker = Worker {
             configured: (!path.is_empty()).then(|| PathBuf::from(path)),
+            since,
             shared: self.shared.clone(),
             generation: self.generation.clone(),
             mine: generation,
@@ -142,6 +145,7 @@ impl Drop for Watcher {
 struct Worker {
     /// Path chosen in the settings; `None` = auto-detect.
     configured: Option<PathBuf>,
+    since: Option<LogTime>,
     shared: Arc<Mutex<Snapshot>>,
     generation: Arc<AtomicU64>,
     mine: u64,
@@ -210,7 +214,8 @@ impl Worker {
 
     /// Reads `path` until the worker is stopped (`Ok`) or the file fails (`Err`).
     fn follow(&self, path: &Path) -> std::io::Result<()> {
-        let (mut activity, state) = match load_cache(&self.cache_file, path) {
+        let cached = load_cache(&self.cache_file, path).filter(|c| c.activity.since == self.since);
+        let (mut activity, state) = match cached {
             Some(c) => (c.activity, c.tail),
             None => {
                 let len = std::fs::metadata(path)?.len();
@@ -218,7 +223,9 @@ impl Worker {
                     offset: len.saturating_sub(BACKLOG),
                     created_ms: None,
                 };
-                (Activity::default(), state)
+                let mut activity = Activity::default();
+                activity.since = self.since;
+                (activity, state)
             }
         };
         let mut tail = Tailer::new(path, state);
@@ -322,7 +329,7 @@ mod tests {
     fn disabled_watcher_reports_off() {
         let w = Watcher::new(std::env::temp_dir().join("valtrix-unused.json"), Arc::new(|| {}));
         assert_eq!(w.snapshot().status, Status::Off);
-        w.configure(false, "");
+        w.configure(false, "", None);
         assert_eq!(w.snapshot().status, Status::Off);
     }
 }

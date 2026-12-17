@@ -13,6 +13,7 @@ use valtrix_shop::{Direction, Kind, Price, Status, TradeEntry};
 use super::ShopPage;
 use super::strings::St;
 use super::value::{Pic, Rates, bundled_currency, display};
+use crate::game_text::item_line;
 use crate::i18n::{fmt1, fmt2};
 use crate::theme::*;
 use crate::widgets::*;
@@ -308,8 +309,12 @@ fn summary(ui: &mut Ui, page: &ShopPage, s: &St, base: &[usize], league: &str) {
             Some((v, i)) => {
                 value_line(ui, Some(v), rates, skin().text);
                 let e = &page.entries[i];
-                let name = if e.item.is_empty() { s.merchant_item } else { &e.item };
-                truncated(ui, name, 11.5, skin().text_faint);
+                let name = if e.item.is_empty() {
+                    s.merchant_item.to_owned()
+                } else {
+                    item_line(&e.item).into_owned()
+                };
+                truncated(ui, &name, 11.5, skin().text_faint);
             }
             None => {
                 ui.label(sb(s.sum_none, 20.0).color(skin().text_faint));
@@ -412,8 +417,8 @@ fn status_look(e: &TradeEntry, s: &St) -> (&'static str, Color32, &'static str) 
 fn item_title(e: &TradeEntry, s: &St) -> String {
     match (e.kind, e.quantity) {
         (Kind::Merchant, _) if e.item.is_empty() => s.merchant_item.to_owned(),
-        (_, Some(q)) => format!("{} × {}", format_amount(q), e.item),
-        _ => e.item.clone(),
+        (_, Some(q)) => format!("{} × {}", format_amount(q), item_line(&e.item)),
+        _ => item_line(&e.item).into_owned(),
     }
 }
 

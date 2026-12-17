@@ -67,6 +67,10 @@ impl Default for ConfidenceThresholds {
 pub struct ValuationConfig {
     /// Maximum ladder steps (requests budget): 3 standard, 2 economy.
     pub max_steps: usize,
+    /// Skip the wider steps while the source's search budget is half used. Off when
+    /// the user asked for the wider search.
+    #[serde(default = "yes")]
+    pub save_budget: bool,
     pub listings_per_step: usize,
     pub per_seller_cap: usize,
     /// Listings younger than this are "fresh".
@@ -81,6 +85,7 @@ impl Default for ValuationConfig {
     fn default() -> Self {
         Self {
             max_steps: 3,
+            save_budget: true,
             listings_per_step: 20,
             per_seller_cap: 2,
             fresh_hours: 72.0,
@@ -89,6 +94,15 @@ impl Default for ValuationConfig {
             similarity: similarity::SimilarityParams::default(),
         }
     }
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// How many searches the ladder for `filters` has (at most `max_steps`).
+pub fn ladder_len(filters: &SearchFilters, max_steps: usize) -> usize {
+    plan_steps(filters, max_steps).len()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -219,6 +233,23 @@ pub struct ValuationResult {
     pub source_name: String,
     pub web_url: Option<String>,
     pub elapsed_ms: u128,
+    /// Listings found but not fetched yet, per step (see [`load_more`]).
+    pub more: Vec<PendingMore>,
+}
+
+/// The unfetched rest of one ladder step's search.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingMore {
+    pub step: usize,
+    pub query: SearchQuery,
+    pub more: MoreListings,
+}
+
+impl ValuationResult {
+    /// How many found listings can still be fetched.
+    pub fn more_count(&self) -> usize {
+        self.more.iter().map(|m| m.more.ids.len()).sum()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -406,6 +437,7 @@ pub fn run_valuation(
     let mut scored: Vec<ScoredListing> = Vec::new();
     let mut total_found = 0;
     let mut web_url = None;
+    let mut pending: Vec<PendingMore> = Vec::new();
 
     // Ladder steps run one after another, and later (wider) steps are skipped once
     // there are enough close analogs. Never in parallel: GGG's edge protection answers
@@ -421,11 +453,18 @@ pub fn run_valuation(
         if index > 0 && close_before >= th.high_min_close + 2 {
             break;
         }
+        if index > 0 && cfg.save_budget && !source.spare_search() {
+            // Many checks in a short time: keep the trade API's budget for the next
+            // items instead of widening this one.
+            tracing::info!("valuation: wider steps skipped to save the search budget");
+            break;
+        }
         if index > 0 {
             pause(source.step_pause(), cancel)?;
         }
         progress(Progress::StepStarted { index, kind: step.kind });
-        let resp = source.search(&to_query(filters, step, cfg.listings_per_step), cancel)?;
+        let query = to_query(filters, step, cfg.listings_per_step);
+        let resp = source.search(&query, cancel)?;
         progress(Progress::StepFinished {
             index,
             total: resp.total,
@@ -435,25 +474,14 @@ pub fn run_valuation(
         }
         total_found = total_found.max(resp.total);
         let fetched = resp.listings.len();
-        for listing in resp.listings {
-            if !seen.insert(listing.id.clone()) {
-                continue;
-            }
-            let price_ex = rates.to_exalted(listing.price);
-            if !(price_ex.is_finite() && price_ex > 0.0) {
-                continue; // priced in a currency without a known rate
-            }
-            let sim = similarity::score_with(filters, &listing, &cfg.similarity);
-            scored.push(ScoredListing {
-                price_ex,
-                adjusted_ex: price_ex * sim.roll_factor,
-                similarity: sim,
-                listing,
+        if let Some(more) = resp.more {
+            pending.push(PendingMore {
                 step: index,
-                weight: 0.0,
-                excluded: None,
+                query,
+                more,
             });
         }
+        score_into(&mut scored, &mut seen, resp.listings, rates, filters, cfg, index);
         steps.push(LadderStep {
             kind: step.kind,
             stats_used: step.stats.iter().map(|s| s.text.clone()).collect(),
@@ -493,11 +521,9 @@ pub fn run_valuation(
                 web_url: web_url.clone(),
                 started,
             };
-            progress(Progress::Partial(Box::new(assemble(
-                &ctx,
-                scored.clone(),
-                steps.clone(),
-            ))));
+            let mut partial = assemble(&ctx, scored.clone(), steps.clone());
+            partial.more = pending.clone();
+            progress(Progress::Partial(Box::new(partial)));
         }
     }
 
@@ -510,7 +536,95 @@ pub fn run_valuation(
         web_url,
         started,
     };
-    Ok(assemble(&ctx, scored, steps))
+    let mut result = assemble(&ctx, scored, steps);
+    result.more = pending;
+    Ok(result)
+}
+
+/// Scores `listings` (found by ladder step `step`) and adds the new ones to `scored`.
+fn score_into(
+    scored: &mut Vec<ScoredListing>,
+    seen: &mut HashSet<String>,
+    listings: Vec<Listing>,
+    rates: Rates,
+    filters: &SearchFilters,
+    cfg: &ValuationConfig,
+    step: usize,
+) {
+    for listing in listings {
+        if !seen.insert(listing.id.clone()) {
+            continue;
+        }
+        let price_ex = rates.to_exalted(listing.price);
+        if !(price_ex.is_finite() && price_ex > 0.0) {
+            continue; // priced in a currency without a known rate
+        }
+        let sim = similarity::score_with(filters, &listing, &cfg.similarity);
+        scored.push(ScoredListing {
+            price_ex,
+            adjusted_ex: price_ex * sim.roll_factor,
+            similarity: sim,
+            listing,
+            step,
+            weight: 0.0,
+            excluded: None,
+        });
+    }
+}
+
+/// Fetches the next listings of an earlier check (the first step that has some
+/// left, so the closest search first) and re-scores everything. One fetch request;
+/// no new searches.
+pub fn load_more(
+    source: &dyn MarketSource,
+    filters: &SearchFilters,
+    cfg: &ValuationConfig,
+    prev: &ValuationResult,
+    cancel: &AtomicBool,
+) -> Result<ValuationResult, MarketError> {
+    let Some(first) = prev.more.first() else {
+        return Ok(prev.clone());
+    };
+    let started = Instant::now();
+    let (listings, rest) = source.fetch_more(&first.query, &first.more, cancel)?;
+    let fetched = listings.len();
+    let mut scored = prev.listings.clone();
+    for s in &mut scored {
+        s.weight = 0.0;
+        s.excluded = None;
+    }
+    let mut seen: HashSet<String> = scored.iter().map(|s| s.listing.id.clone()).collect();
+    score_into(&mut scored, &mut seen, listings, prev.rates, filters, cfg, first.step);
+    let mut steps = prev.steps.clone();
+    if let Some(s) = steps.get_mut(first.step) {
+        s.fetched += fetched;
+    }
+    tracing::info!(
+        "valuation: {fetched} more listings for step {}, {} left",
+        first.step,
+        rest.as_ref().map_or(0, |r| r.ids.len()) + prev.more[1..].iter().map(|m| m.more.ids.len()).sum::<usize>()
+    );
+    let ctx = Context {
+        source,
+        filters,
+        cfg,
+        rates: prev.rates,
+        total_found: prev.total_found,
+        web_url: prev.web_url.clone(),
+        started,
+    };
+    let mut result = assemble(&ctx, scored, steps);
+    result.elapsed_ms += prev.elapsed_ms;
+    result.more = rest
+        .map(|more| PendingMore {
+            step: first.step,
+            query: first.query.clone(),
+            more,
+        })
+        .into_iter()
+        .chain(prev.more[1..].iter().cloned())
+        .collect();
+    Ok(result)
 }
 
 /// What [`assemble`] needs besides the listings and steps.
@@ -778,6 +892,7 @@ fn assemble(ctx: &Context, mut scored: Vec<ScoredListing>, mut steps: Vec<Ladder
         source_name: source.name().to_owned(),
         web_url: ctx.web_url.clone(),
         elapsed_ms: ctx.started.elapsed().as_millis(),
+        more: Vec::new(),
     }
 }
 
@@ -903,6 +1018,7 @@ mod tests {
                 total: self.0.len(),
                 listings: self.0.clone(),
                 web_url: None,
+                more: None,
             })
         }
     }

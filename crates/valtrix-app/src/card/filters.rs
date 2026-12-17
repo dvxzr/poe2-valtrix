@@ -45,11 +45,8 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData) {
     ui.add_space(6.0);
     // Search scope: exact base or the whole item class.
     if let (Some(base), Some(class)) = (f.base_type.clone(), class) {
-        let resp = segmented(
-            ui,
-            &mut f.use_base_type,
-            &[(true, base.as_str()), (false, class.as_str())],
-        );
+        let base = crate::game_text::name(&base);
+        let resp = segmented(ui, &mut f.use_base_type, &[(true, base), (false, class.as_str())]);
         resp.on_hover_text(format!("{} / {}", t.filter_base, t.filter_class));
         ui.add_space(2.0);
     }

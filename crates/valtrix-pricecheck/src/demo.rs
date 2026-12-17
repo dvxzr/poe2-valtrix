@@ -204,7 +204,7 @@ impl MarketSource for DemoMarket {
         Ok(self.rates)
     }
 
-    fn search(&self, q: &SearchQuery, _cancel: &std::sync::atomic::AtomicBool) -> Result<SearchResponse, MarketError> {
+    fn search(&self, q: &SearchQuery, cancel: &std::sync::atomic::AtomicBool) -> Result<SearchResponse, MarketError> {
         if !self.latency.is_zero() {
             std::thread::sleep(self.latency);
         }
@@ -232,11 +232,40 @@ impl MarketSource for DemoMarket {
                 q.stats_match(l)
             })
             .collect();
+        // Like the live source: the first ten now, the rest on request.
+        let ids: Vec<String> = matched.iter().take(q.limit).map(|l| l.id.clone()).collect();
+        let (listings, more) = self.fetch_more(
+            q,
+            &MoreListings {
+                query_id: String::new(),
+                ids,
+            },
+            cancel,
+        )?;
         Ok(SearchResponse {
             total: matched.len(),
-            listings: matched.into_iter().take(q.limit).cloned().collect(),
+            listings,
             web_url: None,
+            more,
         })
+    }
+
+    fn fetch_more(
+        &self,
+        _q: &SearchQuery,
+        more: &MoreListings,
+        _cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<(Vec<Listing>, Option<MoreListings>), MarketError> {
+        let n = more.ids.len().min(10);
+        let listings = more.ids[..n]
+            .iter()
+            .filter_map(|id| self.pool.iter().find(|l| &l.id == id).cloned())
+            .collect();
+        let rest = (more.ids.len() > n).then(|| MoreListings {
+            query_id: more.query_id.clone(),
+            ids: more.ids[n..].to_vec(),
+        });
+        Ok((listings, rest))
     }
 }
 

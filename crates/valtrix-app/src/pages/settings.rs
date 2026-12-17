@@ -192,6 +192,13 @@ impl ValtrixApp {
             }
             ui.add_space(6.0);
             toggle(ui, &mut self.cfg.price_check.restore_clipboard, t.s_restore_clipboard);
+            ui.add_space(6.0);
+            toggle(
+                ui,
+                &mut self.cfg.price_check.open_trade_when_limited,
+                t.s_open_trade_limited,
+            );
+            hint(ui, t.s_open_trade_limited_hint);
         });
 
         settings_card(ui, t.s_overlay, |ui| {

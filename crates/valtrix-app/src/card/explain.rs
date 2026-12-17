@@ -87,13 +87,7 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult) {
         };
         ui.label(RichText::new(format!("• {text}")).size(12.5).color(color));
     }
-    ui.add_space(4.0);
-    ui.label(
-        RichText::new(t.listing_disclaimer)
-            .size(11.5)
-            .italics()
-            .color(skin().text_faint),
-    );
+    // The "asking prices, not sales" note sits under the listings already.
 }
 
 /// "12 div" / "350 ex": a price in the display currency, for reason lines.

@@ -194,6 +194,8 @@ strings! {
     no_skills: "В этом билде нет умений.", "This build has no skills.";
     supports: "Поддержки", "Supports";
     main_skill: "основное", "main skill";
+    no_dps_tip: "Path of Building считает урон только для основного умения и умений с отметкой «Include in Full DPS». Отметь умение в PoB — и цифра появится здесь.",
+        "Path of Building computes damage only for the main skill and skills ticked \"Include in Full DPS\". Tick the skill in PoB and its number shows up here.";
     dmg_hit: "Удары", "Hits";
     dmg_dot: "Урон со временем", "Damage over time";
     dmg_ignite: "Поджог", "Ignite";
@@ -344,6 +346,9 @@ strings! {
     st_level_fmt: "Уровень {} › {}", "Level {} › {}";
     st_level_d: "Больше очков пассивок и уровней камней.", "More passive points and gem levels.";
     key_numbers: "Ключевые показатели", "Key numbers";
+    cmp_engine_badge: "Обе стороны посчитаны движком Path of Building", "Both sides calculated by the Path of Building engine";
+    cmp_engine_tip: "Обе стороны пересчитаны встроенным Path of Building одной версии, каждая со своими условиями. Без движка здесь числа из экспорта, а их могли посчитать разные версии PoB с разными настройками.", "Both sides are recalculated by the embedded Path of Building (one version), each with its own conditions. Without the engine these are the exports' numbers, which different PoB versions and options may have made.";
+    cmp_engine_running: "Path of Building пересчитывает оба билда…", "Path of Building is recalculating both builds…";
     col_you: "вы", "you";
     col_target: "цель", "target";
     main_dps: "DPS умения", "Main skill DPS";
@@ -380,10 +385,119 @@ strings! {
     ws_diff_fmt: "Комплекты оружия: A — {}, B — {}", "Weapon sets: A {}, B {}";
     st_weapon_sets_fmt: "{}: комплект оружия {}", "{}: weapon set {}";
     st_weapon_sets_d: "В Path of Building: группа умения › Weapon Set.", "In Path of Building: the skill group's Weapon Set.";
-    el_deals: "Урон", "Deals";
     el_hint: "Типы урона, а не их доли: Path of Building не экспортирует урон по стихиям.",
         "Damage types, not amounts: Path of Building exports no per-element damage.";
     el_src_skill: "По тегам камня умения.", "From the skill gem's tags.";
+    el_src_support: "Добавляет камень поддержки в этой группе (например, Chaos Attunement).", "Added by a support gem in this group (Chaos Attunement, for example).";
+    calc_running: "Считаю урон всех умений…",
+        "Calculating every skill's damage…";
+    keep_engine: "Движок PoB в фоне", "PoB engine in background";
+    keep_engine_tip: "Держать встроенный Path of Building запущенным (около 160 МБ памяти). Без этого он запускается для каждого билда, и расчёт ждёт ещё 2–4 секунды.",
+        "Keep the built-in Path of Building running (about 160 MB of memory). Without it the engine starts for each build, and the calculation waits 2–4 seconds longer.";
+    engine_loaded: "Движок запущен.", "The engine is running.";
+    engine_starting: "Движок запускается…", "The engine is starting…";
+    refresh_saved: "Обновить", "Refresh";
+    refresh_running: "Обновляю…", "Refreshing…";
+    refresh_tip_fmt: "Загрузить билд заново по ссылке {}. Название, заметка и отмеченные шаги сохранятся.", "Download the build again from {}. The name, note and ticked steps stay.";
+    refresh_last_fmt: "Обновлён: {}", "Last refreshed: {}";
+    refresh_no_link_tip: "Билд добавлен кодом, без ссылки — обновить нечего. Чтобы обновлять, добавь его ссылкой pobb.in или pastebin.", "This build was added as a code, without a link, so there is nothing to refresh from. Add it as a pobb.in or pastebin link to refresh it.";
+    refresh_done: "Обновлено", "Refreshed";
+    refresh_failed: "Не удалось обновить", "Refresh failed";
+    tab_character: "Персонаж", "Character";
+    tab_defence: "Защита", "Defence";
+    tab_passives: "Пассивки", "Passives";
+    tab_supports: "Поддержки", "Supports";
+    tab_conditions: "Условия", "Conditions";
+    cond_changed_fmt: "Изменено условий: {}", "Conditions changed: {}";
+    cond_changed_tip: "Урон, защита и сила пассивок посчитаны с изменёнными условиями (вкладка «Условия»). Файл билда не меняется.", "Damage, defences and passive power use the changed conditions (Conditions tab). The build file is not changed.";
+    engine_working: "Path of Building считает…", "Path of Building is calculating…";
+    engine_failed_fmt: "Движок не смог посчитать: {}", "The engine could not calculate this: {}";
+    power_title: "Лучшие следующие очки", "Best next points";
+    heat_damage: "Урон", "Damage";
+    heat_defence: "Защита", "Defence";
+    heat_off: "Выкл.", "Off";
+    heat_label: "Подсветка на дереве:", "Tree highlight:";
+    power_hint: "Path of Building берёт каждую пассивку рядом с деревом вместе с путём к ней. Сортировка по приросту за очко. Наведи на строку, чтобы увидеть путь на дереве; клик закрепляет его.", "Path of Building takes each passive near your tree with the path to it. Sorted by gain per point. Hover a row to see the path on the tree; click to keep it.";
+    power_running: "Считаю силу пассивок — несколько секунд…", "Calculating passive power — a few seconds…";
+    power_none: "Ничего заметного рядом с деревом.", "Nothing notable near the tree.";
+    power_by_damage: "Больше урона", "More damage";
+    power_by_defence: "Больше защиты (EHP)", "More defence (EHP)";
+    power_note_fmt: "{} урона · {} EHP", "{} damage · {} EHP";
+    per_point_fmt: "{} за очко", "{} per point";
+    points_cost_fmt: "очков: {}", "points: {}";
+    power_ehp: "EHP", "EHP";
+    power_dmg: "урона", "damage";
+    power_row_tip: "Наведи — путь на дереве. Клик — закрепить.", "Hover: the path on the tree. Click: keep it.";
+    def_running: "Считаю защиту…", "Calculating defences…";
+    def_ehp_tip: "Effective hit pool: сколько урона ты выдержишь с учётом брони, уклонения, блока и сопротивлений (расчёт Path of Building).", "Effective hit pool: how much damage you take before dying, with armour, evasion, block and resistances (Path of Building's estimate).";
+    def_weak_spot: "Слабое место", "Weak spot";
+    def_weak_tip: "Тип урона с самым маленьким максимальным ударом, который ты переживёшь.", "The damage type with the smallest hit you survive.";
+    def_pool: "Жизнь и ЭЩ", "Life and ES";
+    def_pool_tip: "Максимум здоровья и энергетического щита.", "Maximum life and energy shield.";
+    def_max_hit_hint: "Самый большой удар каждого типа, который ты переживёшь.", "The biggest hit of each type you survive.";
+    def_mitigation: "Снижение урона", "Damage reduction";
+    def_phys_reduction: "Снижение физ. урона", "Physical reduction";
+    def_evade: "Шанс уклонения", "Evade chance";
+    def_spell_block: "Блок чар", "Spell block";
+    def_net_regen: "Чистая регенерация", "Net regeneration";
+    def_free_fmt: "{} свободно", "{} unreserved";
+    def_improve: "Что усилит защиту", "What adds the most defence";
+    def_improve_hint: "Лучшие пути по EHP за очко; все варианты на вкладке «Пассивки».", "Best paths by EHP per point; all of them on the Passives tab.";
+    def_flag_tip: "Слабее остальных или ниже предела.", "Lower than the rest or under the cap.";
+    sup_no_skills: "В билде нет умений с активным камнем.", "The build has no skill with an active gem.";
+    sup_skills: "Умения", "Skills";
+    sup_title_fmt: "Поддержки для {}", "Supports for {}";
+    sup_hint: "Path of Building ставит каждый подходящий камень поддержки и считает урон умения. Сверху то, что дают текущие поддержки; ниже — лучшие варианты.", "Path of Building puts in each compatible support gem and calculates the skill's damage. First what your supports add now; then the best other choices.";
+    sup_running: "Перебираю камни поддержки — пара секунд…", "Trying support gems — a couple of seconds…";
+    sup_no_damage: "У этого умения нет урона в расчёте — поддержки нечем сравнить. Проверь вкладку «Условия».", "This skill has no damage in the calculation, so supports can't be compared. Check the Conditions tab.";
+    sup_now_fmt: "Сейчас: {} из {}", "Now: {} of {}";
+    sup_none_socketed: "Поддержек нет.", "No supports.";
+    sup_weakest: "самая слабая", "weakest";
+    sup_best: "Лучшие варианты", "Best choices";
+    sup_no_better: "Ни один камень не добавляет урона.", "No gem adds damage.";
+    sup_instead_fmt: "вместо {}: {}", "instead of {}: {}";
+    sup_checked_fmt: "Проверено камней: {}", "Gems tried: {}";
+    cond_boss: "Враг — босс", "Enemy is a boss";
+    cond_power: "Заряды энергии", "Power Charges";
+    cond_frenzy: "Заряды ярости", "Frenzy Charges";
+    cond_endurance: "Заряды выносливости", "Endurance Charges";
+    cond_onslaught: "Натиск", "Onslaught";
+    cond_full_life: "Всегда полное здоровье", "Always on full life";
+    cond_low_life: "Всегда мало здоровья", "Always on low life";
+    cond_shocked: "Враг под шоком", "Enemy is shocked";
+    cond_electrocuted: "Враг под электрошоком", "Enemy is electrocuted";
+    cond_ignited: "Враг подожжён", "Enemy is ignited";
+    cond_chilled: "Враг охлаждён", "Enemy is chilled";
+    cond_frozen: "Враг заморожен", "Enemy is frozen";
+    cond_poisoned: "Враг отравлен", "Enemy is poisoned";
+    cond_bleeding: "Враг кровоточит", "Enemy is bleeding";
+    cond_armour_broken: "Броня врага сломана", "Enemy armour is broken";
+    cond_heavy_stunned: "Враг в сильном оглушении", "Enemy is heavy stunned";
+    cond_dazed: "Враг ошеломлён", "Enemy is dazed";
+    boss_none: "Нет", "No";
+    boss_standard: "Обычный босс", "Standard boss";
+    boss_pinnacle: "Финальный босс", "Pinnacle boss";
+    boss_uber: "Убер-босс", "Uber boss";
+    cond_title: "Условия расчёта", "Calculation conditions";
+    cond_reset: "Как в билде", "As in the build";
+    cond_hint: "Так урон и защиту посчитает Path of Building. Нули часто значат, что выключено условие, от которого зависит умение. Изменения действуют до закрытия приложения, файл билда не меняется.", "How Path of Building calculates damage and defences. A zero often means a condition the skill needs is off. Changes last until you close the app; the build file is not changed.";
+    cond_main_dps: "Урон главного умения", "Main skill damage";
+    cond_running: "Пересчитываю…", "Recalculating…";
+    cond_common: "Основные условия", "Main conditions";
+    cond_none: "Path of Building не показывает основных условий для этого билда.", "Path of Building shows none of the main conditions for this build.";
+    cond_others: "Остальные условия Path of Building", "Other Path of Building conditions";
+    cond_others_hint: "Названия как в Path of Building (на английском). Показаны только условия, важные для этого билда.", "Labels as in Path of Building. Only the conditions that matter for this build are listed.";
+    cond_changed_one: "Изменено в приложении", "Changed in the app";
+    dmg_types_title: "Урон по типам",
+        "Damage by type";
+    dmg_types_note: "Доли среднего удара по типам урона. Посчитано встроенным Path of Building с конфигурацией билда.",
+        "Share of the average hit per damage type, calculated by the built-in Path of Building with the build's configuration.";
+    dmg_note_engine: "Посчитано встроенным Path of Building с конфигурацией билда, как если бы это умение было основным.",
+        "Calculated by the built-in Path of Building with the build's configuration, as if this skill were the main skill.";
+    no_dps_engine_tip: "Path of Building не насчитал этому умению урона с конфигурацией билда (например, урон зависит от условия, которое в ней выключено).",
+        "Path of Building calculates no damage for this skill with the build's configuration (its damage may depend on a condition that is off there).";
+    el_src_calc_fmt: "{}% среднего удара (расчёт Path of Building).",
+        "{}% of the average hit (Path of Building calculation).";
     el_src_ailment: "Path of Building посчитал урон от состояния этого типа (поджог, кровотечение, отравление).",
         "Path of Building computed ailment damage of this type (ignite, bleed, poison).";
     el_src_build: "Билд превращает урон в этот тип или добавляет его (пассивки, предметы); где именно — смотрите мод.",

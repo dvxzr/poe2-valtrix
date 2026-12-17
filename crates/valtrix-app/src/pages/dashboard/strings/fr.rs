@@ -7,6 +7,8 @@ use super::{Dt, EN};
 pub static DT: Dt = Dt {
     title: "Tableau de bord",
     demo_chip: "données de démo",
+    league_since_fmt: "depuis le {}",
+    league_since_tip: "Le tableau de bord et l'historique des échanges ne comptent que ce qui s'est passé depuis le début de la ligue actuelle (la ligue se règle dans les paramètres du vérificateur de prix).",
 
     // Log status pill.
     log_live: "Journal du jeu connecté",

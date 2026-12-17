@@ -13,6 +13,7 @@ use valtrix_craft::pool::base_pool;
 use valtrix_craft::{CraftItem, Rarity, RolledMod, Side};
 
 use super::strings::{Ct, class_label, tag_label};
+use crate::game_text as gt;
 use crate::i18n::{fmt1, fmt2};
 use crate::icons::Icons;
 use crate::theme::*;
@@ -62,7 +63,17 @@ pub fn item_card(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, item: &Craf
             header(ui, s, lang, icons, item, color);
             Frame::new().inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
                 ui.set_width(width - 28.0);
+                // The card never shrinks while the same base is crafted (undo, a mod
+                // removed), so the currency below it stays where the mouse is.
+                let top = ui.cursor().top();
                 body(ui, s, lang, item, events, color);
+                let natural = ui.cursor().top() - top;
+                let id = ui.make_persistent_id(("craft-card-h", item.base));
+                let tallest = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0).max(natural);
+                ui.ctx().data_mut(|d| d.insert_temp(id, tallest));
+                if tallest > natural + 0.5 {
+                    ui.add_space(tallest - natural);
+                }
             });
         })
         .response;
@@ -104,13 +115,13 @@ fn header(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, item: &CraftItem, 
                         Some(name) => {
                             ui.add(egui::Label::new(sb(name, 16.0).color(color)).wrap());
                             ui.label(
-                                RichText::new(item.base_name())
+                                RichText::new(gt::name(item.base_name()))
                                     .size(13.0)
                                     .color(color.gamma_multiply(0.8)),
                             );
                         }
                         None => {
-                            ui.add(egui::Label::new(sb(item.base_name(), 16.0).color(color)).wrap());
+                            ui.add(egui::Label::new(sb(gt::name(item.base_name()), 16.0).color(color)).wrap());
                         }
                     }
                     ui.label(
@@ -194,6 +205,9 @@ fn body(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, events: &[Event],
         })
         .collect();
     let (max_p, max_s) = item.limits();
+    // The affix block takes the room of a rare's three prefixes and three suffixes from
+    // the start: normal → magic → rare adds rows without moving what is below.
+    let affix_top = ui.cursor().top();
     if item.rarity == Rarity::Normal && item.affixes.is_empty() {
         ui.vertical_centered(|ui| {
             ui.label(RichText::new(s.no_affixes).size(12.0).color(skin().text_faint));
@@ -231,6 +245,13 @@ fn body(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, events: &[Event],
         for m in item.affixes.iter().filter(|m| m.side.is_none()) {
             affix_row(ui, s, lang, item, m, false);
         }
+    }
+    let gap = ui.spacing().item_spacing.y;
+    let caption_h = ui.text_style_height(&egui::TextStyle::Small).max(14.0);
+    let rare_block = 2.0 * (2.0 + caption_h + gap + 4.0) + 6.0 * (OPEN_ROW_H + gap);
+    let used = ui.cursor().top() - affix_top;
+    if used < rare_block {
+        ui.add_space(rare_block - used);
     }
     if item.extra_sockets > 0 || item.corrupted {
         separator(ui, color);
@@ -333,13 +354,18 @@ fn slot_pips(ui: &mut Ui, count: usize, max: usize) {
 
 fn simple_mod(ui: &mut Ui, s: &Ct, item: &CraftItem, m: &RolledMod, color: Color32) {
     let resp = ui
-        .vertical_centered(|ui| ui.add(egui::Label::new(RichText::new(m.text()).size(12.5).color(color)).wrap()))
+        .vertical_centered(|ui| {
+            ui.add(egui::Label::new(RichText::new(gt::stat_string(m.text())).size(12.5).color(color)).wrap())
+        })
         .inner;
     mod_tooltip(ui, s, None, item, m, &resp);
 }
 
+/// Height of an empty affix slot (and about one affix line).
+const OPEN_ROW_H: f32 = 24.0;
+
 fn open_row(ui: &mut Ui, label: &str) {
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), OPEN_ROW_H), Sense::hover());
     let p = ui.painter();
     let box_r = r.shrink2(vec2(0.0, 2.0));
     // Dashed outline.
@@ -384,7 +410,7 @@ fn affix_row(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, m: &RolledMo
             tier_badge(ui, tier);
             let right_w = 44.0;
             let text_w = (ui.available_width() - right_w).max(60.0);
-            let mut text = RichText::new(m.text()).size(12.5).color(color);
+            let mut text = RichText::new(gt::stat_string(m.text())).size(12.5).color(color);
             if m.id.is_none() {
                 text = text.italics();
             }
@@ -497,7 +523,11 @@ fn mod_tooltip(ui: &Ui, s: &Ct, lang: Option<Language>, item: &CraftItem, m: &Ro
         );
         if def.range_count() > 0 {
             ui.label(RichText::new(s.mod_range).size(11.0).color(skin().text_faint));
-            ui.label(RichText::new(def.render(&[])).size(12.0).color(MOD_EXPLICIT));
+            ui.label(
+                RichText::new(gt::stat_string(def.render(&[])))
+                    .size(12.0)
+                    .color(MOD_EXPLICIT),
+            );
         }
         let groups = def.groups.join(", ");
         ui.label(

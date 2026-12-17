@@ -6,7 +6,7 @@
 //! cargo run -p valtrix-app --example pack_icons -- target/icon-src <pob2 checkout>
 //! ```
 //!
-//! Item art is downscaled to 64 px on its long side (aspect kept: weapons are tall),
+//! Item art is kept up to 192 px on its long side (aspect kept: weapons are tall),
 //! skill gem icons to 48 px; each is stored as a 128-colour PNG (or a lossless WebP
 //! when that is smaller). The passive tree sprite sheets of Path of
 //! Building (`src/TreeData/<version>/skills.webp`, `frame.webp`) are stored as they
@@ -22,8 +22,13 @@ use std::path::{Path, PathBuf};
 
 use image::imageops::FilterType;
 
-/// Item art: long side in pixels (the paper doll draws it up to about this size).
-const LONG_SIDE: u32 = 64;
+/// Encoded bytes, width, height.
+type Image = (Vec<u8>, u32, u32);
+
+/// Item art: long side in pixels. A two-handed weapon fills a 2×4-cell slot of the
+/// paper doll (up to 100 × 200 points, more on a scaled display), so the art keeps its
+/// full RePoE resolution up to this size.
+const LONG_SIDE: u32 = 192;
 /// Skill gem icons are drawn at 44 px at most.
 const GEM_SIDE: u32 = 48;
 /// Palette size of the PNGs (128 keeps the art clean at this size).
@@ -73,7 +78,15 @@ fn main() {
         by_path.insert(art.to_owned(), i);
         index.insert(name.clone(), i);
     }
-    // Passive tree sprite sheets, unchanged.
+    // Passive tree sprite sheets, unchanged: from a PoB checkout, else carried over
+    // from the current pack.
+    if pob.is_none() {
+        for (key, entry) in sheets_from_pack(Path::new(OUT)) {
+            let i = images.len() as u32;
+            images.push(entry);
+            index.insert(key, i);
+        }
+    }
     if let Some(pob) = &pob {
         for (key, file) in [("sheet:tree-icons", "skills.webp"), ("sheet:tree-frames", "frame.webp")] {
             let path = pob.join("src").join("TreeData").join(version).join(file);
@@ -148,6 +161,42 @@ fn indexed_png(img: &image::RgbaImage) -> Option<Vec<u8>> {
 }
 
 /// `VXICONS1`, image table (offset, length, width, height), name table, image data.
+/// The `sheet:*` images of an existing pack (format: see `write_pack`).
+fn sheets_from_pack(path: &Path) -> Vec<(String, Image)> {
+    let Ok(b) = std::fs::read(path) else {
+        return Vec::new();
+    };
+    let u16_ = |at: usize| u16::from_le_bytes([b[at], b[at + 1]]) as usize;
+    let u32_ = |at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as usize;
+    if !b.starts_with(b"VXICONS1") {
+        return Vec::new();
+    }
+    let count = u32_(8);
+    let table = 12;
+    let names_at = table + count * 12;
+    let n_names = u32_(names_at);
+    let mut at = names_at + 4;
+    let mut names = Vec::new();
+    for _ in 0..n_names {
+        let len = u16_(at);
+        let name = String::from_utf8_lossy(&b[at + 2..at + 2 + len]).into_owned();
+        let i = u32_(at + 2 + len);
+        names.push((name, i));
+        at += 2 + len + 4;
+    }
+    let data = at;
+    names
+        .into_iter()
+        .filter(|(n, _)| n.starts_with("sheet:"))
+        .map(|(n, i)| {
+            let e = table + i * 12;
+            let (off, len) = (u32_(e), u32_(e + 4));
+            let (w, h) = (u16_(e + 8) as u32, u16_(e + 10) as u32);
+            (n, (b[data + off..data + off + len].to_vec(), w, h))
+        })
+        .collect()
+}
+
 fn write_pack(images: &[(Vec<u8>, u32, u32)], index: &BTreeMap<String, u32>) -> Vec<u8> {
     let mut out = b"VXICONS1".to_vec();
     out.extend((images.len() as u32).to_le_bytes());

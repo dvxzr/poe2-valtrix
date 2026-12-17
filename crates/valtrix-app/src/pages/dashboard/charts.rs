@@ -313,23 +313,28 @@ pub fn donut_hit(center: Pos2, radius: f32, width: f32, slices: &[(f32, Color32)
     None
 }
 
-/// Arc band between `radius - width` and `radius`, angles in radians.
+/// Arc band between `radius - width` and `radius`, angles in radians. Drawn as a thick
+/// stroked arc: egui feathers stroke edges, so the curve is anti-aliased (a raw mesh
+/// would show stair steps).
 fn ring(p: &egui::Painter, c: Pos2, radius: f32, width: f32, a0: f32, a1: f32, color: Color32) {
-    let steps = (((a1 - a0) * radius / 3.0).ceil() as usize).clamp(2, 160);
-    let inner = radius - width;
-    let mut mesh = Mesh::default();
-    for k in 0..=steps {
-        let a = a0 + (a1 - a0) * k as f32 / steps as f32;
-        let (s, co) = a.sin_cos();
-        mesh.colored_vertex(pos2(c.x + co * radius, c.y + s * radius), color);
-        mesh.colored_vertex(pos2(c.x + co * inner, c.y + s * inner), color);
-    }
-    for k in 0..steps as u32 {
-        let (a, b) = (k * 2, (k + 1) * 2);
-        mesh.add_triangle(a, b, b + 1);
-        mesh.add_triangle(a, b + 1, a + 1);
-    }
-    p.add(mesh);
+    let mid = radius - width / 2.0;
+    let steps = (((a1 - a0) * radius / 2.0).ceil() as usize).clamp(2, 240);
+    let pts: Vec<Pos2> = (0..=steps)
+        .map(|k| {
+            let a = a0 + (a1 - a0) * k as f32 / steps as f32;
+            let (s, co) = a.sin_cos();
+            pos2(c.x + co * mid, c.y + s * mid)
+        })
+        .collect();
+    // A full turn is closed, so the seam has no cut.
+    let closed = (a1 - a0) >= std::f32::consts::TAU - 1e-3;
+    let stroke = Stroke::new(width, color);
+    let shape = if closed {
+        egui::epaint::PathShape::closed_line(pts[..steps].to_vec(), stroke)
+    } else {
+        egui::epaint::PathShape::line(pts, stroke)
+    };
+    p.add(shape);
 }
 
 /// Line with a soft fill below it (for small trend hints). Values may be `None` (gap).

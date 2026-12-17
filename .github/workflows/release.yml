@@ -67,6 +67,9 @@ jobs:
           Copy-Item crates/valtrix-app/assets/icons/SOURCE.txt "$stage/licenses/icons-SOURCE.txt"
           Copy-Item crates/valtrix-app/assets/currency/SOURCE.txt "$stage/licenses/currency-SOURCE.txt"
           Copy-Item tests/fixtures/items/ee2/LICENSE-EE2 "$stage/licenses/LICENSE-EE2.txt"
+          Copy-Item crates/valtrix-pobcalc/assets/SOURCE.txt "$stage/licenses/PathOfBuilding-SOURCE.txt"
+          Copy-Item crates/valtrix-pobcalc/assets/LICENSE-PathOfBuilding.md "$stage/licenses/PathOfBuilding-LICENSE.txt"
+          Copy-Item vendor/luajit-src/luajit2/COPYRIGHT "$stage/licenses/LuaJIT-COPYRIGHT.txt"
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/$name"
           $hash = (Get-FileHash -Algorithm SHA256 "dist/$name").Hash.ToLowerInvariant()

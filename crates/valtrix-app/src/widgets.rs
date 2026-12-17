@@ -664,6 +664,14 @@ pub fn roll_meter(ui: &mut Ui, quality: f64) -> Response {
 }
 
 /// Collapsible section with an animated chevron and body. Returns the body result.
+/// Opens (or closes) a [`section`] from outside, e.g. when new content arrives.
+pub fn set_section_open(ui: &Ui, id: &str, open: bool) {
+    let id = ui.make_persistent_id(id);
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, open);
+    state.set_open(open);
+    state.store(ui.ctx());
+}
+
 pub fn section<R>(
     ui: &mut Ui,
     id: &str,

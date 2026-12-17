@@ -322,10 +322,11 @@ impl BuildPage {
             .unwrap_or_default();
         let mut line2 = class_level(&b.class, b.level, t.build_gem_level_fmt);
         if !b.main_skill.is_empty() {
+            let skill = crate::game_text::gem(&b.main_skill);
             line2 = if line2.is_empty() {
-                b.main_skill.clone()
+                skill.to_owned()
             } else {
-                format!("{line2}  ·  {}", b.main_skill)
+                format!("{line2}  ·  {skill}")
             };
         }
         let look = Look {
@@ -413,6 +414,19 @@ impl BuildPage {
     /// Collects finished reads for the add panel.
     fn poll_resolved(&mut self) {
         for r in self.svc.take_resolved() {
+            if let Some(id) = self.refreshing.remove(&r.ticket) {
+                let error = match r.result {
+                    Ok((text, link, ch)) => {
+                        self.library.refresh(id, &ch, &text, link);
+                        self.parsed.insert(id, Ok(ch));
+                        tracing::info!("saved build refreshed from its link");
+                        None
+                    }
+                    Err(e) => Some(error_text(tr(self.lang), bt(self.lang), &e)),
+                };
+                self.refresh_note = Some((id, error, Instant::now()));
+                continue;
+            }
             let Some((ticket, text)) = &self.add.pending else {
                 continue;
             };
@@ -613,7 +627,7 @@ impl BuildPage {
                         parts.push(ch.class.clone());
                     }
                     if let Some(sk) = valtrix_build::compare::main_skill_name(ch) {
-                        parts.push(sk.to_owned());
+                        parts.push(crate::game_text::gem(sk).to_owned());
                     }
                     if ch.level > 0 {
                         parts.push(fmt1(t.build_level_fmt, ch.level));

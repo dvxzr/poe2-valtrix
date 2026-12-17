@@ -109,6 +109,17 @@ pub struct SearchResponse {
     pub listings: Vec<Listing>,
     /// URL that opens the same search in a browser, if the source supports it.
     pub web_url: Option<String>,
+    /// Listings found but not fetched yet (fetched on request, ten at a time).
+    #[serde(default)]
+    pub more: Option<MoreListings>,
+}
+
+/// The rest of a search's listing ids, for [`MarketSource::fetch_more`].
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct MoreListings {
+    /// The search the ids belong to (the fetch endpoint wants it).
+    pub query_id: String,
+    pub ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -148,6 +159,25 @@ pub trait MarketSource: Send + Sync {
     /// step are shown meanwhile, so a live source can afford to space its requests out.
     fn step_pause(&self) -> std::time::Duration {
         std::time::Duration::ZERO
+    }
+    /// Whether a wider ladder step may spend another search now. A live source says no
+    /// while its search budget is half used: then every check is a single search.
+    fn spare_search(&self) -> bool {
+        true
+    }
+    /// Whether an extra listing fetch fits the budget comfortably now.
+    fn spare_fetch(&self) -> bool {
+        true
+    }
+    /// The next listings of a search (`q` is the query that found them): the fetched
+    /// ones and what is still left.
+    fn fetch_more(
+        &self,
+        _q: &SearchQuery,
+        _more: &MoreListings,
+        _cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<(Vec<Listing>, Option<MoreListings>), MarketError> {
+        Ok((Vec::new(), None))
     }
 }
 

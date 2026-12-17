@@ -111,6 +111,10 @@ pub struct ItemFlags {
 /// from it and edited separately.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ItemData {
+    /// The game client's language when it is not English (`ru`, `ja`): the text was
+    /// translated to English before parsing ([`crate::client_lang`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_lang: Option<String>,
     pub item_class: Option<String>,
     pub rarity: Option<Rarity>,
     /// Item name (rare / unique name, or the full line for magic items).

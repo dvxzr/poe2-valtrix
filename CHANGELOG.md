@@ -7,6 +7,84 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0]
+
+### Added
+
+- **Price Checker works with every game client language**: items copied from a
+  Russian, German, French, Spanish, Portuguese, Korean, Japanese, Traditional Chinese
+  or Thai client are read like English ones (labels, base type, item class,
+  requirements, modifier headers and modifier lines), so the search no longer fails
+  with "no Path of Exile item on the clipboard". The game's own names and lines come
+  from the same data as the translated texts.
+- **Price Checker: "For your build"**: the embedded Path of Building engine puts the
+  checked item on your saved build and shows what changes in the two best slots: a
+  verdict (better / worse / trade-off), damage and effective HP in percent, and life,
+  energy shield, resistances, attributes and the rest. Item and slot names follow the
+  interface's game language.
+- **Build: engine tabs**: Defence (effective HP, maximum hit per damage type,
+  resistances, mitigation, recovery), Passives (best next points for damage and for
+  defence, with a heat map and the path on the tree), Supports (what each support
+  gives, the best candidates for a skill), Conditions (boss, enemy and character
+  conditions for the calculation, session only). A switch keeps the engine running
+  in the background.
+- **Build: refresh a saved build** from its pobb.in or pastebin link; the name, note
+  and ticked steps stay.
+- **Dashboard: other game client languages**: level-ups are read from `Client.txt` in
+  all ten client languages; deaths and AFK mode also in the Russian client.
+- **Crafting: "For your build"**: the item at the current step is put on your saved
+  Path of Building build, with the same verdict and numbers as in the Price Checker.
+- **Build compare: engine numbers**: when both builds come from Path of Building, the
+  key numbers of both sides are recalculated by the embedded engine (one version for
+  both) instead of taken from the exports.
+- **Current league only**: the dashboard (play statistics, price checks, trades) and
+  the Shop's trade history count only what happened since the configured league
+  started (Conquerors of Wraeclast: 11 December 2026). Standard has no limit.
+- **Price Checker: open the search in the browser when limited** (Settings, off by
+  default): when the trade API's limit is used up, the check's search opens on the
+  trade site in your browser instead, with no request from Valtrix. The browser
+  takes focus from the game.
+
+### Changed
+
+- **Price Checker: one search per item, like Exiled Exchange 2.** A check is now a
+  single trade search and a single fetch of 10 listings (before: up to three
+  searches and 20 listings each), so checking many items in a row no longer runs
+  into the trade limit. **Wider search** runs the relaxed and item-class searches
+  for the current item when you want them (the first search comes from the cache),
+  and **Show 10 more** fetches the next listings of the same search without
+  searching again.
+- **Price Checker: trade limits.** Valtrix keeps GGG's announced search limits
+  (5 per 10 s, 15 per minute, 30 per 5 minutes) with one request to spare, even
+  when a response comes without rate-limit headers. A second hotkey press on the
+  item being checked no longer starts another search, and a new item cancels the
+  check still running for the previous one. The log records the server's limits
+  and, on a block, every rate-limit header it sent.
+
+- **Build**: the skills are easier to read. The main skill comes first as a wide card
+  with its damage; the others follow as compact cards, damaging skills first. The
+  damage types sit next to the number, and a skill without a number from Path of
+  Building shows a dash that explains why. Gem tags and descriptions moved into the
+  tooltip.
+- **Build**: damage types now count the supports in the group: Chaos Attunement,
+  Lightning Attunement and similar supports add their type to the skill.
+- **Build**: the character sheet's boxes line up in even rows, and the equipment and
+  character sheet cards end at the same height.
+- **Build**: sharper item art on the paper doll (weapons and body armour were
+  upscaled from 64 px; the art is now kept up to 192 px).
+- **Price Checker**: "Listings found" is open on every new check.
+- **Price Checker**: the "asking prices, not sales" note shows once, under the
+  listings.
+- **Crafting**: the item card keeps its height while you craft, so the currency
+  panel below it no longer moves when mods are added.
+- **Dashboard**: the "where the time goes" ring is anti-aliased.
+- **Game texts follow the interface language**: item, unique, gem, currency, essence
+  and omen names, modifier lines and notable / keystone names are shown in Russian,
+  German, French, Spanish or Portuguese (Brazil) on the Build, Crafting, Economy,
+  Shop and Dashboard pages and in the Price Checker. Ukrainian and Polish use the
+  English game texts (the game has neither). Gem descriptions and tags, small passive
+  names and item classes stay in English for now.
+
 ## [0.1.2]
 
 ### Added
@@ -75,7 +153,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/dvxzr/poe2-valtrix/releases/tag/v0.1.0

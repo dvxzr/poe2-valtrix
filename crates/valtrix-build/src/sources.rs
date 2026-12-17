@@ -120,6 +120,7 @@ fn empty_character() -> Character {
         tree: None,
         stats: Stats::default(),
         weapon_set: 0,
+        pob_xml: None,
     }
 }
 

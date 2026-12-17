@@ -1203,6 +1203,7 @@ mod tests {
             tree: None,
             stats: Stats::default(),
             weapon_set: 1,
+            pob_xml: None,
         }
     }
 

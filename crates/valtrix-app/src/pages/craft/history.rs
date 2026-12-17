@@ -13,6 +13,7 @@ use valtrix_pricecheck::currency::{Currency, format_amount};
 
 use super::card::{rarity_color, rarity_name, tier_color};
 use super::strings::Ct;
+use crate::game_text as gt;
 use crate::i18n::fmt1;
 use crate::theme::*;
 use crate::widgets::*;
@@ -178,7 +179,7 @@ fn step_row(
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             let title = match step.action {
-                Some(a) => a.name().to_owned(),
+                Some(a) => gt::name(a.name()).to_owned(),
                 None => s.hist_start.to_owned(),
             };
             ui.label(
@@ -200,7 +201,7 @@ fn step_row(
                 ui.label(
                     RichText::new(format!(
                         "{} · {}",
-                        step.item.base_name(),
+                        gt::name(step.item.base_name()),
                         rarity_name(s, step.item.rarity)
                     ))
                     .size(11.0)
@@ -235,7 +236,7 @@ fn step_row(
 
 fn mod_short(item: &valtrix_craft::CraftItem, m: &RolledMod) -> (String, egui::Color32) {
     let tier = m.id.and_then(|i| base_pool(item.base).tier(i));
-    let text = m.text().replace('\n', " / ");
+    let text = gt::stat_string(m.text()).replace('\n', " / ");
     match tier {
         Some((t, n)) => (format!("T{t} {text}"), tier_color(t, n)),
         None => (text, skin().text_dim),
@@ -255,7 +256,7 @@ fn event_line(s: &Ct, item: &valtrix_craft::CraftItem, e: &Event) -> Option<(Str
         }
         Event::Rerolled(n) => (fmt1(s.ev_rerolled_fmt, n), skin().text_dim),
         Event::Fractured(m) => (
-            format!("{}: {}", s.ev_fractured, m.text().replace('\n', " / ")),
+            format!("{}: {}", s.ev_fractured, gt::stat_string(m.text()).replace('\n', " / ")),
             MOD_FRACTURED,
         ),
         Event::Corrupted(o) => {
@@ -267,7 +268,7 @@ fn event_line(s: &Ct, item: &valtrix_craft::CraftItem, e: &Event) -> Option<(Str
             };
             (format!("{} — {what}", s.ev_corrupted), DANGER)
         }
-        Event::Enchanted(m) => (format!("+ {}", m.text()), MOD_ENCHANT),
+        Event::Enchanted(m) => (format!("+ {}", gt::stat_string(m.text())), MOD_ENCHANT),
         Event::Socket => return None,
     })
 }
@@ -299,7 +300,7 @@ pub fn cost_card(ui: &mut Ui, s: &Ct, sim: Option<&Simulator>, prices: &[Arc<Ove
             let each = price_ex(prices, name);
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
             let p = ui.painter();
-            let left = format!("{n}× {name}");
+            let left = format!("{n}× {}", gt::name(name));
             let right = match each {
                 Some(v) => {
                     total += v * f64::from(*n);

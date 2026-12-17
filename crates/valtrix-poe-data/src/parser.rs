@@ -40,8 +40,18 @@ impl ParseResult {
     }
 }
 
-/// Parse clipboard text into [`ItemData`].
+/// Parse clipboard text into [`ItemData`]. Text copied from a game client in another
+/// language is read through [`crate::client_lang`] first.
 pub fn parse_item(text: &str) -> Result<ParseResult, ParseError> {
+    if let Some((english, lang)) = crate::client_lang::to_english(text) {
+        let mut out = parse_english(&english)?;
+        out.item.client_lang = Some(lang.code().to_owned());
+        return Ok(out);
+    }
+    parse_english(text)
+}
+
+fn parse_english(text: &str) -> Result<ParseResult, ParseError> {
     let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
     let trimmed = normalized.trim();
     if trimmed.is_empty() {

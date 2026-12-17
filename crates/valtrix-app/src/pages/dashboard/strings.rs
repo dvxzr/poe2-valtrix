@@ -37,6 +37,10 @@ pub fn dt(lang: Language) -> &'static Dt {
 strings! {
     title: "Сводка", "Dashboard";
     demo_chip: "демо-данные", "demo data";
+    league_since_fmt: "с {}",
+        "since {}";
+    league_since_tip: "Сводка и история торговли считают только то, что было с начала текущей лиги (лига выбирается в настройках прайс-чекера).",
+        "The dashboard and the trade history count only what happened since the current league started (the league is set in the Price Checker settings).";
 
     // Log status pill.
     log_live: "Лог игры подключён", "Game log connected";

@@ -3,6 +3,11 @@
 //! The overlay is a *deferred* viewport: it repaints on its own, so it keeps working
 //! when the hub window is minimized. It is frameless, always on top, has no taskbar
 //! entry and is created without activation so the game keeps keyboard focus.
+//!
+//! The window is created again for every check (a closed overlay is not kept). A new
+//! window shows as a blank white rectangle until its first frame is painted, so its
+//! first frames are drawn off-screen ([`OFF_SCREEN`]) and it is moved into place once
+//! painted at its final size.
 
 use egui::{
     Context, CornerRadius, Frame, Key, Margin, ScrollArea, Stroke, Ui, ViewportBuilder, ViewportCommand, ViewportId,
@@ -14,6 +19,9 @@ use crate::i18n::tr;
 use crate::shared::{Shared, SharedRef, lock};
 use crate::theme::*;
 
+/// Where a new overlay window draws its first frames.
+const OFF_SCREEN: egui::Pos2 = pos2(-32000.0, -32000.0);
+
 pub fn overlay_id() -> ViewportId {
     ViewportId::from_hash_of("valtrix-overlay")
 }
@@ -22,7 +30,12 @@ pub fn overlay_id() -> ViewportId {
 pub fn show(ctx: &Context, shared: &SharedRef) {
     let (open, pos, size) = {
         let sh = lock(shared);
-        (sh.overlay.open, sh.overlay.pos, sh.overlay.size)
+        let pos = if sh.overlay.staged.is_some() {
+            OFF_SCREEN
+        } else {
+            sh.overlay.pos
+        };
+        (sh.overlay.open, pos, sh.overlay.size)
     };
     if !open {
         return;
@@ -52,6 +65,7 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
         return;
     }
     let t = tr(sh.config.general.language);
+    crate::game_text::set_lang(sh.config.general.language);
     // Compact style is flat (Exiled Exchange-like): no glow, gradients or rarity light.
     let compact = sh.config.overlay.style == valtrix_core::config::OverlayStyle::Compact;
     let _flat = FlatScope::new(compact);
@@ -89,7 +103,12 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
 
     // Fade + settle each time the overlay opens (eased, ~0.22 s).
     let open_t = (sh.overlay.shown_at.elapsed().as_secs_f32() / 0.22).min(1.0);
-    if open_t < 1.0 {
+    if sh.overlay.staged.is_some() {
+        // Off-screen first frames: laid out and measured, but painted fully transparent,
+        // so moving the window into place shows nothing until the fade-in starts.
+        ui.multiply_opacity(0.0);
+        ctx.request_repaint();
+    } else if open_t < 1.0 {
         ui.multiply_opacity(egui::emath::easing::cubic_out(open_t));
         ctx.request_repaint();
     }
@@ -157,14 +176,17 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
     }
 
     // Remember where the user dragged it (used when the overlay is pinned).
-    if let Some(outer) = ctx.input(|i| i.viewport().outer_rect) {
+    if sh.overlay.staged.is_none()
+        && let Some(outer) = ctx.input(|i| i.viewport().outer_rect)
+    {
         sh.overlay.pos = outer.min;
     }
 
     // Fit the window to the content height.
     let full_h = content_h + header_h + top_margin + bottom_margin + 2.0;
     let wanted = vec2(width, full_h.min(max_h).ceil());
-    if (wanted - sh.overlay.size).length() > 1.0 {
+    let resized = (wanted - sh.overlay.size).length() > 1.0;
+    if resized {
         sh.overlay.size = wanted;
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(wanted));
     }
@@ -180,7 +202,10 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
             sh.overlay.pos.y.min(work.bottom() - h).max(work.top())
         };
         let dy = target_y - sh.overlay.pos.y;
-        if dy.abs() > 0.5 {
+        if sh.overlay.staged.is_some() {
+            // Not on screen yet: start at the spot.
+            sh.overlay.pos.y = target_y;
+        } else if dy.abs() > 0.5 {
             let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
             let step = dy * (1.0 - (-dt * 16.0).exp());
             let y = sh.overlay.pos.y + if step.abs() < 0.5 { dy } else { step };
@@ -190,6 +215,20 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
         } else if settled(&sh) && open_t >= 1.0 {
             sh.overlay.fit_pending = false;
         }
+    }
+
+    // Off-screen until a frame has been painted at the final size, then into place
+    // (the fade-in starts there).
+    if let Some(frames) = sh.overlay.staged {
+        if (frames >= 2 && !resized) || frames >= 12 {
+            sh.overlay.staged = None;
+            sh.overlay.shown_at = std::time::Instant::now();
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(sh.overlay.pos));
+        } else {
+            sh.overlay.staged = Some(frames + 1);
+        }
+        ctx.request_repaint();
+        ctx.request_repaint_of(ViewportId::ROOT);
     }
 
     for a in actions {

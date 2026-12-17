@@ -65,7 +65,8 @@ impl Currency {
         }
     }
 
-    /// Official name (trade site static data) in the given language.
+    /// Official name (trade site static data; the game's own names for languages
+    /// other than English and Russian) in the given language.
     pub fn name(self, lang: Lang) -> &'static str {
         let (en, ru) = match self {
             Self::Exalted => ("Exalted Orb", "Сфера возвышения"),
@@ -82,6 +83,7 @@ impl Currency {
         match lang {
             Lang::En => en,
             Lang::Ru => ru,
+            _ => valtrix_poe_data::l10n::name(en, lang),
         }
     }
 }

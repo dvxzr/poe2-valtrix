@@ -49,7 +49,13 @@ Hover an item in game and press **Alt+E** (configurable). An overlay shows:
   and listings are ranked by how closely they match;
 - the listings it was based on, the filters it used (editable, with a re-search), and
   a plain-language **"Why this price"** explanation;
+- **"For your build"**: what the item changes on your saved Path of Building build
+  (damage, effective HP, life, resistances and more), slot by slot;
 - weapon DPS, requirements, and links to the trade site, Wiki and PoE2DB.
+
+A check is one trade search and one fetch of 10 listings, like Exiled Exchange 2;
+**Wider search** and **Show 10 more** spend more requests only when you ask. Items
+copied from any game client language are read.
 
 The overlay opens next to the cursor or in the middle of the screen, in a detailed or
 compact layout. It closes when you click outside it, press Esc or press the hotkey
@@ -68,7 +74,8 @@ The page Valtrix opens on gives you a calm overview:
 - the Divine ↔ Exalted rate and the week's biggest movers;
 - recent price checks and the week's trades.
 
-Play statistics come from the game's text log and are **opt-in**. With the log off,
+Play statistics come from the game's text log and are **opt-in**. The dashboard
+counts only the current league (since its start date). With the log off,
 the dashboard still shows everything else.
 
 ### Economy
@@ -95,6 +102,10 @@ Everything you would see on a character screen is on one page:
 - **Skills** with gem art, DPS, damage split and damage types, and the weapon set each
   skill is enabled in.
 - **Passive tree** with allocated nodes, keystones and chosen attributes.
+- **Calculations** by the embedded Path of Building engine: Defence (effective HP,
+  maximum hit, mitigation), Passives (the best next points, as a heat map on the
+  tree), Supports (what each support gives a skill) and Conditions (boss and
+  enemy settings for the calculation).
 
 #### Build library and comparison
 
@@ -123,6 +134,7 @@ An offline crafting simulator and modifier database.
 - Unusable currency is dimmed with the reason. The cost of a craft is counted at
   poe.ninja prices.
 - The database shows every base, implicit and modifier pool by item level, with tiers.
+- **For your build**: what the item at the current step changes on your saved build.
 
 > Mod weights are not public, so every chance shown assumes equal weights and is
 > labelled as an estimate.
@@ -309,8 +321,8 @@ config, so use portable mode (`portable.flag` next to a copied exe) for clean sh
   - instant buyouts ("Travel to Hideout") and merchant sales leave no item or price in
     the log, so you can fill them in by hand;
   - only English and Russian whisper formats are parsed.
-- **Log formats** for non-English game clients (level-ups, deaths, trade lines) are
-  unverified.
+- **Log formats**: level-ups are read in all ten client languages, deaths and AFK in
+  English and Russian; deaths and trade lines of the other clients are unverified.
 - **Crafting** odds assume equal modifier weights. Desecration, runes, soul cores and
   some omens are not simulated yet.
 - **Build**:
@@ -325,13 +337,20 @@ config, so use portable mode (`portable.flag` next to a copied exe) for clean sh
 Valtrix is written by **Artem Stasiuk**. It builds on the work of the community:
 
 - [Path of Building Community (PoE 2)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2):
-  gem and passive tree data, passive tree sprites and the essence table (MIT).
+  gem and passive tree data, passive tree sprites, the essence table, and its
+  calculation engine, bundled unmodified and run sandboxed (MIT; its runtime
+  libraries keep their own licences, see `crates/valtrix-pobcalc/assets/SOURCE.txt`).
+- [LuaJIT](https://luajit.org) (MIT, `vendor/luajit-src`) through
+  [mlua](https://github.com/mlua-rs/mlua) (MIT) runs that engine.
 - [RePoE fork](https://github.com/repoe-fork/poe2): bases, modifiers and item art
   exports (MIT). The game data and art inside are © Grinding Gear Games.
 - [poe.ninja](https://poe.ninja): economy data via its public API.
 - [Exiled Exchange 2](https://github.com/Kvan7/Exiled-Exchange-2): item text fixtures
-  used in tests (MIT, see `tests/fixtures/items/ee2/LICENSE-EE2`). Its client strings
-  were a reference for log formats.
+  used in tests and the game's texts in Russian, German, French, Spanish and
+  Portuguese (item, gem and passive names, modifier lines; see
+  `crates/valtrix-poe-data/data/l10n/SOURCE.txt`) (MIT, see
+  `tests/fixtures/items/ee2/LICENSE-EE2`). Its client strings were a reference for log
+  formats.
 - [Inter](https://rsms.me/inter/) font (SIL OFL 1.1, `crates/valtrix-app/assets/fonts/OFL.txt`).
 - Item, gem and currency art is © Grinding Gear Games, bundled in downscaled form for
   display only (see the `SOURCE.txt` files in `crates/valtrix-app/assets/`). It will be

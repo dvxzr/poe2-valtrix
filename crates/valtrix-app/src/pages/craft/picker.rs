@@ -5,6 +5,7 @@ use valtrix_core::config::Language;
 use valtrix_craft::data;
 
 use super::strings::{CLASSES, Ct, class_label};
+use crate::game_text as gt;
 use crate::i18n::fmt1;
 use crate::icons::{IconKey, Icons};
 use crate::theme::*;
@@ -55,7 +56,9 @@ pub fn picker(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, p: &mut Picker
             .bases
             .iter()
             .enumerate()
-            .filter(|(_, b)| b.name.to_lowercase().contains(&needle))
+            .filter(|(_, b)| {
+                b.name.to_lowercase().contains(&needle) || gt::name(&b.name).to_lowercase().contains(&needle)
+            })
             .map(|(i, _)| i)
             .collect(),
         Some(c) => d.bases_of(c).map(|(i, _)| i).collect(),
@@ -120,7 +123,7 @@ fn base_row(ui: &mut Ui, s: &Ct, icons: &Icons, i: usize, selected: bool) -> egu
     let lvl_g = p.layout_no_wrap(lvl, FontId::proportional(11.0), skin().text_faint);
     let max_name_w = rect.width() - 44.0 - lvl_g.size().x - 12.0;
     let mut job = egui::text::LayoutJob::single_section(
-        b.name.clone(),
+        gt::name(&b.name).to_owned(),
         egui::TextFormat::simple(FontId::proportional(12.5), name_color),
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(max_name_w);

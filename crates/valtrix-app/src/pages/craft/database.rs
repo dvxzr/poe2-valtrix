@@ -14,6 +14,7 @@ use super::card::{prop_lines, req_text, tier_color};
 use super::palette::{family_label, pct};
 use super::picker::{self, Picker};
 use super::strings::{Ct, class_label, tag_label};
+use crate::game_text as gt;
 use crate::i18n::{fmt1, fmt2};
 use crate::icons::Icons;
 use crate::theme::*;
@@ -98,7 +99,7 @@ fn base_card(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, b: usize, ilvl:
             ui.add_space(8.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 3.0;
-                ui.label(sb(&base.name, 20.0).color(skin().text));
+                ui.label(sb(gt::name(&base.name), 20.0).color(skin().text));
                 ui.label(
                     RichText::new(format!(
                         "{}  ·  {}",
@@ -145,7 +146,7 @@ fn base_card(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, b: usize, ilvl:
                 ui.label(RichText::new(s.db_none).size(12.0).color(skin().text_faint));
             }
             for &m in &base.implicits {
-                let text = d.m(m).render(&[]);
+                let text = gt::stat_string(d.m(m).render(&[]));
                 let text = if text.is_empty() { d.m(m).id.clone() } else { text };
                 ui.add(egui::Label::new(RichText::new(text).size(12.5).color(MOD_IMPLICIT)).wrap());
             }
@@ -176,7 +177,10 @@ fn matches(f: &Family, needle: &str, lang: Language) -> bool {
             .any(|t| t.contains(needle) || tag_label(t, lang).to_lowercase().contains(needle))
         || f.mods.iter().any(|&m| {
             let def = d.m(m);
-            def.name.to_lowercase().contains(needle) || def.text.to_lowercase().contains(needle)
+            def.name.to_lowercase().contains(needle)
+                || def.text.to_lowercase().contains(needle)
+                || (gt::lang() != valtrix_poe_data::trade_data::Lang::En
+                    && gt::stat(&def.text).to_lowercase().contains(needle))
         })
 }
 
@@ -428,7 +432,7 @@ fn tier_row(ui: &mut Ui, s: &Ct, m: u32, tier: u32, of: u32, ilvl: u32, total: u
             );
             ui.add(
                 egui::Label::new(
-                    RichText::new(def.render(&[]))
+                    RichText::new(gt::stat_string(def.render(&[])))
                         .size(12.0)
                         .color(MOD_EXPLICIT.gamma_multiply(alpha)),
                 )

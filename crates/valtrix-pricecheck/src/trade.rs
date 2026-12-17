@@ -20,7 +20,7 @@ use valtrix_poe_data::trade_data;
 
 use crate::currency::{Currency, Price, Rates};
 use crate::filters::ListingStatus;
-use crate::market::{Listing, ListingStat, MarketError, MarketSource, SearchQuery, SearchResponse};
+use crate::market::{Listing, ListingStat, MarketError, MarketSource, MoreListings, SearchQuery, SearchResponse};
 use crate::ratelimit::{Endpoint, RateLimiter};
 use crate::trade_url::{encode, indexed_option, stat_filter_json};
 
@@ -130,6 +130,28 @@ impl TradeMarket {
         self.league.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Fetches the first ten of `more`; returns them and the ids still left.
+    fn fetch_chunk(
+        &self,
+        q: &SearchQuery,
+        more: &MoreListings,
+        cancel: &AtomicBool,
+    ) -> Result<(Vec<Listing>, Option<MoreListings>), MarketError> {
+        let n = more.ids.len().min(FETCH_CHUNK);
+        let url = format!(
+            "{API}/fetch/{}?query={}",
+            more.ids[..n].join(","),
+            encode(&more.query_id)
+        );
+        let text = self.request(Endpoint::Fetch, &url, None, cancel)?;
+        let listings = parse_fetch(&text, &StatMap::new(q), unix_now())?;
+        let rest = (more.ids.len() > n).then(|| MoreListings {
+            query_id: more.query_id.clone(),
+            ids: more.ids[n..].to_vec(),
+        });
+        Ok((listings, rest))
+    }
+
     /// One HTTP exchange through the limiter. `body`: JSON for POST, `None` for GET.
     fn request(
         &self,
@@ -176,9 +198,19 @@ impl TradeMarket {
             429 => {
                 let retry = header("retry-after").and_then(|v| v.trim().parse::<u64>().ok());
                 let secs = self.limiter.penalise(endpoint, retry);
+                // Every rate-limit header the answer had, to see which rule was hit.
+                let limits: Vec<String> = headers
+                    .iter()
+                    .filter(|(k, _)| k.as_str().starts_with("x-rate-limit"))
+                    .map(|(k, v)| format!("{k}: {}", v.to_str().unwrap_or("?")))
+                    .collect();
                 tracing::warn!(
-                    "trade API rate limited ({endpoint:?}): retry-after {retry:?}, state {:?}, waiting {secs}s",
-                    header("x-rate-limit-ip-state")
+                    "trade API rate limited ({endpoint:?}): retry-after {retry:?}, waiting {secs}s; headers: {}",
+                    if limits.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        limits.join("; ")
+                    }
                 );
                 Err(MarketError::RateLimited { retry_after_secs: secs })
             }
@@ -215,6 +247,23 @@ impl MarketSource for TradeMarket {
         STEP_PAUSE
     }
 
+    fn spare_search(&self) -> bool {
+        self.limiter.spare(Endpoint::Search, std::time::Instant::now())
+    }
+
+    fn spare_fetch(&self) -> bool {
+        self.limiter.spare(Endpoint::Fetch, std::time::Instant::now())
+    }
+
+    fn fetch_more(
+        &self,
+        q: &SearchQuery,
+        more: &MoreListings,
+        cancel: &AtomicBool,
+    ) -> Result<(Vec<Listing>, Option<MoreListings>), MarketError> {
+        self.fetch_chunk(q, more, cancel)
+    }
+
     fn rates(&self) -> Result<Rates, MarketError> {
         let league = self.league();
         let started = Instant::now();
@@ -249,19 +298,22 @@ impl MarketSource for TradeMarket {
             .map(|a| a.iter().filter_map(Value::as_str).take(q.limit).collect())
             .unwrap_or_default();
 
-        let map = StatMap::new(q);
-        let now = unix_now();
-        // Chunks one by one: never several requests at once (see `request`).
-        let mut listings = Vec::new();
-        for chunk in ids.chunks(FETCH_CHUNK) {
-            let url = format!("{API}/fetch/{}?query={}", chunk.join(","), encode(&id));
-            let text = self.request(Endpoint::Fetch, &url, None, cancel)?;
-            listings.extend(parse_fetch(&text, &map, now)?);
-        }
+        // The first ten now; the rest only when asked for (one fetch per check, as the
+        // trade site itself does).
+        let more = MoreListings {
+            query_id: id.clone(),
+            ids: ids.iter().map(|s| (*s).to_owned()).collect(),
+        };
+        let (listings, more) = if more.ids.is_empty() {
+            (Vec::new(), None)
+        } else {
+            self.fetch_chunk(q, &more, cancel)?
+        };
         let resp = SearchResponse {
             total,
             listings,
             web_url: (!id.is_empty()).then(|| format!("{SITE}/{}/{id}", encode(&league))),
+            more,
         };
         let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         cache.retain(|_, (at, _)| at.elapsed() < CACHE_TTL);

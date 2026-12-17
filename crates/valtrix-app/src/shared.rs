@@ -44,6 +44,9 @@ pub struct OverlayState {
     pub fit_pending: bool,
     /// Mouse button state seen on the previous overlay frame (click-outside detection).
     pub mouse_was_down: bool,
+    /// A newly created overlay window is drawn off-screen first (`Some(frames drawn)`):
+    /// until its first frame is painted Windows shows it as a blank white rectangle.
+    pub staged: Option<u8>,
 }
 
 impl Default for OverlayState {
@@ -58,6 +61,7 @@ impl Default for OverlayState {
             work: None,
             fit_pending: false,
             mouse_was_down: false,
+            staged: None,
         }
     }
 }
@@ -74,10 +78,20 @@ pub struct Shared {
     /// Global roll multiplier slider in the filter editor (1.0 = item's own rolls).
     pub roll_multiplier: f64,
     last_recorded: Option<SystemTime>,
+    /// Path of Building engine: what the checked item changes in the saved build.
+    pub engine: Arc<crate::engine::EngineService>,
+    /// The saved build (Path of Building XML) at the time of the check.
+    pub my_build: Option<Arc<str>>,
+    /// Check whose search was opened in the browser after hitting the trade limit.
+    limit_opened: Option<u64>,
 }
 
 impl Shared {
-    pub fn new(config: AppConfig, trade: Arc<valtrix_pricecheck::trade::TradeMarket>) -> Self {
+    pub fn new(
+        config: AppConfig,
+        trade: Arc<valtrix_pricecheck::trade::TradeMarket>,
+        engine: Arc<crate::engine::EngineService>,
+    ) -> Self {
         let mut session = PriceCheckSession::default();
         session.trade = Some(trade.clone());
         apply_config(&mut session, &trade, &config);
@@ -91,6 +105,9 @@ impl Shared {
             last_text: None,
             roll_multiplier: 1.0,
             last_recorded: None,
+            engine,
+            my_build: None,
+            limit_opened: None,
         }
     }
 
@@ -102,6 +119,7 @@ impl Shared {
     /// Drains worker results and records finished checks in the history.
     pub fn poll(&mut self) {
         self.session.poll();
+        self.open_when_limited();
         let Some(time) = self.session.result_time else {
             return;
         };
@@ -125,6 +143,33 @@ impl Shared {
         self.history.retain(|h| h.text != entry.text);
         self.history.insert(0, entry);
         self.history.truncate(30);
+    }
+}
+
+impl Shared {
+    /// With "open the trade site when limited" on: a check stopped by the trade API's
+    /// limit opens its search in the browser once (no request from the app).
+    fn open_when_limited(&mut self) {
+        use valtrix_pricecheck::market::MarketError;
+        use valtrix_pricecheck::session::Phase;
+        let generation = self.session.generation();
+        if !self.config.price_check.open_trade_when_limited
+            || self.limit_opened == Some(generation)
+            || !matches!(self.session.phase, Phase::Failed(_))
+            || !matches!(self.session.last_error, Some(MarketError::RateLimited { .. }))
+        {
+            return;
+        }
+        self.limit_opened = Some(generation);
+        let (Some(item), Some(filters)) = (&self.session.item, &self.session.filters) else {
+            return;
+        };
+        let lang = crate::i18n::data_lang(self.config.general.language);
+        let link = valtrix_pricecheck::trade_url::build(filters, item, lang, &self.config.price_check.league);
+        tracing::info!("trade limit reached: opening the search on the trade site");
+        if let Err(e) = open::that(&link.url) {
+            tracing::warn!("opening trade link failed: {e}");
+        }
     }
 }
 

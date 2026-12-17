@@ -190,9 +190,87 @@ impl CraftItem {
         data().m(id).groups.iter().any(|g| taken.contains(&g.as_str()))
     }
 
+    /// The item as the game's English copy text, for Path of Building. Normal and Magic
+    /// items are written as Rare: Path of Building reads a Rare's base from its own line,
+    /// and the rarity changes nothing in the calculation.
+    pub fn copy_text(&self) -> String {
+        let name = self
+            .name
+            .as_deref()
+            .filter(|_| self.rarity == Rarity::Rare)
+            .unwrap_or("Crafted Item");
+        let mut out = format!(
+            "Item Class: {}\nRarity: Rare\n{name}\n{}\n--------\nItem Level: {}\n",
+            game_class(self.class()),
+            self.base_name(),
+            self.ilvl
+        );
+        for (mods, tag) in [
+            (&self.enchants, " (enchant)"),
+            (&self.implicits, " (implicit)"),
+            (&self.affixes, ""),
+        ] {
+            let lines: Vec<String> = mods
+                .iter()
+                .flat_map(|m| {
+                    m.text()
+                        .lines()
+                        .map(str::trim)
+                        .filter(|l| !l.is_empty())
+                        .map(|l| format!("{l}{tag}"))
+                        .collect::<Vec<_>>()
+                })
+                .collect();
+            if !lines.is_empty() {
+                out.push_str("--------\n");
+                out.push_str(&lines.join("\n"));
+                out.push('\n');
+            }
+        }
+        if self.corrupted {
+            out.push_str("--------\nCorrupted\n");
+        }
+        out
+    }
+
     /// Display name: the imported name, else `<rarity> <base>`.
     pub fn title(&self) -> String {
         self.name.clone().unwrap_or_else(|| self.base_name().to_owned())
+    }
+}
+
+/// The game's item class (`Item Class:` line) for a bundled class (`Ring`, `Warstaff`).
+pub fn game_class(class: &str) -> &str {
+    match class {
+        "Helmet" => "Helmets",
+        "Body Armour" => "Body Armours",
+        "Amulet" => "Amulets",
+        "Ring" => "Rings",
+        "Belt" => "Belts",
+        "Quiver" => "Quivers",
+        "TowerShield" | "Targe" | "CrestShield" => "Shields",
+        "Buckler" => "Bucklers",
+        "Focus" => "Foci",
+        "One Hand Sword" => "One Hand Swords",
+        "Two Hand Sword" => "Two Hand Swords",
+        "One Hand Axe" => "One Hand Axes",
+        "Two Hand Axe" => "Two Hand Axes",
+        "One Hand Mace" => "One Hand Maces",
+        "Two Hand Mace" => "Two Hand Maces",
+        "Sceptre" => "Sceptres",
+        "Flail" => "Flails",
+        "Spear" => "Spears",
+        "Claw" => "Claws",
+        "Dagger" => "Daggers",
+        "Wand" => "Wands",
+        "Staff" => "Staves",
+        "Warstaff" => "Quarterstaves",
+        "Bow" => "Bows",
+        "Crossbow" => "Crossbows",
+        "Talisman" => "Talismans",
+        "TrapTool" => "Traps",
+        "Jewel" => "Jewels",
+        other => other,
     }
 }
 
@@ -231,5 +309,26 @@ mod tests {
         assert_eq!(limits_for(ring, Rarity::Rare), (3, 3));
         let jewel = d.base_by_name("Ruby").unwrap();
         assert_eq!(limits_for(jewel, Rarity::Rare), (2, 2));
+    }
+
+    #[test]
+    fn copy_text_reads_back() {
+        let text = "Item Class: Rings\nRarity: Rare\nGlyph Hold\nRuby Ring\n--------\nItem Level: 80\n--------\n\
+                    +25% to Fire Resistance (implicit)\n--------\n+120 to maximum Life\n+30% to Cold Resistance\n";
+        let item = crate::import::import_text(text).unwrap().item;
+        let out = item.copy_text();
+        assert!(
+            out.starts_with("Item Class: Rings\nRarity: Rare\nGlyph Hold\nRuby Ring\n"),
+            "{out}"
+        );
+        assert!(out.contains("+25% to Fire Resistance (implicit)"), "{out}");
+        assert!(out.contains("+120 to maximum Life\n"), "{out}");
+        let back = crate::import::import_text(&out).unwrap().item;
+        assert_eq!(back.affixes.len(), item.affixes.len());
+        assert_eq!(back.implicits.len(), 1);
+        // A Normal base is written as Rare (Path of Building reads its base line).
+        let ring = data().base_by_name("Ruby Ring").unwrap();
+        let plain = CraftItem::new(ring, 82, &mut Rng::new(1)).copy_text();
+        assert!(plain.contains("Rarity: Rare\nCrafted Item\nRuby Ring\n"), "{plain}");
     }
 }

@@ -15,20 +15,31 @@ use crate::item::ModKind;
 const STATS_TSV: &str = include_str!("../data/trade/stats.tsv");
 const CATEGORIES_TSV: &str = include_str!("../data/trade/categories.tsv");
 
-/// Languages the bundled tables cover. The trade site has more; they need their own
-/// columns in the TSV files.
+/// Languages of game data. The trade tables here have English and Russian columns;
+/// German, French, Spanish and Portuguese (Brazil) texts come from [`crate::l10n`]
+/// (the game's own texts) and fall back to English.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Lang {
     En,
     Ru,
+    De,
+    Fr,
+    Es,
+    /// Portuguese (Brazil).
+    Pt,
 }
 
 impl Lang {
-    /// Trade site host for this language.
+    /// Trade site host for this language (links opened in the browser only; the app's
+    /// own trade requests always use the English site).
     pub fn trade_host(self) -> &'static str {
         match self {
             Lang::En => "www.pathofexile.com",
             Lang::Ru => "ru.pathofexile.com",
+            Lang::De => "de.pathofexile.com",
+            Lang::Fr => "fr.pathofexile.com",
+            Lang::Es => "es.pathofexile.com",
+            Lang::Pt => "br.pathofexile.com",
         }
     }
 }
@@ -47,10 +58,11 @@ impl StatDef {
         self.categories.split(',').any(|c| c == cat)
     }
 
+    /// Trade site text; languages without a column here use English.
     pub fn text(&self, lang: Lang) -> &str {
         match lang {
-            Lang::En => &self.en,
             Lang::Ru => &self.ru,
+            _ => &self.en,
         }
     }
 
@@ -131,6 +143,18 @@ fn trade_category(kind: ModKind) -> &'static str {
     }
 }
 
+/// How widely the trade site uses an English stat text (`#` for numbers): the most
+/// mod categories of its stats, 0 when unknown. Of two texts sharing a translation
+/// the wider one (implicit, rune and explicit) is the usual item mod.
+pub(crate) fn text_reach(template: &str) -> usize {
+    INDEX.by_text.get(&normalise(template).0).map_or(0, |idx| {
+        idx.iter()
+            .map(|i| INDEX.defs[*i].categories.split(',').count())
+            .max()
+            .unwrap_or(0)
+    })
+}
+
 /// Finds the stat definition for a parser template.
 ///
 /// `prefer_local` should be true for weapons and armour pieces: their own
@@ -183,10 +207,18 @@ pub fn trade_stat(template: &str, kind: ModKind, prefer_local: bool) -> Option<T
 
 /// The mod line in another language, with the item's own numbers.
 /// Returns `None` when the stat is unknown (callers keep the game text).
+///
+/// Russian uses the trade site's texts; every language (Russian too, as a fallback)
+/// uses the game's own texts from [`crate::l10n`].
 pub fn localize_line(template: &str, text: &str, lang: Lang) -> Option<String> {
-    if lang == Lang::En {
-        return None;
+    match lang {
+        Lang::En => None,
+        Lang::Ru => localize_trade(template, text, lang).or_else(|| crate::l10n::stat_line(text, lang)),
+        _ => crate::l10n::stat_line(text, lang),
     }
+}
+
+fn localize_trade(template: &str, text: &str, lang: Lang) -> Option<String> {
     let def = find_stat(template, ModKind::Explicit, false)?;
     let (_, signs) = normalise(template);
     let values = extract_values(template, text)?;
@@ -284,8 +316,8 @@ pub fn has_local_stats(category: Option<&str>) -> bool {
 pub fn category_label(category: &str, lang: Lang) -> Option<&'static str> {
     let (en, ru) = CATEGORIES.get(category)?;
     Some(match lang {
-        Lang::En => en,
         Lang::Ru => ru,
+        _ => en,
     })
 }
 
@@ -299,13 +331,17 @@ pub struct League {
     pub id: &'static str,
     pub en: &'static str,
     pub ru: &'static str,
+    /// Launch time (Unix seconds, UTC) of a challenge league; `None` for the
+    /// permanent ones.
+    pub start: Option<i64>,
 }
 
 impl League {
+    /// League names exist in English and Russian; other languages use English.
     pub fn name(&self, lang: Lang) -> &'static str {
         match lang {
-            Lang::En => self.en,
             Lang::Ru => self.ru,
+            _ => self.en,
         }
     }
 
@@ -325,21 +361,26 @@ pub const LEAGUES: &[League] = &[
         id: "Conquerors of Wraeclast",
         en: "Conquerors of Wraeclast",
         ru: "Завоеватели Рэкласта",
+        // 2026-12-11 19:00 UTC (Path of Exile 2 1.0).
+        start: Some(1_797_015_600),
     },
     League {
         id: "HC Conquerors of Wraeclast",
         en: "HC Conquerors of Wraeclast",
         ru: "HC Conquerors of Wraeclast",
+        start: Some(1_797_015_600),
     },
     League {
         id: "Standard",
         en: "Standard",
         ru: "Стандарт",
+        start: None,
     },
     League {
         id: "Hardcore",
         en: "Hardcore",
         ru: "Одна жизнь",
+        start: None,
     },
 ];
 
@@ -363,6 +404,12 @@ pub fn league_by_id(id: &str) -> Option<&'static League> {
     LEAGUES.iter().find(|l| l.id == id)
 }
 
+/// Launch time (Unix seconds, UTC) of the configured league (empty = latest); `None`
+/// for permanent and unknown leagues.
+pub fn league_start(configured: &str) -> Option<i64> {
+    league_by_id(resolve_league(configured))?.start
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -370,6 +417,8 @@ mod tests {
         assert_eq!(super::latest_league().id, "Conquerors of Wraeclast");
         assert_eq!(super::resolve_league(""), "Conquerors of Wraeclast");
         assert_eq!(super::resolve_league(" Standard "), "Standard");
+        assert_eq!(super::league_start(""), Some(1_797_015_600));
+        assert_eq!(super::league_start("Standard"), None);
     }
 
     use super::*;

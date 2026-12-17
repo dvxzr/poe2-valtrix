@@ -12,6 +12,8 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::damage::Element;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ParseError {
     #[error("unexpected poe.ninja response: {0}")]
@@ -140,6 +142,42 @@ pub struct MainSkillCalc {
     pub crit_chance: Option<f64>,
 }
 
+/// Damage Valtrix's embedded Path of Building engine calculated for a skill group,
+/// as if it were the build's main skill (same configuration, items and tree).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EngineCalc {
+    /// `TotalDPS`: hit damage per second.
+    pub hit: f64,
+    /// `CombinedDPS`: hits, damage over time and ailments together.
+    pub combined: f64,
+    pub dot: f64,
+    pub ignite: f64,
+    pub bleed: f64,
+    pub poison: f64,
+    /// Minion hit DPS, for skills that summon.
+    pub minion: f64,
+    /// Average hit per damage type, largest first; types without damage left out.
+    pub split: Vec<(Element, f64)>,
+}
+
+impl EngineCalc {
+    /// The skill's number: combined DPS, else hit DPS, else its minions' DPS.
+    pub fn dps(&self) -> Option<f64> {
+        [self.combined, self.hit, self.minion]
+            .into_iter()
+            .find(|v| v.is_finite() && *v > 0.0)
+    }
+
+    /// Share of the average hit per damage type (0..1), largest first.
+    pub fn shares(&self) -> Vec<(Element, f64)> {
+        let total: f64 = self.split.iter().map(|(_, v)| v).sum();
+        if total <= 0.0 {
+            return Vec::new();
+        }
+        self.split.iter().map(|&(e, v)| (e, v / total)).collect()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SkillGroup {
     pub gems: Vec<Gem>,
@@ -153,6 +191,11 @@ pub struct SkillGroup {
     pub calc: Option<MainSkillCalc>,
     /// Weapon sets the group is enabled in (all when the source does not say).
     pub weapon_sets: WeaponSets,
+    /// 1-based position among the `<Skill>` elements of the Path of Building skill
+    /// set (0 when the build does not come from Path of Building).
+    pub pob_index: usize,
+    /// Numbers from the embedded Path of Building engine, once calculated.
+    pub engine: Option<EngineCalc>,
 }
 
 /// Weapon sets a skill group is enabled in: Path of Building (PoE 2) keeps
@@ -318,6 +361,8 @@ pub struct Character {
     pub stats: Stats,
     /// Active weapon set (1 or 2) when the source says; 0 = unknown.
     pub weapon_set: u8,
+    /// The Path of Building XML the build was read from (for the damage engine).
+    pub pob_xml: Option<std::sync::Arc<str>>,
 }
 
 impl Character {
@@ -484,6 +529,7 @@ pub fn parse_character(text: &str) -> Result<Character, ParseError> {
         base_class: String::new(),
         stats,
         weapon_set: 0,
+        pob_xml: None,
     })
 }
 
@@ -554,6 +600,8 @@ fn skill(r: RawSkill) -> SkillGroup {
         main_skill: false,
         calc: None,
         weapon_sets: WeaponSets::ALL,
+        pob_index: 0,
+        engine: None,
         gems: r
             .all_gems
             .into_iter()

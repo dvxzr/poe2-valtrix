@@ -7,6 +7,8 @@ use super::{Dt, EN};
 pub static DT: Dt = Dt {
     title: "Übersicht",
     demo_chip: "Demodaten",
+    league_since_fmt: "seit {}",
+    league_since_tip: "Übersicht und Handelsverlauf zählen nur, was seit dem Start der aktuellen Liga passiert ist (die Liga stellst du in den Preischeck-Einstellungen ein).",
 
     // Log status pill.
     log_live: "Spiel-Log verbunden",

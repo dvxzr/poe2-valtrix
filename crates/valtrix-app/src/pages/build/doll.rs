@@ -33,6 +33,7 @@ const TABS_H: f32 = 0.6;
 const CAPTION: f32 = 0.42;
 
 /// `trade`: items open their trade search when clicked (`None` = not clickable).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn doll_card(
     ui: &mut Ui,
     t: &Tr,
@@ -41,6 +42,7 @@ pub(super) fn doll_card(
     ch: &Character,
     weapon_set: &mut u8,
     trade: Option<&TradeCtx>,
+    pair: Option<Pair>,
 ) {
     if !matches!(*weapon_set, 1 | 2) {
         *weapon_set = 1;
@@ -50,6 +52,7 @@ pub(super) fn doll_card(
     };
     card(ui, |ui| {
         ui.set_width(ui.available_width());
+        let top = ui.cursor().top();
         ui.horizontal(|ui| {
             caption(ui, t.build_equipment);
             let n = ch.equipment.len() + ch.flasks.len() + ch.jewels.len();
@@ -144,6 +147,7 @@ pub(super) fn doll_card(
                 }
             }
         }
+        pad_to_pair(ui, pair, top);
     });
 }
 
@@ -252,13 +256,14 @@ fn slot_view(
         }
         if let Some(item) = item {
             let font = semibold(if wide { 11.0 } else { 10.0 });
+            let title = crate::game_text::item_line(item.title());
             if wide {
-                let g = truncated(ui, item.title(), font, color, rect.width() - 12.0);
+                let g = truncated(ui, &title, font, color, rect.width() - 12.0);
                 let pos = pos2(rect.center().x - g.size().x / 2.0, rect.bottom() - 6.0 - g.size().y);
                 ui.painter().galley(pos, g, color);
             } else {
                 let w = rect.width() + 6.0;
-                let g = truncated(ui, item.title(), font, color, w);
+                let g = truncated(ui, &title, font, color, w);
                 let pos = pos2(rect.center().x - g.size().x / 2.0, rect.bottom() + 3.0);
                 ui.painter().galley(pos, g, color);
             }

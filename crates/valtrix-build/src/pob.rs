@@ -401,6 +401,8 @@ pub fn parse_xml(xml: &str) -> Result<Character, PobError> {
                 main_skill: i + 1 == main_group,
                 calc: None,
                 weapon_sets: weapon_sets(g),
+                pob_index: i + 1,
+                engine: None,
             };
             if group.main_skill {
                 let pos = |k: &str| st(k).filter(|v| *v > 0.0);
@@ -481,6 +483,7 @@ pub fn parse_xml(xml: &str) -> Result<Character, PobError> {
             all: all_stats,
         },
         weapon_set,
+        pob_xml: Some(xml.into()),
     })
 }
 

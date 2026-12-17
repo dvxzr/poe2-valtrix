@@ -378,6 +378,9 @@ pub struct PriceCheckConfig {
     pub core_stat_pct: f64,
     pub max_listing_age_days: u32,
     pub display_currency: DisplayCurrency,
+    /// When the trade API's limit is used up, open the check's search on the trade
+    /// site in the browser (it takes focus from the game, so off by default).
+    pub open_trade_when_limited: bool,
 }
 
 impl Default for PriceCheckConfig {
@@ -392,6 +395,7 @@ impl Default for PriceCheckConfig {
             core_stat_pct: 0.95,
             max_listing_age_days: 14,
             display_currency: DisplayCurrency::Auto,
+            open_trade_when_limited: false,
         }
     }
 }
@@ -426,6 +430,9 @@ pub struct BuildConfig {
     pub league: String,
     /// Path of Building builds folder chosen by the user; empty = Path of Building's own.
     pub pob_dir: String,
+    /// Keep the embedded Path of Building engine started (about 160 MB) instead of
+    /// starting it for each build (a few seconds each time).
+    pub keep_engine: bool,
 }
 
 /// Self-update from the project's GitHub Releases.

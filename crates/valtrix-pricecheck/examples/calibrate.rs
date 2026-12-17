@@ -176,6 +176,7 @@ impl MarketSource for LocalMarket {
             total: matched.len(),
             listings: matched.into_iter().take(q.limit).cloned().collect(),
             web_url: None,
+            more: None,
         })
     }
 }

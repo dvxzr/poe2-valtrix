@@ -2,6 +2,7 @@
 
 mod explain;
 mod filters;
+pub(crate) mod for_build;
 pub mod format;
 mod item_info;
 mod listings;
@@ -61,6 +62,7 @@ pub fn class_label(sh: &Shared, class: &str) -> String {
 /// Renders the whole card. Returns window-level actions for the overlay host.
 /// Card body (scrolls). The title bar is [`header`], drawn above the scroll area.
 pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
+    open_listings_on_new_check(ui, sh);
     if sh.config.overlay.style == valtrix_core::config::OverlayStyle::Compact {
         return show_compact(ui, sh, t);
     }
@@ -95,6 +97,13 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     action_row(ui, sh, t);
     ui.add_space(12.0);
 
+    // What the item gives the saved Path of Building build.
+    if let Some((xml, text)) = for_build::target(sh, &item) {
+        section(ui, "sec-build", t.fit_title, None, true, |ui| {
+            for_build::show(ui, sh, t, &xml, &text);
+        });
+    }
+
     let stat_count = sh.session.filters.as_ref().map_or(0, |f| f.stats.len());
     let enabled = sh.session.filters.as_ref().map_or(0, |f| f.enabled_stats().count());
     section(
@@ -109,16 +118,20 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     );
     if let Some(result) = sh.session.listings_view().cloned() {
         let partial = is_partial(sh);
+        let mut more = false;
         section(
             ui,
             "sec-listings",
             t.section_listings,
             Some(listings_badge(&result, partial)),
-            false,
+            true,
             |ui| {
-                listings::show(ui, sh, t, &result, false);
+                more = listings::show(ui, sh, t, &result, false);
             },
         );
+        if more {
+            sh.session.load_more();
+        }
         if !partial {
             section(ui, "sec-explain", t.section_explain, None, false, |ui| {
                 explain::show(ui, sh, t, &result);
@@ -127,6 +140,18 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
         }
     }
     actions
+}
+
+/// Every new check opens the listings (a section closed by hand stays closed only
+/// until the next check).
+fn open_listings_on_new_check(ui: &Ui, sh: &Shared) {
+    let generation = sh.session.generation();
+    let key = egui::Id::unique("card-listings-generation");
+    if ui.ctx().data(|d| d.get_temp::<u64>(key)) != Some(generation) {
+        ui.ctx().data_mut(|d| d.insert_temp(key, generation));
+        set_section_open(ui, "sec-listings", true);
+        set_section_open(ui, "sec-listings-compact", true);
+    }
 }
 
 /// True while the listings shown come from the running check (no estimate yet).
@@ -179,6 +204,7 @@ fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     action_row(ui, sh, t);
     if let Some(result) = sh.session.listings_view().cloned() {
         let partial = is_partial(sh);
+        let mut more = false;
         ui.add_space(6.0);
         section(
             ui,
@@ -187,9 +213,12 @@ fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
             Some(listings_badge(&result, partial)),
             true,
             |ui| {
-                listings::show(ui, sh, t, &result, true);
+                more = listings::show(ui, sh, t, &result, true);
             },
         );
+        if more {
+            sh.session.load_more();
+        }
         if !partial {
             footer(ui, t, &result);
         }
@@ -277,8 +306,9 @@ pub fn header(ui: &mut Ui, sh: &mut Shared, t: &Tr, actions: &mut Vec<CardAction
             ui.spacing_mut().item_spacing.y = 2.0;
             match item {
                 Some(i) => {
-                    ui.label(sb(i.display_name(), 18.0).color(rarity));
-                    if let Some(base) = i.base_type.as_deref().filter(|b| Some(*b) != i.name.as_deref()) {
+                    let (title, base) = crate::game_text::item_title(i);
+                    ui.label(sb(title, 18.0).color(rarity));
+                    if let Some(base) = base {
                         ui.label(RichText::new(base).size(12.5).color(skin().text_dim));
                     }
                 }
@@ -491,6 +521,14 @@ fn action_row(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
                 sh.session.search();
             }
         });
+        let wider = sh.session.wider_searches();
+        if wider > 0
+            && ghost_button(ui, t.btn_widen)
+                .on_hover_text(fmt1(t.widen_tip_fmt, wider))
+                .clicked()
+        {
+            sh.session.widen();
+        }
         if sh.session.filters_modified() && ghost_button(ui, t.btn_reset_filters).clicked() {
             sh.session.reset_filters();
             sh.roll_multiplier = 1.0;
@@ -532,17 +570,26 @@ fn footer(ui: &mut Ui, t: &Tr, r: &ValuationResult) {
 
 /// Localized reason of a failed check.
 fn fail_text(t: &Tr, sh: &Shared) -> String {
-    use valtrix_pricecheck::market::MarketError as E;
-    match &sh.session.last_error {
-        Some(E::RateLimited { retry_after_secs }) => fmt1(t.err_rate_limited_fmt, retry_after_secs),
-        Some(E::Blocked(_)) => t.err_blocked.to_owned(),
-        Some(E::Maintenance) => t.err_maintenance.to_owned(),
-        Some(E::NoRates) => t.err_no_rates.to_owned(),
-        Some(E::Network(m)) => fmt1(t.err_network_fmt, m),
-        Some(E::BadResponse(m)) => fmt1(t.err_bad_response_fmt, m),
-        _ => match &sh.session.phase {
+    sh.session
+        .last_error
+        .as_ref()
+        .and_then(|e| error_text(t, e))
+        .unwrap_or_else(|| match &sh.session.phase {
             Phase::Failed(m) => m.clone(),
             _ => String::new(),
-        },
-    }
+        })
+}
+
+/// Localized market error (None for the ones without a translation).
+pub(crate) fn error_text(t: &Tr, e: &valtrix_pricecheck::market::MarketError) -> Option<String> {
+    use valtrix_pricecheck::market::MarketError as E;
+    Some(match e {
+        E::RateLimited { retry_after_secs } => fmt1(t.err_rate_limited_fmt, retry_after_secs),
+        E::Blocked(_) => t.err_blocked.to_owned(),
+        E::Maintenance => t.err_maintenance.to_owned(),
+        E::NoRates => t.err_no_rates.to_owned(),
+        E::Network(m) => fmt1(t.err_network_fmt, m),
+        E::BadResponse(m) => fmt1(t.err_bad_response_fmt, m),
+        _ => return None,
+    })
 }

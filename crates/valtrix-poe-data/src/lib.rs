@@ -4,8 +4,10 @@
 //! recognise is kept (as unknown mods or description lines) and reported through
 //! [`ParseWarning`]s so the UI can show the user that recognition was partial.
 
+pub mod client_lang;
 pub mod item;
 pub mod item_stats;
+pub mod l10n;
 pub mod modline;
 pub mod parser;
 pub mod trade_data;

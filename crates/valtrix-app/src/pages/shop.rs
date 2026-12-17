@@ -42,6 +42,8 @@ pub struct ShopPage {
     /// Newest first.
     entries: Vec<TradeEntry>,
     revision: u64,
+    /// The league `entries` were filtered for.
+    entries_league: String,
     tab: Tab,
     view: history::View,
     active: Option<bool>,
@@ -64,6 +66,7 @@ impl ShopPage {
             rates: Rates::default(),
             entries: Vec::new(),
             revision: 0,
+            entries_league: String::new(),
             tab: Tab::History,
             view: history::View::default(),
             active: None,
@@ -154,9 +157,15 @@ impl ShopPage {
         let s = st(lang);
         let status = self.svc.status();
         let rev = self.svc.revision();
-        if rev != self.revision {
+        if rev != self.revision || self.entries_league != cfg.price_check.league {
             self.revision = rev;
+            self.entries_league = cfg.price_check.league.clone();
             self.entries = self.svc.entries();
+            if !self.demo {
+                // The current league's trades only.
+                let since = crate::league::since(cfg);
+                self.entries.retain(|e| crate::league::has_trade(cfg, since, e));
+            }
             self.entries.reverse();
         }
         let league = resolve_league(&cfg.price_check.league).to_owned();

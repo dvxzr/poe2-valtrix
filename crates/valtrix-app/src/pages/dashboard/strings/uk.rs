@@ -7,6 +7,8 @@ use super::{Dt, EN};
 pub static DT: Dt = Dt {
     title: "Зведення",
     demo_chip: "демодані",
+    league_since_fmt: "з {}",
+    league_since_tip: "Зведення та історія торгівлі рахують лише те, що було з початку поточної ліги (лігу вибирають у налаштуваннях прайс-чекера).",
 
     // Log status pill.
     log_live: "Журнал гри підключено",

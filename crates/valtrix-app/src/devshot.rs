@@ -110,7 +110,7 @@ impl DevShot {
                 );
             }
         }
-        if self.saved.load(Ordering::SeqCst) >= 2 || t > 9.0 {
+        if self.saved.load(Ordering::SeqCst) >= 2 || t > shot_at + 5.5 {
             ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
         }
         check

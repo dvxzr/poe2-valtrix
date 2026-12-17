@@ -112,7 +112,8 @@ impl DashboardPage {
     pub fn tick(&mut self, cfg: &AppConfig, history: &[HistoryEntry]) {
         if self.demo.is_none() {
             let log = &cfg.general.client_log;
-            self.watcher.configure(log.enabled, &log.path);
+            self.watcher
+                .configure(log.enabled, &log.path, crate::league::since(cfg));
         }
         self.checks.record(history);
     }
@@ -216,7 +217,11 @@ impl DashboardPage {
             }
         };
         if self.demo.is_none() && self.trades.0 != shell.shop.revision() {
-            self.trades = (shell.shop.revision(), shell.shop.entries());
+            // The current league's trades only.
+            let since = crate::league::since(cfg);
+            let mut entries = shell.shop.entries();
+            entries.retain(|e| crate::league::has_trade(cfg, since, e));
+            self.trades = (shell.shop.revision(), entries);
         }
         let trades: &[TradeEntry] = match &self.demo {
             Some(demo) => &demo.trades,
@@ -358,7 +363,23 @@ impl DashboardPage {
         let p = now.parts();
         let wd = d.weekday(weekday(now.day()));
         let league_name = crate::i18n::league_name(league, t.data);
-        ui.label(RichText::new(format!("{league_name}  ·  {wd}, {}", d.date(p.day, p.month))).color(skin().text_dim));
+        let since = if self.demo.is_some() {
+            None
+        } else {
+            crate::league::since(cfg)
+        };
+        let league_line = match since {
+            Some(s) => {
+                let sp = s.parts();
+                format!("{league_name} ({})", fmt1(d.league_since_fmt, d.date(sp.day, sp.month)))
+            }
+            None => league_name,
+        };
+        let resp = ui
+            .label(RichText::new(format!("{league_line}  ·  {wd}, {}", d.date(p.day, p.month))).color(skin().text_dim));
+        if since.is_some() {
+            resp.on_hover_text(d.league_since_tip);
+        }
     }
 
     fn kpi(&self, ui: &mut Ui, d: &Dt, i: usize, a: &Activity, now: LogTime) {
@@ -441,7 +462,18 @@ impl DashboardPage {
             action = Some(Action::Open(Page::PriceCheck));
         }
         let today = now.day();
-        let checks = &self.checks.checks;
+        // The current league's checks only (the demo data has no league).
+        let since = if self.demo.is_some() {
+            None
+        } else {
+            crate::league::since(cfg)
+        };
+        let checks: Vec<&Check> = self
+            .checks
+            .checks
+            .iter()
+            .filter(|c| since.is_none_or(|s| c.time >= s))
+            .collect();
         let per_day: Vec<f32> = (0..7)
             .map(|k| checks.iter().filter(|c| c.time.day() == today - 6 + k).count() as f32)
             .collect();
@@ -504,8 +536,12 @@ impl DashboardPage {
                     let (a, cur) = price_parts(rates, ex, forced);
                     money(ui, &a, cur, 12.5, accent_hi(), None);
                     ui.add(
-                        egui::Label::new(RichText::new(&c.name).size(11.5).color(rarity_color(c.rarity.as_ref())))
-                            .truncate(),
+                        egui::Label::new(
+                            RichText::new(crate::game_text::name(&c.name))
+                                .size(11.5)
+                                .color(rarity_color(c.rarity.as_ref())),
+                        )
+                        .truncate(),
                     );
                 });
             });
@@ -1375,7 +1411,7 @@ fn market_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, data: Option<&Overview>, lo
         );
         charts::sparkline(p, spark, &item.sparkline, col.gamma_multiply(0.8));
         let mut job = egui::text::LayoutJob::single_section(
-            item.name.clone(),
+            crate::game_text::name(&item.name).to_owned(),
             egui::TextFormat::simple(FontId::proportional(12.5), skin().text_dim),
         );
         job.wrap = egui::text::TextWrapping::truncate_at_width((spark.left() - 10.0 - (r.left() + 16.0)).max(20.0));
@@ -1386,7 +1422,7 @@ fn market_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, data: Option<&Overview>, lo
             skin().text_dim,
         );
         smooth_tooltip(ui, &resp, 260.0, |ui| {
-            ui.label(sb(&item.name, 13.5));
+            ui.label(sb(crate::game_text::name(&item.name), 13.5));
             for c in [Currency::Divine, Currency::Exalted] {
                 let v = match c {
                     Currency::Divine => item.value_div,
@@ -1577,7 +1613,7 @@ fn build_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, build: Option<&Character>) -
             .get(gi)
             .and_then(|g| g.gems.iter().find(|g| !g.support))
             .map(|g| g.name.clone());
-        let name = skill.unwrap_or_else(|| dps.name.clone());
+        let name = crate::game_text::gem(&skill.unwrap_or_else(|| dps.name.clone())).to_owned();
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
         let p = ui.painter();
         p.rect_filled(r, CornerRadius::same(R_MD), skin().bg3.gamma_multiply(0.75));
@@ -1663,7 +1699,7 @@ fn check_row(ui: &mut Ui, c: &Check, rates: &Rates, forced: Option<Currency>, no
     let p = ui.painter();
     p.circle_filled(pos2(r.left() + 4.0, r.center().y), 3.0, color);
     let mut job = egui::text::LayoutJob::single_section(
-        c.name.clone(),
+        crate::game_text::name(&c.name).to_owned(),
         egui::TextFormat::simple(FontId::proportional(12.5), color),
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width((name_right - (r.left() + 14.0)).max(20.0));

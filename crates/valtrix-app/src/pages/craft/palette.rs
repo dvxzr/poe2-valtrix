@@ -12,6 +12,7 @@ use valtrix_craft::{Action, CurrencyKind, Rarity, Simulator, rules};
 use valtrix_pricecheck::currency::Currency;
 
 use super::strings::{Ct, essence_short, kind_short, tag_label};
+use crate::game_text as gt;
 use crate::i18n::{fmt1, fmt2};
 use crate::theme::*;
 use crate::widgets::*;
@@ -452,10 +453,16 @@ fn kind_desc(s: &Ct, kind: CurrencyKind) -> &'static str {
     }
 }
 
-/// Family label: the best tier's text shape (`+# to maximum Life`), lines joined.
+/// Family label: the best tier's text shape (`+# to maximum Life`), lines joined, in
+/// the game language.
 pub fn family_label(f: &valtrix_craft::pool::Family) -> String {
     let def = data().m(f.mods[0]);
-    let text = def.templates.join(" / ");
+    let text = def
+        .templates
+        .iter()
+        .map(|t| gt::stat(t))
+        .collect::<Vec<_>>()
+        .join(" / ");
     if text.is_empty() { def.family.clone() } else { text }
 }
 
@@ -470,7 +477,7 @@ fn action_tooltip(
 ) {
     smooth_tooltip(ui, resp, 330.0, |ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
-        ui.label(sb(a.name(), 14.0).color(skin().text));
+        ui.label(sb(gt::name(a.name()), 14.0).color(skin().text));
         match a {
             Action::Currency(i) => {
                 let c = &rules().currencies[i];
@@ -551,7 +558,11 @@ fn preview_body(ui: &mut Ui, s: &Ct, lang: Language, a: Action, pv: &Preview) {
         odds_bars(ui, s, lang, o);
     }
     if !pv.omens_used.is_empty() {
-        let names: Vec<&str> = pv.omens_used.iter().map(|&o| rules().omens[o].name.as_str()).collect();
+        let names: Vec<&str> = pv
+            .omens_used
+            .iter()
+            .map(|&o| gt::name(&rules().omens[o].name))
+            .collect();
         ui.label(
             RichText::new(fmt1(s.omens_used_fmt, names.join(", ")))
                 .size(11.5)
@@ -637,7 +648,7 @@ fn omen_tooltip(ui: &Ui, s: &Ct, i: usize, active: bool, resp: &egui::Response) 
     let o = &rules().omens[i];
     smooth_tooltip(ui, resp, 300.0, |ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
-        ui.label(sb(&o.name, 14.0).color(skin().text));
+        ui.label(sb(gt::name(&o.name), 14.0).color(skin().text));
         ui.label(RichText::new(omen_desc(s, o)).size(12.0).color(skin().text_dim));
         ui.label(
             RichText::new(if active { s.omen_active } else { s.omen_inactive })
@@ -658,7 +669,7 @@ fn omen_desc(s: &Ct, o: &valtrix_craft::OmenDef) -> String {
             .currencies
             .iter()
             .find(|c| c.tier == CurrencyTier::Orb && format!("{:?}", c.kind).eq_ignore_ascii_case(kind))
-            .map_or(kind, |c| c.name.as_str()),
+            .map_or(kind, |c| gt::name(&c.name)),
         None => "",
     };
     let f = match o.effect {
