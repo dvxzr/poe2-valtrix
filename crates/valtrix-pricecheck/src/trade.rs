@@ -28,6 +28,9 @@ const API: &str = "https://www.pathofexile.com/api/trade2";
 const SITE: &str = "https://www.pathofexile.com/trade2/search/poe2";
 /// The fetch endpoint takes at most this many ids per request.
 const FETCH_CHUNK: usize = 10;
+/// Gap between two trade requests (random in this range), even when the rules allow more.
+const MIN_GAP: Duration = Duration::from_millis(350);
+const MAX_GAP: Duration = Duration::from_millis(700);
 /// Same search again within this time → no new requests.
 const CACHE_TTL: Duration = Duration::from_secs(180);
 /// Longer waits are reported to the user instead of silently blocking a check.
@@ -45,6 +48,9 @@ pub struct TradeMarket {
     rates: RatesProvider,
     cache: Mutex<HashMap<String, (Instant, SearchResponse)>>,
     max_wait: Duration,
+    /// Held for a whole request: one request in flight at a time, so every request sees
+    /// the rate-limit state from the previous response.
+    in_flight: Mutex<()>,
 }
 
 impl TradeMarket {
@@ -62,7 +68,10 @@ impl TradeMarket {
             rates,
             cache: Mutex::new(HashMap::new()),
             max_wait: MAX_LIMIT_WAIT,
+            in_flight: Mutex::new(()),
         }
+        // A small random gap before every request on top of GGG's rules: no bursts.
+        .with_random_spacing(MIN_GAP, MAX_GAP)
     }
 
     /// Batch tools: space requests further apart than GGG's rules require.
@@ -126,6 +135,7 @@ impl TradeMarket {
         body: Option<&str>,
         cancel: &AtomicBool,
     ) -> Result<String, MarketError> {
+        let _one_at_a_time = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
         self.limiter.acquire(endpoint, cancel, self.max_wait)?;
         let sent = match body {
             Some(b) => self
@@ -234,30 +244,12 @@ impl MarketSource for TradeMarket {
 
         let map = StatMap::new(q);
         let now = unix_now();
-        // Fetch chunks in parallel (the limiter is shared); results keep search order.
-        let chunks: Vec<Result<Vec<Listing>, MarketError>> = std::thread::scope(|sc| {
-            let handles: Vec<_> = ids
-                .chunks(FETCH_CHUNK)
-                .map(|chunk| {
-                    let url = format!("{API}/fetch/{}?query={}", chunk.join(","), encode(&id));
-                    let map = &map;
-                    sc.spawn(move || {
-                        let text = self.request(Endpoint::Fetch, &url, None, cancel)?;
-                        parse_fetch(&text, map, now)
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|h| {
-                    h.join()
-                        .unwrap_or_else(|_| Err(MarketError::BadResponse("fetch thread panicked".into())))
-                })
-                .collect()
-        });
+        // Chunks one by one: never several requests at once (see `request`).
         let mut listings = Vec::new();
-        for chunk in chunks {
-            listings.extend(chunk?);
+        for chunk in ids.chunks(FETCH_CHUNK) {
+            let url = format!("{API}/fetch/{}?query={}", chunk.join(","), encode(&id));
+            let text = self.request(Endpoint::Fetch, &url, None, cancel)?;
+            listings.extend(parse_fetch(&text, &map, now)?);
         }
         let resp = SearchResponse {
             total,

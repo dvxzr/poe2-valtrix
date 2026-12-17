@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1]
+
+### Fixed
+
+- **Price Checker**: a few quick price checks in a row could trigger a 10-minute
+  block from the trade site. Requests no longer go out in parallel bursts: one
+  request at a time with a short random gap, and the wider search steps are skipped
+  once there are enough close matches (usually 1 search + 2 fetches per check).
+
 ## [0.1.0]
 
 First public release: a Windows desktop companion for Path of Exile 2 that stays within

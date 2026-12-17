@@ -398,35 +398,22 @@ pub fn run_valuation(
     let mut total_found = 0;
     let mut web_url = None;
 
-    // All ladder steps are searched at once (each on its own thread): the request count
-    // is the same as running them one by one, but the user waits for one round trip
-    // instead of three. The rate limiter is shared and thread-safe.
-    let queries: Vec<SearchQuery> = planned
-        .iter()
-        .map(|step| to_query(filters, step, cfg.listings_per_step))
-        .collect();
+    // Ladder steps run one after another, and later (wider) steps are skipped once
+    // there are enough close analogs. Never in parallel: GGG's edge protection answers
+    // bursts of simultaneous requests with a 10-minute block (seen in December 2026).
     for (index, step) in planned.iter().enumerate() {
-        progress(Progress::StepStarted { index, kind: step.kind });
-    }
-    let responses: Vec<Result<SearchResponse, MarketError>> = std::thread::scope(|sc| {
-        let handles: Vec<_> = queries
-            .iter()
-            .map(|q| sc.spawn(move || source.search(q, cancel)))
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| {
-                h.join()
-                    .unwrap_or_else(|_| Err(MarketError::BadResponse("search thread panicked".into())))
-            })
-            .collect()
-    });
-
-    for ((index, step), resp) in planned.iter().enumerate().zip(responses) {
         if cancel.load(Ordering::Relaxed) {
             return Err(MarketError::Cancelled);
         }
-        let resp = resp?;
+        let close_before = scored
+            .iter()
+            .filter(|s| s.similarity.score >= th.close_similarity)
+            .count();
+        if index > 0 && close_before >= th.high_min_close + 2 {
+            break;
+        }
+        progress(Progress::StepStarted { index, kind: step.kind });
+        let resp = source.search(&to_query(filters, step, cfg.listings_per_step), cancel)?;
         progress(Progress::StepFinished {
             index,
             total: resp.total,
