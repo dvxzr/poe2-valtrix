@@ -1,4 +1,4 @@
-﻿<div align="center">
+<div align="center">
 
 # Valtrix
 
@@ -10,7 +10,7 @@ crafting simulator · trade history · play statistics
 [![CI](https://github.com/dvxzr/poe2-valtrix/actions/workflows/ci.yml/badge.svg)](https://github.com/dvxzr/poe2-valtrix/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/dvxzr/poe2-valtrix?sort=semver)](https://github.com/dvxzr/poe2-valtrix/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![VirusTotal](https://img.shields.io/badge/VirusTotal-scanned-blue?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/e77e0747f95329d1e74d64a842a7dc5794f62dbd813ab1f4aaaa3f1894dd9f6b)
+[![VirusTotal](https://img.shields.io/badge/VirusTotal-0%2F69-=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/8e45a908e084216bb1b53c0bf1e4885b6060cfda8cbd7825eace7038991340c9)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4)
 ![Rust](https://img.shields.io/badge/rust-1.95%2B-orange)
 
