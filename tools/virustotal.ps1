@@ -107,7 +107,7 @@ $work = Join-Path $env:RUNNER_TEMP "readme"
 git clone --quiet --depth 1 --branch $branch "https://x-access-token:$($env:GH_TOKEN)@github.com/$Repo.git" $work
 $readme = Join-Path $work "README.md"
 $text = [IO.File]::ReadAllText($readme)
-$badge = "[![VirusTotal](https://img.shields.io/badge/VirusTotal-$label-$color?logo=virustotal&logoColor=white)]($exeLink)"
+$badge = "[![VirusTotal](https://img.shields.io/badge/VirusTotal-${label}-${color}?logo=virustotal&logoColor=white)]($exeLink)"
 $new = [regex]::Replace($text, '\[!\[VirusTotal\]\([^)]*\)\]\([^)]*\)', $badge.Replace('$', '$$'))
 if ($new -eq $text) { Write-Host "README badge unchanged"; return }
 [IO.File]::WriteAllText($readme, $new)
