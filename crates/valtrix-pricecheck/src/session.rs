@@ -58,6 +58,9 @@ pub struct PriceCheckSession {
     /// Filters used for the currently displayed result.
     pub result_filters: Option<SearchFilters>,
     pub result: Option<ValuationResult>,
+    /// Listings found so far by the running check (no estimate yet): shown while the
+    /// remaining ladder steps run.
+    pub partial: Option<ValuationResult>,
     pub result_time: Option<SystemTime>,
     pub phase: Phase,
     /// The error behind `Phase::Failed`, for localized messages.
@@ -86,6 +89,7 @@ impl Default for PriceCheckSession {
             filters: None,
             result_filters: None,
             result: None,
+            partial: None,
             result_time: None,
             phase: Phase::Idle,
             last_error: None,
@@ -149,6 +153,7 @@ impl PriceCheckSession {
             step: 0,
             kind: StepKind::Exact,
         };
+        self.partial = None;
 
         let spawned = std::thread::Builder::new().name("valuation".into()).spawn(move || {
             let notify = |msg: WorkerMsg| {
@@ -181,6 +186,15 @@ impl PriceCheckSession {
         self.filters != self.original_filters
     }
 
+    /// The listings to show: the running check's partial ones while it searches,
+    /// otherwise the last result's.
+    pub fn listings_view(&self) -> Option<&ValuationResult> {
+        match (&self.phase, &self.partial) {
+            (Phase::Searching { .. }, Some(p)) => Some(p),
+            _ => self.result.as_ref(),
+        }
+    }
+
     pub fn is_demo(&self) -> bool {
         self.source.as_ref().is_some_and(|s| s.is_demo())
     }
@@ -205,8 +219,14 @@ impl PriceCheckSession {
                 WorkerMsg::Progress(g, Progress::StepStarted { index, kind }) if g == self.generation => {
                     self.phase = Phase::Searching { step: index, kind };
                 }
+                WorkerMsg::Progress(g, Progress::Partial(mut r)) if g == self.generation => {
+                    // The price comes with the final result; the partial one only lists.
+                    r.estimate = None;
+                    self.partial = Some(*r);
+                }
                 WorkerMsg::Done(g, res) if g == self.generation => match *res {
                     Ok(r) => {
+                        self.partial = None;
                         self.result = Some(r);
                         self.result_filters = self.filters.clone();
                         self.result_time = Some(SystemTime::now());
@@ -214,6 +234,7 @@ impl PriceCheckSession {
                     }
                     Err(MarketError::Cancelled) => {}
                     Err(e) => {
+                        self.partial = None;
                         tracing::warn!("price check failed: {e}");
                         self.phase = Phase::Failed(e.to_string());
                         self.last_error = Some(e);

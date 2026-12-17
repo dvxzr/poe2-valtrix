@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2]
+
+### Added
+
+- **Crafting**: the undo / redo shortcuts can be changed. Click a shortcut in the
+  History card and press the new keys; right-click goes back to the default.
+
+### Changed
+
+- **Price Checker**: the listings appear as soon as the first search returns; the
+  estimate follows once the wider searches are done. Those searches now wait a
+  moment before going out, which keeps the request rate lower.
+
+### Removed
+
+- **Price Checker**: the "Example items" list. The page now shows only the session's
+  check history.
+
+### Fixed
+
+- **Updates**: when GitHub's limit for anonymous API requests is reached, the update
+  check falls back to the releases page instead of failing.
+
 ## [0.1.1]
 
 ### Fixed
@@ -52,5 +75,7 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/dvxzr/poe2-valtrix/releases/tag/v0.1.0

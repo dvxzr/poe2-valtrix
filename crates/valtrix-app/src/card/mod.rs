@@ -107,17 +107,59 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
             filters::show(ui, sh, t, &item);
         },
     );
-    if let Some(result) = sh.session.result.clone() {
-        let badge = format!("{} / {}", result.analogs_used, result.listings.len());
-        section(ui, "sec-listings", t.section_listings, Some(badge), false, |ui| {
-            listings::show(ui, sh, t, &result, false);
-        });
-        section(ui, "sec-explain", t.section_explain, None, false, |ui| {
-            explain::show(ui, sh, t, &result);
-        });
-        footer(ui, t, &result);
+    if let Some(result) = sh.session.listings_view().cloned() {
+        let partial = is_partial(sh);
+        section(
+            ui,
+            "sec-listings",
+            t.section_listings,
+            Some(listings_badge(&result, partial)),
+            false,
+            |ui| {
+                listings::show(ui, sh, t, &result, false);
+            },
+        );
+        if !partial {
+            section(ui, "sec-explain", t.section_explain, None, false, |ui| {
+                explain::show(ui, sh, t, &result);
+            });
+            footer(ui, t, &result);
+        }
     }
     actions
+}
+
+/// True while the listings shown come from the running check (no estimate yet).
+fn is_partial(sh: &Shared) -> bool {
+    matches!(sh.session.phase, Phase::Searching { .. }) && sh.session.partial.is_some()
+}
+
+/// "used / listed", or just the count while the check is still running.
+fn listings_badge(r: &ValuationResult, partial: bool) -> String {
+    if partial {
+        r.listings.len().to_string()
+    } else {
+        format!("{} / {}", r.analogs_used, r.listings.len())
+    }
+}
+
+/// Spinner line of a running check: the ladder step, or how many listings are in.
+fn searching_line(ui: &mut Ui, sh: &Shared, t: &Tr, step: usize, kind: StepKind) {
+    ui.add(Spinner::new().size(14.0).color(crate::theme::accent()));
+    let text = match &sh.session.partial {
+        Some(p) => fmt1(t.pricing_fmt, p.listings.len()),
+        None => fmt2(
+            t.searching_fmt,
+            format!("{}/{}", step + 1, sh.session.config.max_steps),
+            step_text(t, kind),
+        ),
+    };
+    ui.label(RichText::new(text).size(12.5).color(skin().text_dim))
+        .on_hover_text(fmt2(
+            t.searching_fmt,
+            format!("{}/{}", step + 1, sh.session.config.max_steps),
+            step_text(t, kind),
+        ));
 }
 
 /// Minimal layout (Exiled Exchange-like): one price line, filters, short listings table.
@@ -135,20 +177,22 @@ fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     filters::show(ui, sh, t, &item);
     ui.add_space(8.0);
     action_row(ui, sh, t);
-    if let Some(result) = sh.session.result.clone() {
+    if let Some(result) = sh.session.listings_view().cloned() {
+        let partial = is_partial(sh);
         ui.add_space(6.0);
-        let badge = format!("{} / {}", result.analogs_used, result.listings.len());
         section(
             ui,
             "sec-listings-compact",
             t.section_listings,
-            Some(badge),
+            Some(listings_badge(&result, partial)),
             true,
             |ui| {
                 listings::show(ui, sh, t, &result, true);
             },
         );
-        footer(ui, t, &result);
+        if !partial {
+            footer(ui, t, &result);
+        }
     }
     Vec::new()
 }
@@ -181,16 +225,8 @@ fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
     let ui = &mut child;
     match (&sh.session.phase, sh.session.result.clone()) {
         (Phase::Searching { step, kind }, _) => {
-            ui.add(Spinner::new().size(14.0).color(crate::theme::accent()));
-            ui.label(
-                RichText::new(fmt2(
-                    t.searching_fmt,
-                    format!("{}/{}", step + 1, sh.session.config.max_steps),
-                    step_text(t, *kind),
-                ))
-                .size(12.5)
-                .color(skin().text_dim),
-            );
+            let (step, kind) = (*step, *kind);
+            searching_line(ui, sh, t, step, kind);
         }
         (Phase::Unsupported, _) => {
             ui.label(RichText::new(t.unsupported_title).color(skin().text_dim));
@@ -342,19 +378,8 @@ fn hero(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
         ui.set_width(ui.available_width());
         match &sh.session.phase {
             Phase::Searching { step, kind } => {
-                let total = sh.session.config.max_steps;
-                ui.horizontal(|ui| {
-                    ui.add(Spinner::new().size(14.0).color(crate::theme::accent()));
-                    ui.label(
-                        RichText::new(fmt2(
-                            t.searching_fmt,
-                            format!("{}/{}", step + 1, total),
-                            step_text(t, *kind),
-                        ))
-                        .size(12.5)
-                        .color(skin().text_dim),
-                    );
-                });
+                let (step, kind) = (*step, *kind);
+                ui.horizontal(|ui| searching_line(ui, sh, t, step, kind));
                 ui.add_space(10.0);
                 skeleton(ui, 150.0, 34.0);
                 ui.add_space(10.0);

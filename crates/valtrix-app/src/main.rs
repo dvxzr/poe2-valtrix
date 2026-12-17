@@ -8,6 +8,7 @@ mod devshot;
 mod i18n;
 mod icon;
 mod icons;
+mod keys;
 mod overlay;
 mod pages;
 mod shared;

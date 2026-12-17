@@ -13,7 +13,8 @@
 //! `VALTRIX_DEV_OPEN=1` (expand every overlay section), `VALTRIX_DEV_LANG=ru|en`,
 //! `VALTRIX_DEV_GLOW=<preset>` (amethyst, magenta, ember, venom, crimson, frost),
 //! `VALTRIX_DEV_PAGE=dashboard` with `VALTRIX_DEV_LOG=off` (dashboard without log reading),
-//! `VALTRIX_DEV_WIDTH=<px>` (hub window width).
+//! `VALTRIX_DEV_WIDTH=<px>` (hub window width), `VALTRIX_DEV_SHOT_AT=<secs>` (capture time, default 3.5;
+//! about 2 catches a check that shows its listings while the price is still coming).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -89,7 +90,11 @@ impl DevShot {
             self.checked = true;
             check = true;
         }
-        if !self.requested && t > 3.5 {
+        let shot_at = std::env::var("VALTRIX_DEV_SHOT_AT")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(3.5);
+        if !self.requested && t > shot_at {
             self.requested = true;
             for (id, name) in [(ViewportId::ROOT, "hub"), (overlay, "overlay")] {
                 let path = self.dir.join(format!("{name}.png"));

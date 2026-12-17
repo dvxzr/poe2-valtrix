@@ -3,8 +3,8 @@
 use egui::{Align, Align2, CornerRadius, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::app::ValtrixApp;
-use crate::card::{class_label, confidence_text, forced_currency, format};
-use crate::i18n::{currency_name, fmt1};
+use crate::card::{confidence_text, forced_currency, format};
+use crate::i18n::currency_name;
 use crate::shared::lock;
 use crate::theme::*;
 use crate::widgets::*;
@@ -91,58 +91,7 @@ impl ValtrixApp {
         });
         ui.add_space(20.0);
 
-        // Two equal columns with the same header structure (title + one-line hint),
-        // so their rows start at the same height.
-        let gap = 20.0;
-        let col_w = ((ui.available_width() - gap) / 2.0).floor();
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            ui.vertical(|ui| {
-                ui.set_width(col_w);
-                ui.spacing_mut().item_spacing.x = 8.0;
-                self.demo_items_column(ui);
-            });
-            ui.add_space(gap);
-            ui.vertical(|ui| {
-                ui.set_width(col_w);
-                ui.spacing_mut().item_spacing.x = 8.0;
-                self.history_column(ui);
-            });
-        });
-    }
-
-    fn demo_items_column(&mut self, ui: &mut Ui) {
-        let t = self.t();
-        let ctx = ui.ctx().clone();
-        column_header(ui, t.demo_items_title, t.demo_items_hint);
-        let mut clicked = None;
-        for (i, d) in self.demo_items.iter().enumerate() {
-            let it = &d.item;
-            let mut sub = Vec::new();
-            if let Some(b) = it.base_type.as_deref().filter(|b| Some(*b) != it.name.as_deref()) {
-                sub.push(b.to_owned());
-            }
-            if let Some(c) = &it.item_class {
-                sub.push(class_label(&lock(&self.shared), c));
-            }
-            if let Some(l) = it.item_level {
-                sub.push(fmt1(t.chip_ilvl_fmt, l));
-            }
-            let resp = list_row(
-                ui,
-                rarity_color(it.rarity.as_ref()),
-                it.display_name(),
-                &sub.join(" · "),
-                |_| {},
-            );
-            if resp.clicked() {
-                clicked = Some(i);
-            }
-        }
-        if let Some(i) = clicked {
-            let text = self.demo_items[i].text;
-            self.check_text(&ctx, text, None);
-        }
+        self.history_column(ui);
     }
 
     fn history_column(&mut self, ui: &mut Ui) {

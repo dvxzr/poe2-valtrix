@@ -1,7 +1,7 @@
 //! Settings page. Edits `self.cfg`; changes apply immediately and are saved
 //! to TOML after a short idle delay.
 
-use egui::{Key, RichText, Slider, Ui};
+use egui::{RichText, Slider, Ui};
 use valtrix_core::config::{
     AppearanceConfig, CopyMode, DisplayCurrency, GlowPreset, Language, NetworkMode, OverlayAnchor, OverlayStyle,
     ThemeId, to_hex,
@@ -432,41 +432,14 @@ impl ValtrixApp {
 
     /// Reads the next key combination pressed inside the hub window.
     fn capture_hotkey_input(&mut self, ui: &mut Ui) {
-        let combo = ui.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } => Some((*key, *modifiers)),
-                _ => None,
-            })
-        });
-        let Some((key, m)) = combo else {
-            return;
-        };
-        if key == Key::Escape {
-            self.capturing_hotkey = false;
-            return;
+        match crate::keys::record(ui) {
+            Some(crate::keys::Recorded::Cancel) => self.capturing_hotkey = false,
+            Some(crate::keys::Recorded::Combo(spec)) => {
+                self.capturing_hotkey = false;
+                self.apply_hotkey(&spec);
+            }
+            None => {}
         }
-        if !(m.ctrl || m.alt || m.shift) && !key.name().starts_with('F') {
-            return; // require a modifier for non-function keys
-        }
-        let mut parts = Vec::new();
-        if m.ctrl {
-            parts.push("Ctrl");
-        }
-        if m.alt {
-            parts.push("Alt");
-        }
-        if m.shift {
-            parts.push("Shift");
-        }
-        let name = key.name().to_owned();
-        let spec = format!("{}{}{}", parts.join("+"), if parts.is_empty() { "" } else { "+" }, name);
-        self.capturing_hotkey = false;
-        self.apply_hotkey(&spec);
     }
 }
 

@@ -144,6 +144,11 @@ pub trait MarketSource: Send + Sync {
         query: &SearchQuery,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<SearchResponse, MarketError>;
+    /// Extra wait before each ladder step after the first. The listings of the first
+    /// step are shown meanwhile, so a live source can afford to space its requests out.
+    fn step_pause(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
 }
 
 #[cfg(test)]

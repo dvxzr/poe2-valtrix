@@ -195,6 +195,11 @@ impl MarketSource for DemoMarket {
         true
     }
 
+    /// Mirrors the live source's pacing (listings first, price a moment later).
+    fn step_pause(&self) -> Duration {
+        self.latency * 2
+    }
+
     fn rates(&self) -> Result<Rates, MarketError> {
         Ok(self.rates)
     }

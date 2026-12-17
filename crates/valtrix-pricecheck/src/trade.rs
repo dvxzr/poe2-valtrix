@@ -31,6 +31,9 @@ const FETCH_CHUNK: usize = 10;
 /// Gap between two trade requests (random in this range), even when the rules allow more.
 const MIN_GAP: Duration = Duration::from_millis(350);
 const MAX_GAP: Duration = Duration::from_millis(700);
+/// Wait before each wider ladder step. The first step's listings are on screen by
+/// then, so the estimate can take a little longer and the request rate stays low.
+const STEP_PAUSE: Duration = Duration::from_millis(1500);
 /// Same search again within this time → no new requests.
 const CACHE_TTL: Duration = Duration::from_secs(180);
 /// Longer waits are reported to the user instead of silently blocking a check.
@@ -206,6 +209,10 @@ impl MarketSource for TradeMarket {
 
     fn is_demo(&self) -> bool {
         false
+    }
+
+    fn step_pause(&self) -> Duration {
+        STEP_PAUSE
     }
 
     fn rates(&self) -> Result<Rates, MarketError> {

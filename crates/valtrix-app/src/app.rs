@@ -15,7 +15,7 @@ use valtrix_platform::capture::{CaptureError, CaptureOutcome, CopyKeys, capture_
 use valtrix_platform::hotkey::HotkeyService;
 use valtrix_poe_data::ParseError;
 
-use crate::demo_items::{self, DemoItem};
+use crate::demo_items;
 use crate::i18n::{Tr, fmt1, tr};
 use crate::overlay::{self, overlay_id};
 use crate::shared::{Shared, SharedRef, lock};
@@ -58,7 +58,7 @@ pub struct ValtrixApp {
     pub(crate) league_custom: bool,
     /// Price Checker page shows its settings sub-tab instead of the overview.
     pub(crate) pc_settings: bool,
-    pub(crate) demo_items: Vec<DemoItem>,
+    pub(crate) demo_items: Vec<&'static str>,
     pub(crate) logs_text: Option<String>,
     pub(crate) toasts: Vec<Toast>,
     pub(crate) economy: crate::pages::economy::EconomyPage,
@@ -503,9 +503,8 @@ impl eframe::App for ValtrixApp {
                 }
             }
             if shot.tick(ctx, overlay_id())
-                && let Some(d) = self.demo_items.get(shot.item)
+                && let Some(&text) = self.demo_items.get(shot.item)
             {
-                let text = d.text;
                 self.check_text(ctx, text, Some((140, 120)));
             }
             self.devshot = Some(shot);
@@ -693,7 +692,11 @@ impl eframe::App for ValtrixApp {
                                 self.page = Page::Settings;
                             }
                         }
-                        Page::Craft => self.craft.show(ui, &self.cfg),
+                        Page::Craft => {
+                            if self.craft.show(ui, &mut self.cfg) {
+                                self.mark_config_changed();
+                            }
+                        }
                         Page::Shop => {
                             if self.shop.show(ui, &mut self.cfg) {
                                 self.mark_config_changed();

@@ -79,6 +79,10 @@ pub struct CraftPage {
     /// Developer screenshots: no network, fixture prices.
     offline: bool,
     dev_prices: Vec<Arc<Overview>>,
+    /// Undo / redo combinations (from the config) and the one being re-recorded.
+    keys: [String; 2],
+    recording: Option<history::Shortcut>,
+    key_action: Option<history::KeyAction>,
 }
 
 impl CraftPage {
@@ -99,6 +103,9 @@ impl CraftPage {
             db: database::DbState::new(),
             offline: false,
             dev_prices: Vec::new(),
+            keys: Default::default(),
+            recording: None,
+            key_action: None,
         }
     }
 
@@ -148,12 +155,26 @@ impl CraftPage {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, cfg: &AppConfig) {
+    /// Returns `true` when the config changed (undo / redo shortcuts).
+    pub fn show(&mut self, ui: &mut Ui, cfg: &mut AppConfig) -> bool {
         let lang = cfg.general.language;
         let t = tr(lang);
         let s = ct(lang);
         let league = resolve_league(&cfg.price_check.league).to_owned();
-        self.handle_keys(ui);
+        self.keys = [cfg.hotkeys.craft_undo.clone(), cfg.hotkeys.craft_redo.clone()];
+        let mut changed = false;
+        if let Some(which) = self.recording {
+            match crate::keys::record(ui) {
+                Some(crate::keys::Recorded::Cancel) => self.recording = None,
+                Some(crate::keys::Recorded::Combo(spec)) => {
+                    self.recording = None;
+                    changed |= set_shortcut(cfg, which, spec);
+                }
+                None => {}
+            }
+        } else {
+            self.handle_keys(ui);
+        }
 
         ui.label(sb(t.feat_crafting, 26.0));
         ui.label(RichText::new(s.page_subtitle).color(skin().text_dim));
@@ -190,6 +211,24 @@ impl CraftPage {
             .size(11.5)
             .color(skin().text_faint),
         );
+        match self.key_action.take() {
+            Some(history::KeyAction::Record(which)) => self.recording = Some(which),
+            Some(history::KeyAction::Reset(which)) => {
+                self.recording = None;
+                let d = valtrix_core::config::HotkeyConfig::default();
+                let spec = match which {
+                    history::Shortcut::Undo => d.craft_undo,
+                    history::Shortcut::Redo => d.craft_redo,
+                };
+                changed |= set_shortcut(cfg, which, spec);
+            }
+            None => {}
+        }
+        // Leaving the simulator tab stops recording.
+        if self.tab != Tab::Sim {
+            self.recording = None;
+        }
+        changed
     }
 
     // -----------------------------------------------------------------------
@@ -246,7 +285,10 @@ impl CraftPage {
 
     fn right(&mut self, ui: &mut Ui, s: &Ct, league: &str) {
         let (prices, loading) = self.prices(league);
-        history::history_card(ui, s, self.sim.as_mut());
+        let keys = [self.keys[0].as_str(), self.keys[1].as_str()];
+        if let Some(a) = history::history_card(ui, s, self.sim.as_mut(), keys, self.recording) {
+            self.key_action = Some(a);
+        }
         ui.add_space(12.0);
         history::cost_card(ui, s, self.sim.as_ref(), &prices, loading, league);
     }
@@ -411,7 +453,8 @@ impl CraftPage {
     // Input
     // -----------------------------------------------------------------------
 
-    /// Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z) outside text fields.
+    /// Undo / redo shortcuts (Ctrl+Z / Ctrl+Y by default, changeable in the history
+    /// card) outside text fields. With the default redo, Ctrl+Shift+Z works too.
     fn handle_keys(&mut self, ui: &Ui) {
         if self.tab != Tab::Sim || ui.ctx().memory(|m| m.focused().is_some()) {
             return;
@@ -419,12 +462,10 @@ impl CraftPage {
         let Some(sim) = self.sim.as_mut() else {
             return;
         };
-        let (undo, redo) = ui.input_mut(|i| {
-            let redo = i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z)
-                || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y);
-            let undo = i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z);
-            (undo, redo)
-        });
+        let [undo_key, redo_key] = &self.keys;
+        let undo = crate::keys::pressed(ui, undo_key);
+        let redo = crate::keys::pressed(ui, redo_key)
+            || (redo_key.eq_ignore_ascii_case("Ctrl+Y") && crate::keys::pressed(ui, "Ctrl+Shift+Z"));
         if undo {
             sim.undo();
         }
@@ -500,4 +541,17 @@ pub(crate) fn fixed_columns(ui: &mut Ui, widths: &[f32], gap: f32, mut add: impl
         x += w + gap;
     }
     ui.advance_cursor_after_rect(Rect::from_min_max(top, pos2(x - gap, bottom)));
+}
+
+/// Stores a recorded undo / redo combination. Returns `true` when it changed.
+fn set_shortcut(cfg: &mut AppConfig, which: history::Shortcut, spec: String) -> bool {
+    let slot = match which {
+        history::Shortcut::Undo => &mut cfg.hotkeys.craft_undo,
+        history::Shortcut::Redo => &mut cfg.hotkeys.craft_redo,
+    };
+    if *slot == spec {
+        return false;
+    }
+    *slot = spec;
+    true
 }

@@ -221,7 +221,9 @@ strings! {
     new_seed: "Новый сид", "New seed";
     seed_fmt: "сид {}", "seed {}";
     seed_tip: "Один сид и одни и те же действия дают один и тот же результат.", "The same seed and the same actions give the same result.";
-    shortcuts: "Ctrl+Z / Ctrl+Y", "Ctrl+Z / Ctrl+Y";
+    key_undo_tip: "Отменить. Нажмите, чтобы задать другое сочетание; правый клик — по умолчанию.", "Undo. Click to set another shortcut; right-click for the default.";
+    key_redo_tip: "Вернуть. Нажмите, чтобы задать другое сочетание; правый клик — по умолчанию.", "Redo. Click to set another shortcut; right-click for the default.";
+    key_press: "нажмите сочетание… (Esc — отмена)", "press the keys… (Esc cancels)";
     hist_start: "Начало", "Start";
     ev_rarity_fmt: "Теперь {}", "Now {}";
     ev_rerolled_fmt: "значения переброшены: {}", "{} values rerolled";

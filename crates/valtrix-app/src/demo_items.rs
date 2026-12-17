@@ -1,7 +1,7 @@
-//! Real PoE 2 item texts bundled for demo mode
+//! Real PoE 2 item texts bundled for developer screenshots
 //! (from Exiled Exchange 2 test fixtures, MIT — see tests/fixtures/items/ee2/LICENSE-EE2).
 
-use valtrix_poe_data::{ItemData, parse_item};
+use valtrix_poe_data::parse_item;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -26,19 +26,16 @@ const TEXTS: &[&str] = &[
     fixture!("UncutSkillGem"),
 ];
 
-pub struct DemoItem {
-    pub item: ItemData,
-    pub text: &'static str,
-}
-
-pub fn load() -> Vec<DemoItem> {
+/// The bundled texts that parse (developer screenshots check one of them).
+pub fn load() -> Vec<&'static str> {
     TEXTS
         .iter()
-        .filter_map(|text| match parse_item(text) {
-            Ok(r) => Some(DemoItem { item: r.item, text }),
+        .copied()
+        .filter(|text| match parse_item(text) {
+            Ok(_) => true,
             Err(e) => {
                 tracing::warn!("bundled demo item failed to parse: {e}");
-                None
+                false
             }
         })
         .collect()

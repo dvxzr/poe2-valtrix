@@ -349,12 +349,17 @@ impl Default for OverlayConfig {
 #[serde(default)]
 pub struct HotkeyConfig {
     pub price_check: String,
+    /// Crafting simulator: undo / redo (inside the app window only, not global).
+    pub craft_undo: String,
+    pub craft_redo: String,
 }
 
 impl Default for HotkeyConfig {
     fn default() -> Self {
         Self {
             price_check: "Alt+E".into(),
+            craft_undo: "Ctrl+Z".into(),
+            craft_redo: "Ctrl+Y".into(),
         }
     }
 }

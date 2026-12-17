@@ -17,13 +17,57 @@ use crate::i18n::fmt1;
 use crate::theme::*;
 use crate::widgets::*;
 
-pub fn history_card(ui: &mut Ui, s: &Ct, sim: Option<&mut Simulator>) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    Undo,
+    Redo,
+}
+
+/// A click on a shortcut in the card's title row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyAction {
+    /// Record a new combination for it.
+    Record(Shortcut),
+    /// Back to the default (right click).
+    Reset(Shortcut),
+}
+
+/// `keys`: the undo and redo combinations; `recording`: the one waiting for keys.
+pub fn history_card(
+    ui: &mut Ui,
+    s: &Ct,
+    sim: Option<&mut Simulator>,
+    keys: [&str; 2],
+    recording: Option<Shortcut>,
+) -> Option<KeyAction> {
+    let mut action = None;
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
             ui.label(sb(s.history, 15.0).color(skin().text));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(s.shortcuts).size(10.5).color(skin().text_faint));
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if let Some(which) = recording {
+                    let name = if which == Shortcut::Undo { s.undo } else { s.redo };
+                    ui.label(
+                        RichText::new(format!("{name}: {}", s.key_press))
+                            .size(10.5)
+                            .color(accent_hi()),
+                    );
+                    return;
+                }
+                // Right to left: redo, separator, undo.
+                for (which, key, tip) in [
+                    (Shortcut::Redo, keys[1], s.key_redo_tip),
+                    (Shortcut::Undo, keys[0], s.key_undo_tip),
+                ] {
+                    if let Some(a) = shortcut_chip(ui, which, key, tip) {
+                        action = Some(a);
+                    }
+                    if which == Shortcut::Redo {
+                        ui.label(RichText::new("/").size(10.5).color(skin().text_faint));
+                    }
+                }
             });
         });
         ui.add_space(8.0);
@@ -96,6 +140,26 @@ pub fn history_card(ui: &mut Ui, s: &Ct, sim: Option<&mut Simulator>) {
             sim.goto(i);
         }
     });
+    action
+}
+
+/// A shortcut in the title row: click to record a new one, right click for the default.
+fn shortcut_chip(ui: &mut Ui, which: Shortcut, key: &str, tip: &str) -> Option<KeyAction> {
+    let id = ui.scope_id().with(("shortcut", which as u8));
+    let hovered = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let color = if hovered { accent_hi() } else { skin().text_faint };
+    let resp = ui
+        .add(egui::Label::new(RichText::new(key).size(10.5).color(color)).sense(Sense::click()))
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tip);
+    ui.ctx().data_mut(|d| d.insert_temp(id, resp.hovered()));
+    if resp.clicked() {
+        Some(KeyAction::Record(which))
+    } else if resp.secondary_clicked() {
+        Some(KeyAction::Reset(which))
+    } else {
+        None
+    }
 }
 
 fn step_row(

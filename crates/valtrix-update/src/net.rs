@@ -16,6 +16,11 @@ use crate::release::{Asset, Release, parse_release, parse_releases};
 pub const API_LATEST: &str = "https://api.github.com/repos/dvxzr/poe2-valtrix/releases/latest";
 /// Newest releases first, including pre-releases (the beta channel).
 pub const API_LIST: &str = "https://api.github.com/repos/dvxzr/poe2-valtrix/releases?per_page=15";
+/// The web page that redirects to the latest stable release (`…/releases/tag/<tag>`).
+/// Not part of the REST API, so GitHub's 60-requests-an-hour anonymous API limit does
+/// not apply: the fallback when the API answers 403 / 429.
+pub const WEB_LATEST: &str = "https://github.com/dvxzr/poe2-valtrix/releases/latest";
+const WEB_DOWNLOAD: &str = "https://github.com/dvxzr/poe2-valtrix/releases/download";
 const ACCEPT_JSON: &str = "application/vnd.github+json";
 
 /// Hosts the updater may talk to (always over https).
@@ -93,6 +98,12 @@ pub fn fetch_releases(user_agent: &str, beta: bool) -> Result<Vec<Release>, Upda
         Ok(r) => r,
         // `/releases/latest` is 404 while nothing is published.
         Err(UpdateError::NotFound) => return Ok(Vec::new()),
+        // API limit reached (shared by everything on this IP): the latest stable release
+        // from the web redirect instead (the beta channel then sees stable releases only).
+        Err(UpdateError::RateLimited) => {
+            tracing::info!("GitHub API rate limited; using the releases page redirect");
+            return latest_from_web(&agent).map(|r| r.into_iter().collect());
+        }
         Err(e) => return Err(e),
     };
     let text = resp
@@ -106,6 +117,56 @@ pub fn fetch_releases(user_agent: &str, beta: bool) -> Result<Vec<Release>, Upda
     } else {
         parse_release(&text).map(|r| vec![r])
     }
+}
+
+/// The latest stable release without the API: the tag from the redirect of
+/// [`WEB_LATEST`], the asset URLs from the release workflow's fixed names. No notes or
+/// sizes (the download is checked against the published SHA-256 instead).
+fn latest_from_web(agent: &ureq::Agent) -> Result<Option<Release>, UpdateError> {
+    let resp = agent
+        .get(WEB_LATEST)
+        .call()
+        .map_err(|e| UpdateError::Network(e.to_string()))?;
+    let status = resp.status().as_u16();
+    if status == 404 {
+        return Ok(None);
+    }
+    let location = resp
+        .headers()
+        .get("location")
+        .and_then(|v| v.to_str().ok())
+        .ok_or(UpdateError::Http(status))?;
+    Ok(release_from_location(location))
+}
+
+/// `…/releases/tag/v1.2.3` → a release with the workflow's two assets. `None` when the
+/// redirect does not point at a tag (no release published yet).
+fn release_from_location(location: &str) -> Option<Release> {
+    let tag = location
+        .split("/releases/tag/")
+        .nth(1)?
+        .split(['?', '#'])
+        .next()?
+        .trim();
+    if tag.is_empty() || !tag.starts_with('v') {
+        return None;
+    }
+    let zip = format!("valtrix-{}-windows-x64.zip", &tag[1..]);
+    let asset = |name: String| Asset {
+        browser_download_url: format!("{WEB_DOWNLOAD}/{tag}/{name}"),
+        name,
+        size: 0,
+    };
+    Some(Release {
+        tag_name: tag.to_owned(),
+        name: None,
+        body: None,
+        html_url: format!("https://github.com/dvxzr/poe2-valtrix/releases/tag/{tag}"),
+        draft: false,
+        prerelease: false,
+        published_at: None,
+        assets: vec![asset(format!("{zip}.sha256")), asset(zip)],
+    })
 }
 
 /// Downloads a small text asset (the `.sha256` file).
@@ -228,6 +289,22 @@ fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_from_the_latest_redirect() {
+        let r = release_from_location("https://github.com/dvxzr/poe2-valtrix/releases/tag/v0.2.0").unwrap();
+        assert_eq!(r.tag_name, "v0.2.0");
+        let pkg = crate::release::select_package(&r.assets).unwrap();
+        assert_eq!(pkg.name, "valtrix-0.2.0-windows-x64.zip");
+        assert_eq!(
+            pkg.browser_download_url,
+            "https://github.com/dvxzr/poe2-valtrix/releases/download/v0.2.0/valtrix-0.2.0-windows-x64.zip"
+        );
+        assert!(crate::release::select_checksum(&r.assets, pkg).is_some());
+        assert!(allowed_host(&pkg.browser_download_url));
+        // No release yet: the page redirects to the releases list, not a tag.
+        assert!(release_from_location("https://github.com/dvxzr/poe2-valtrix/releases").is_none());
+    }
 
     #[test]
     fn only_github_hosts() {

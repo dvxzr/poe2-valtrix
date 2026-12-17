@@ -10,7 +10,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -221,10 +221,19 @@ pub struct ValuationResult {
     pub elapsed_ms: u128,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Progress {
-    StepStarted { index: usize, kind: StepKind },
-    StepFinished { index: usize, total: usize },
+    StepStarted {
+        index: usize,
+        kind: StepKind,
+    },
+    StepFinished {
+        index: usize,
+        total: usize,
+    },
+    /// Everything found so far, scored as if the ladder stopped here. Sent after each
+    /// step so the listings can be shown before the remaining (slower) steps finish.
+    Partial(Box<ValuationResult>),
 }
 
 struct PlannedStep {
@@ -412,6 +421,9 @@ pub fn run_valuation(
         if index > 0 && close_before >= th.high_min_close + 2 {
             break;
         }
+        if index > 0 {
+            pause(source.step_pause(), cancel)?;
+        }
         progress(Progress::StepStarted { index, kind: step.kind });
         let resp = source.search(&to_query(filters, step, cfg.listings_per_step), cancel)?;
         progress(Progress::StepFinished {
@@ -471,8 +483,73 @@ pub fn run_valuation(
             step_scores.len(),
             step_scores.iter().copied().fold(0.0f32, f32::max),
         );
+        if index + 1 < planned.len() {
+            let ctx = Context {
+                source,
+                filters,
+                cfg,
+                rates,
+                total_found,
+                web_url: web_url.clone(),
+                started,
+            };
+            progress(Progress::Partial(Box::new(assemble(
+                &ctx,
+                scored.clone(),
+                steps.clone(),
+            ))));
+        }
     }
 
+    let ctx = Context {
+        source,
+        filters,
+        cfg,
+        rates,
+        total_found,
+        web_url,
+        started,
+    };
+    Ok(assemble(&ctx, scored, steps))
+}
+
+/// What [`assemble`] needs besides the listings and steps.
+struct Context<'a> {
+    source: &'a dyn MarketSource,
+    filters: &'a SearchFilters,
+    cfg: &'a ValuationConfig,
+    rates: Rates,
+    total_found: usize,
+    web_url: Option<String>,
+    started: Instant,
+}
+
+/// Sleeps `d` in short slices so a cancelled check stops waiting at once.
+fn pause(d: Duration, cancel: &AtomicBool) -> Result<(), MarketError> {
+    let end = Instant::now() + d;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(MarketError::Cancelled);
+        }
+        let now = Instant::now();
+        if now >= end {
+            return Ok(());
+        }
+        std::thread::sleep((end - now).min(Duration::from_millis(50)));
+    }
+}
+
+/// Exclusions, weights, the estimate and its confidence over the scored listings.
+fn assemble(ctx: &Context, mut scored: Vec<ScoredListing>, mut steps: Vec<LadderStep>) -> ValuationResult {
+    let Context {
+        source,
+        filters,
+        cfg,
+        rates,
+        total_found,
+        ..
+    } = *ctx;
+    let th = cfg.thresholds;
     exclude(&mut scored, cfg);
     for s in scored.iter_mut().filter(|s| s.excluded.is_none()) {
         let fresh = if s.listing.indexed_hours_ago <= cfg.fresh_hours {
@@ -686,7 +763,7 @@ pub fn run_valuation(
             .then(b.similarity.score.total_cmp(&a.similarity.score))
     });
 
-    Ok(ValuationResult {
+    ValuationResult {
         estimate,
         median_listed_ex,
         confidence,
@@ -699,9 +776,9 @@ pub fn run_valuation(
         rates,
         is_demo: source.is_demo(),
         source_name: source.name().to_owned(),
-        web_url,
-        elapsed_ms: started.elapsed().as_millis(),
-    })
+        web_url: ctx.web_url.clone(),
+        elapsed_ms: ctx.started.elapsed().as_millis(),
+    }
 }
 
 fn exclude(scored: &mut [ScoredListing], cfg: &ValuationConfig) {
@@ -1176,6 +1253,40 @@ Item Level: 82
                 assert!(e.low_ex <= e.mid_ex && e.mid_ex <= e.high_ex, "{name}: {e:?}");
             }
         }
+    }
+
+    #[test]
+    fn listings_arrive_before_the_estimate() {
+        let it = item("RareItem");
+        let f = SearchFilters::from_item(&it, &FilterDefaults::default());
+        let src = DemoMarket::for_item(&it).with_latency(Duration::ZERO);
+        let mut partials = Vec::new();
+        let r = run_valuation(&src, &f, &ValuationConfig::default(), &AtomicBool::new(false), |p| {
+            if let Progress::Partial(p) = p {
+                partials.push(p);
+            }
+        })
+        .unwrap();
+        // A partial after every step that may be followed by another (the ladder can
+        // stop early); each holds only listings the final result has too.
+        assert!(!partials.is_empty() && partials.len() >= r.steps.len() - 1);
+        for p in &partials {
+            assert!(p.listings.len() <= r.listings.len());
+            assert!(
+                p.listings
+                    .iter()
+                    .all(|l| r.listings.iter().any(|x| x.listing.id == l.listing.id))
+            );
+        }
+    }
+
+    #[test]
+    fn pause_stops_when_cancelled() {
+        let started = Instant::now();
+        let r = pause(Duration::from_secs(5), &AtomicBool::new(true));
+        assert_eq!(r, Err(MarketError::Cancelled));
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(pause(Duration::from_millis(10), &AtomicBool::new(false)), Ok(()));
     }
 
     #[test]

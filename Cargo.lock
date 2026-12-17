@@ -3110,7 +3110,7 @@ checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 
 [[package]]
 name = "valtrix-activity"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3120,7 +3120,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-app"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clipboard-win",
  "color_quant",
@@ -3148,7 +3148,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-build"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "directories",
@@ -3163,7 +3163,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-clientlog"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "tracing",
@@ -3172,7 +3172,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "directories",
  "serde",
@@ -3185,7 +3185,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-craft"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3194,7 +3194,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-economy"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "image",
  "serde",
@@ -3206,7 +3206,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-platform"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "clipboard-win",
  "global-hotkey",
@@ -3217,7 +3217,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-poe-data"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3226,7 +3226,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-pricecheck"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3240,7 +3240,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-shop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -3250,7 +3250,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-update"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "flate2",
  "serde",
