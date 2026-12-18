@@ -1,0 +1,59 @@
+# Starts the hourly poe.ninja crawl (pages.yml). GitHub delays and drops most `schedule`
+# runs (gaps of 4 to 8 hours were seen), so each run here starts the next one itself:
+# crawl → wait on the `hourly-timer` environment → start this workflow again.
+# The cron only restarts the chain if it ever breaks.
+# Requires, once: Settings → Environments → `hourly-timer` → Wait timer: 58 minutes.
+# The timer is GitHub's own and holds no runner while it waits. Without it the chain
+# stops after one run (see the check below) and only the cron is left.
+# To stop the updates: Actions → hourly → Disable workflow, and cancel the waiting run.
+name: hourly
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write # start workflows; GITHUB_TOKEN may do that through workflow_dispatch
+
+# One chain at a time: a cron run waits behind the running one, and the next link of the
+# chain takes its place in the queue.
+concurrency:
+  group: hourly
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  GH_REPO: ${{ github.repository }}
+  REF: ${{ github.event.repository.default_branch }}
+
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      started: ${{ steps.clock.outputs.started }}
+    steps:
+      - id: clock
+        run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
+      - run: gh workflow run pages.yml --ref "$REF" -f crawl=true -f deploy=true
+
+  next:
+    needs: crawl
+    # Also after a failed `crawl`: one bad hour must not end the chain.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: hourly-timer
+    steps:
+      - name: Check that the timer really waited
+        env:
+          STARTED: ${{ needs.crawl.outputs.started }}
+        run: |
+          waited=$(( $(date +%s) - ${STARTED:-$(date +%s)} ))
+          echo "waited $waited s"
+          if [ "$waited" -lt 3000 ]; then
+            echo "::error::Set the wait timer of the hourly-timer environment to 58 minutes"
+            exit 1
+          fi
+      - run: gh workflow run hourly.yml --ref "$REF"

@@ -4,12 +4,11 @@
 # A deployment replaces the whole Pages site, so every run assembles both parts, and
 # tools/pages_build.py refuses to produce an incomplete one: a failed run publishes
 # nothing and the previous deployment stays.
+# The hourly crawl is started by hourly.yml through workflow_dispatch.
 # Requires: public repo, Settings → Pages → Source: GitHub Actions.
 name: pages
 
 on:
-  schedule:
-    - cron: "23 * * * *" # hourly crawl; poe.ninja PoE 2 data refreshes about hourly
   push:
     branches: [main]
     # A push never asks poe.ninja for anything: the published mirror is carried over.
@@ -44,7 +43,7 @@ jobs:
       - name: Assemble _site
         env:
           LIVE_BASE: ${{ inputs.live_base }}
-          CRAWL: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.crawl) }}
+          CRAWL: ${{ github.event_name == 'workflow_dispatch' && inputs.crawl }}
         run: |
           live="${LIVE_BASE:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}}"
           args=""
