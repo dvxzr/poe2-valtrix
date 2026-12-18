@@ -89,7 +89,8 @@ pub struct ValtrixApp {
 }
 
 impl ValtrixApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, paths: AppPaths, config: AppConfig) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, paths: AppPaths, mut config: AppConfig) -> Self {
+        repair_shortcuts(&mut config);
         let ctx = cc.egui_ctx.clone();
         let palette = theme::Palette::from_config(&config.appearance);
         theme::apply(&ctx, config.overlay.scale, palette);
@@ -391,6 +392,21 @@ impl ValtrixApp {
     }
 }
 
+/// Versions up to 0.2.0 could save a bare modifier ("Ctrl+ControlLeft") as a crafting
+/// shortcut; such a shortcut never fires, so it goes back to the default.
+fn repair_shortcuts(config: &mut AppConfig) {
+    let default = valtrix_core::config::HotkeyConfig::default();
+    let keys = &mut config.hotkeys;
+    for (slot, default) in [
+        (&mut keys.craft_undo, default.craft_undo),
+        (&mut keys.craft_redo, default.craft_redo),
+    ] {
+        if crate::keys::parse(slot).is_none() {
+            *slot = default;
+        }
+    }
+}
+
 impl ValtrixApp {
     /// Tray clicks and menu, plus "close hides to the tray" for the main window.
     fn tray_and_close(&mut self, ctx: &egui::Context) {
@@ -537,7 +553,11 @@ impl eframe::App for ValtrixApp {
         }
         let pc_id = self.hotkeys.as_ref().and_then(|h| h.price_check_id());
         while let Ok(id) = self.hotkey_rx.try_recv() {
-            if Some(id) == pc_id && !self.capturing_hotkey && self.cfg.price_check.enabled {
+            // Pressed while a new combination is being recorded in this window: the user
+            // chose the current one again. Elsewhere (in game) it works as always.
+            let recording = std::mem::take(&mut self.capturing_hotkey)
+                && ctx.input(|i| i.raw.viewports.get(&ViewportId::ROOT).and_then(|v| v.focused)) == Some(true);
+            if Some(id) == pc_id && !recording && self.cfg.price_check.enabled {
                 self.on_price_check_hotkey(ctx);
             }
         }

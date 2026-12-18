@@ -37,7 +37,26 @@ pub fn parse_hotkey(spec: &str) -> Result<HotKey, HotkeyError> {
     if RESERVED.iter().any(|r| r.eq_ignore_ascii_case(normalized)) {
         return Err(HotkeyError::Reserved(normalized.to_owned()));
     }
-    HotKey::from_str(normalized).map_err(|_| HotkeyError::Invalid(normalized.to_owned()))
+    // The key is the last part. The settings page records egui's key names; some of
+    // them are called differently here (or are the shifted symbol of a key).
+    let (mods, key) = normalized.rsplit_once('+').unwrap_or(("", normalized));
+    let key = match key.trim() {
+        "Equals" | "Plus" => "Equal",
+        "OpenBracket" | "OpenCurlyBracket" => "BracketLeft",
+        "CloseBracket" | "CloseCurlyBracket" => "BracketRight",
+        "Backtick" => "Backquote",
+        "Colon" => "Semicolon",
+        "Pipe" => "Backslash",
+        "Questionmark" => "Slash",
+        "Exclamationmark" => "1",
+        k => k,
+    };
+    let name = if mods.is_empty() {
+        key.to_owned()
+    } else {
+        format!("{mods}+{key}")
+    };
+    HotKey::from_str(&name).map_err(|_| HotkeyError::Invalid(normalized.to_owned()))
 }
 
 pub struct HotkeyService {

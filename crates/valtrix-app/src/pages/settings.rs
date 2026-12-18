@@ -71,6 +71,16 @@ impl ValtrixApp {
             hint(ui, t.s_tray_hint);
         });
 
+        // The module's own settings live on its page: point there.
+        settings_card(ui, t.feat_price_check, |ui| {
+            ui.label(RichText::new(t.s_pc_link_hint).color(skin().text_dim));
+            ui.add_space(6.0);
+            if ghost_button(ui, t.s_pc_link).clicked() {
+                self.page = crate::app::Page::PriceCheck;
+                self.pc_settings = true;
+            }
+        });
+
         self.updates_settings(ui);
 
         self.client_log_settings(ui);
@@ -158,7 +168,7 @@ impl ValtrixApp {
     }
 
     /// Price Checker settings, shown in the Price Checker page's "Settings" sub-tab:
-    /// hotkey & copying, overlay, search.
+    /// hotkey & copying, estimate & search, overlay.
     pub(crate) fn price_check_settings(&mut self, ui: &mut Ui) {
         let t = self.t();
         let before = self.cfg.clone();
@@ -199,6 +209,51 @@ impl ValtrixApp {
                 t.s_open_trade_limited,
             );
             hint(ui, t.s_open_trade_limited_hint);
+        });
+
+        settings_card(ui, t.s_search, |ui| {
+            ui.label(RichText::new(t.s_search_hint).size(12.0).color(skin().text_faint));
+            ui.add_space(4.0);
+            row(ui, t.s_source, |ui| {
+                ui.vertical(|ui| {
+                    ui.radio_value(&mut self.cfg.price_check.demo_mode, false, t.source_trade);
+                    ui.radio_value(&mut self.cfg.price_check.demo_mode, true, t.source_demo);
+                });
+            });
+            if !self.cfg.price_check.demo_mode {
+                hint(ui, t.source_trade_hint);
+            }
+            self.league_row(ui);
+            row(ui, t.s_min_roll_damage, |ui| {
+                pct_slider(ui, &mut self.cfg.price_check.damage_defence_pct);
+            });
+            row(ui, t.s_min_roll_core, |ui| {
+                pct_slider(ui, &mut self.cfg.price_check.core_stat_pct);
+            });
+            row(ui, t.s_max_age, |ui| {
+                let ages: Vec<(u32, String)> = [1u32, 3, 7, 14, 30, 60]
+                    .into_iter()
+                    .map(|d| (d, fmt1(t.days_fmt, d)))
+                    .collect();
+                dropdown(
+                    ui,
+                    "max-age",
+                    120.0,
+                    &mut self.cfg.price_check.max_listing_age_days,
+                    &ages,
+                );
+            });
+            row(ui, t.s_display_currency, |ui| {
+                segmented(
+                    ui,
+                    &mut self.cfg.price_check.display_currency,
+                    &[
+                        (DisplayCurrency::Auto, t.cur_auto),
+                        (DisplayCurrency::Exalted, currency_name(t, Currency::Exalted)),
+                        (DisplayCurrency::Divine, currency_name(t, Currency::Divine)),
+                    ],
+                );
+            });
         });
 
         settings_card(ui, t.s_overlay, |ui| {
@@ -242,49 +297,6 @@ impl ValtrixApp {
                     Slider::new(&mut self.cfg.overlay.width, 380.0..=560.0)
                         .step_by(10.0)
                         .suffix(" px"),
-                );
-            });
-        });
-
-        settings_card(ui, t.s_search, |ui| {
-            row(ui, t.s_source, |ui| {
-                ui.vertical(|ui| {
-                    ui.radio_value(&mut self.cfg.price_check.demo_mode, false, t.source_trade);
-                    ui.radio_value(&mut self.cfg.price_check.demo_mode, true, t.source_demo);
-                });
-            });
-            if !self.cfg.price_check.demo_mode {
-                hint(ui, t.source_trade_hint);
-            }
-            self.league_row(ui);
-            row(ui, t.s_min_roll_damage, |ui| {
-                pct_slider(ui, &mut self.cfg.price_check.damage_defence_pct);
-            });
-            row(ui, t.s_min_roll_core, |ui| {
-                pct_slider(ui, &mut self.cfg.price_check.core_stat_pct);
-            });
-            row(ui, t.s_max_age, |ui| {
-                let ages: Vec<(u32, String)> = [1u32, 3, 7, 14, 30, 60]
-                    .into_iter()
-                    .map(|d| (d, fmt1(t.days_fmt, d)))
-                    .collect();
-                dropdown(
-                    ui,
-                    "max-age",
-                    120.0,
-                    &mut self.cfg.price_check.max_listing_age_days,
-                    &ages,
-                );
-            });
-            row(ui, t.s_display_currency, |ui| {
-                segmented(
-                    ui,
-                    &mut self.cfg.price_check.display_currency,
-                    &[
-                        (DisplayCurrency::Auto, t.cur_auto),
-                        (DisplayCurrency::Exalted, currency_name(t, Currency::Exalted)),
-                        (DisplayCurrency::Divine, currency_name(t, Currency::Divine)),
-                    ],
                 );
             });
         });

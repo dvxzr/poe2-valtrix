@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1]
+
+### Fixed
+
+- **Hotkeys can be changed again.** Recording a combination stopped at the first
+  Alt, Ctrl or Shift ("Unknown VKCode for AltLeft") instead of waiting for the next
+  key. This affected the price check hotkey and the crafting undo / redo shortcuts;
+  a crafting shortcut saved that way goes back to its default.
+- **Hotkeys**: keys such as `` ` ``, `[`, `]` and `=` can be used in the price check
+  hotkey.
+- **Hotkeys**: leaving the settings while a new combination was being recorded no
+  longer turns the price check hotkey off.
+
+### Changed
+
+- **Price Checker settings**: the estimate's settings (price source, league, minimum
+  rolls, listing age, currency) are now called "Estimate & search" and come before
+  the overlay's. The general Settings page has a button that opens them.
+
 ## [0.2.0]
 
 ### Added
@@ -159,7 +178,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.0...v0.1.1
