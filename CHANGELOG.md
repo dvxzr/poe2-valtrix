@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.6]
+
+### Added
+
+- **Price Checker**: switch the price between Exalted, Chaos and Divine Orbs with a click on
+  the card; when similar items are listed in other currencies (Annulment, Regal, Augmentation
+  and more), those are offered too. Chaos is also a choice for the price currency in Settings.
+
+### Changed
+
+- **Price Checker**: the estimate is shown in the currency most similar items are listed in.
+
 ## [0.2.5]
 
 ### Added
@@ -298,7 +310,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.2...v0.2.3

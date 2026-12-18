@@ -32,6 +32,10 @@ impl Currency {
         Currency::Mirror,
     ];
 
+    /// The currencies a price can always be shown in. Others join them when similar items
+    /// are listed in them.
+    pub const MAIN: [Currency; 3] = [Currency::Exalted, Currency::Chaos, Currency::Divine];
+
     pub fn index(self) -> usize {
         self as usize
     }
@@ -88,6 +92,19 @@ impl Currency {
     }
 }
 
+/// The currency most of the prices are in; on a tie, the one that gets there first.
+pub fn most_common(currencies: impl IntoIterator<Item = Currency>) -> Option<Currency> {
+    let mut counts: Vec<(Currency, usize)> = Vec::new();
+    for c in currencies {
+        match counts.iter_mut().find(|(k, _)| *k == c) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((c, 1)),
+        }
+    }
+    let most = counts.iter().map(|(_, n)| *n).max()?;
+    counts.into_iter().find(|(_, n)| *n == most).map(|(c, _)| c)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Price {
     pub amount: f64,
@@ -123,6 +140,14 @@ impl Rates {
 
     pub fn from_exalted(&self, ex: f64, currency: Currency) -> f64 {
         ex / self.rate(currency)
+    }
+
+    /// The currency to show a price in when similar items are listed in `listed`: that
+    /// one if the amount stays readable, else as [`Self::display`].
+    pub fn display_as_listed(&self, ex: f64, listed: Option<Currency>) -> Currency {
+        listed
+            .filter(|c| (0.1..10_000.0).contains(&self.from_exalted(ex, *c)))
+            .unwrap_or_else(|| self.display(ex).currency)
     }
 
     /// Picks the most readable currency for a value: divine above one divine, else exalted.
@@ -184,6 +209,23 @@ mod tests {
         assert_eq!(ex, 600.0);
         assert_eq!(r.display(ex).currency, Currency::Divine);
         assert_eq!(r.display(50.0).currency, Currency::Exalted);
+    }
+
+    #[test]
+    fn price_is_shown_in_the_currency_of_the_listings() {
+        use Currency::*;
+        let r = Rates::DEMO; // 1 chaos = 12 ex, 1 divine = 300 ex
+        let listed = most_common([Exalted, Chaos, Chaos, Divine]);
+        assert_eq!(listed, Some(Chaos));
+        assert_eq!(r.display_as_listed(12.0, listed), Chaos);
+        assert_eq!(most_common([Exalted, Chaos]), Some(Exalted), "tie: the first one");
+        assert_eq!(most_common([]), None);
+        for c in [Regal, Annulment, Augmentation, Transmutation] {
+            assert_eq!(r.display_as_listed(12.0, Some(c)), c);
+        }
+        // Unreadable (0.01 div): the usual choice.
+        assert_eq!(r.display_as_listed(3.0, Some(Divine)), Exalted);
+        assert_eq!(r.display_as_listed(600.0, None), Divine);
     }
 
     #[test]

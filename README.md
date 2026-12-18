@@ -46,7 +46,8 @@ crafting simulator · Expedition reward prices · trade history · play statisti
 Hover an item in game and press **Alt+E** (configurable). An overlay shows:
 
 - **an estimated price range with a confidence level**, built from the official trade
-  site's listings of similar items, not just the cheapest one;
+  site's listings of similar items, not just the cheapest one, in the currency they are
+  listed in; one click switches between Exalted, Chaos and Divine Orbs;
 - **tier-aware matching**: the item's key modifiers and their tiers drive the search,
   and listings are ranked by how closely they match;
 - the listings it was based on, the filters it used (editable, with a re-search), and

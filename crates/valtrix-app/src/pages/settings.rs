@@ -11,7 +11,7 @@ use valtrix_poe_data::trade_data::{LEAGUES, latest_league};
 use valtrix_pricecheck::currency::Currency;
 
 use crate::app::ValtrixApp;
-use crate::i18n::{currency_name, data_lang, fmt1};
+use crate::i18n::{data_lang, fmt1};
 use crate::shared::lock;
 use crate::theme::*;
 use crate::widgets::*;
@@ -249,8 +249,9 @@ impl ValtrixApp {
                     &mut self.cfg.price_check.display_currency,
                     &[
                         (DisplayCurrency::Auto, t.cur_auto),
-                        (DisplayCurrency::Exalted, currency_name(t, Currency::Exalted)),
-                        (DisplayCurrency::Divine, currency_name(t, Currency::Divine)),
+                        (DisplayCurrency::Exalted, Currency::Exalted.short()),
+                        (DisplayCurrency::Chaos, Currency::Chaos.short()),
+                        (DisplayCurrency::Divine, Currency::Divine.short()),
                     ],
                 );
             });

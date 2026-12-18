@@ -13,7 +13,7 @@ use egui::{Align, Layout, RichText, Sense, Spinner, Ui, vec2};
 use valtrix_core::config::DisplayCurrency;
 use valtrix_poe_data::ParseWarning;
 use valtrix_poe_data::trade_data;
-use valtrix_pricecheck::currency::Currency;
+use valtrix_pricecheck::currency::{Currency, most_common};
 use valtrix_pricecheck::session::Phase;
 use valtrix_pricecheck::valuation::{Confidence, StepKind, ValuationResult};
 
@@ -50,8 +50,74 @@ pub fn forced_currency(d: DisplayCurrency) -> Option<Currency> {
     match d {
         DisplayCurrency::Auto => None,
         DisplayCurrency::Exalted => Some(Currency::Exalted),
+        DisplayCurrency::Chaos => Some(Currency::Chaos),
         DisplayCurrency::Divine => Some(Currency::Divine),
     }
+}
+
+/// The currency chosen by the user: on this card, else in the settings. `None` also when
+/// its rate is not known.
+fn chosen_currency(sh: &Shared, r: &ValuationResult) -> Option<Currency> {
+    sh.overlay
+        .currency
+        .or_else(|| forced_currency(sh.config.price_check.display_currency))
+        .filter(|c| r.rates.rate(*c) > 0.0)
+}
+
+/// The currency of the prices on the card: the chosen one, else the one the similar
+/// items are listed in.
+fn price_currency(sh: &Shared, r: &ValuationResult) -> Currency {
+    chosen_currency(sh, r).unwrap_or_else(|| {
+        let used = r.listings.iter().filter(|s| s.excluded.is_none());
+        let listed = most_common(used.map(|s| s.listing.price.currency));
+        let ex = r.estimate.map(|e| e.mid_ex).or(r.median_listed_ex).unwrap_or(0.0);
+        r.rates.display_as_listed(ex, listed)
+    })
+}
+
+/// The currencies the price `ex` can be shown in: the main ones and those similar items
+/// are listed in. One that would read "0.00" is left out.
+fn currency_choices(r: &ValuationResult, ex: f64) -> Vec<Currency> {
+    let listed = |c: &Currency| {
+        r.listings
+            .iter()
+            .any(|s| s.excluded.is_none() && s.listing.price.currency == *c)
+    };
+    let others = Currency::ALL.into_iter().filter(|c| !Currency::MAIN.contains(c));
+    Currency::MAIN
+        .into_iter()
+        .chain(others.filter(listed))
+        .filter(|c| {
+            let amount = r.rates.from_exalted(ex, *c);
+            amount.is_finite() && amount >= 0.005
+        })
+        .collect()
+}
+
+/// The price in one more currency; a click shows the whole card in it.
+fn currency_option(ui: &mut Ui, t: &Tr, r: &ValuationResult, ex: f64, cur: Currency) -> bool {
+    let (amount, _) = price_parts(&r.rates, ex, Some(cur));
+    let frame = egui::Frame::new()
+        .corner_radius(egui::CornerRadius::same(R_SM))
+        .inner_margin(egui::Margin::symmetric(8, 3));
+    let mut frame = frame.begin(ui);
+    money(&mut frame.content_ui, &amount, cur, 12.0, skin().text_dim, None);
+    let resp = frame.allocate_space(ui).interact(Sense::click());
+    frame.frame = frame
+        .frame
+        .fill(if resp.hovered() { skin().bg4 } else { skin().bg3 })
+        .stroke(egui::Stroke::new(
+            1.0,
+            if resp.hovered() {
+                accent().gamma_multiply(0.6)
+            } else {
+                skin().border
+            },
+        ));
+    frame.paint(ui);
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(fmt1(t.show_in_fmt, currency_name(t, cur)))
+        .clicked()
 }
 
 /// Item class in the interface language (official trade category label).
@@ -325,7 +391,6 @@ fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
 
 /// One-line price for the compact layout: amount, range, confidence.
 fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
-    let forced = forced_currency(sh.config.price_check.display_currency);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
     let show_estimate = sh.config.price_check.show_estimate;
     let tint = match (&sh.session.phase, &sh.session.result) {
@@ -382,7 +447,7 @@ fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
         },
         (Phase::Ready, Some(r)) if !show_estimate => {
             if let Some(m) = r.median_listed_ex {
-                let (a, c) = price_parts(&r.rates, m, forced);
+                let (a, c) = price_parts(&r.rates, m, Some(price_currency(sh, &r)));
                 label_value(ui, t.median_listed, &format!("{a} {}", c.short()));
                 ui.add_space(10.0);
             }
@@ -391,8 +456,19 @@ fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
         }
         (Phase::Ready, Some(r)) => match r.estimate {
             Some(e) => {
-                let (amount, cur) = price_parts(&r.rates, e.mid_ex, forced);
-                money(ui, &amount, cur, 22.0, skin().text, None).on_hover_text(currency_name(t, cur));
+                let (amount, cur) = price_parts(&r.rates, e.mid_ex, Some(price_currency(sh, &r)));
+                // One line has no room for the other currencies: a click goes through them.
+                let choices = currency_choices(&r, e.mid_ex);
+                let at = choices.iter().position(|c| *c == cur).map_or(0, |i| i + 1);
+                let next = choices.get(at).or(choices.first()).copied().unwrap_or(cur);
+                if money(ui, &amount, cur, 22.0, skin().text, None)
+                    .interact(Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(fmt1(t.show_in_fmt, currency_name(t, next)))
+                    .clicked()
+                {
+                    sh.overlay.currency = Some(next);
+                }
                 let (lo, _) = price_parts(&r.rates, e.low_ex, Some(cur));
                 let (hi, _) = price_parts(&r.rates, e.high_ex, Some(cur));
                 ui.label(
@@ -519,7 +595,6 @@ fn warning_text(t: &Tr, w: &ParseWarning) -> String {
 }
 
 fn hero(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
-    let forced = forced_currency(sh.config.price_check.display_currency);
     let accent = match (&sh.session.phase, &sh.session.result) {
         (Phase::Ready, Some(r)) => confidence_color(r.confidence),
         (Phase::Failed(_), _) => failure_color(sh),
@@ -573,14 +648,15 @@ fn hero(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
             Phase::Idle => {}
             Phase::Ready => {
                 if let Some(r) = sh.session.result.clone() {
-                    hero_result(ui, sh, t, &r, forced);
+                    hero_result(ui, sh, t, &r);
                 }
             }
         }
     });
 }
 
-fn hero_result(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, forced: Option<Currency>) {
+fn hero_result(ui: &mut Ui, sh: &mut Shared, t: &Tr, r: &ValuationResult) {
+    let unit = price_currency(sh, r);
     let conf_color = confidence_color(r.confidence);
     match r.estimate {
         Some(e) => {
@@ -591,22 +667,19 @@ fn hero_result(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, forced: Op
                 });
             });
             // The final number at once: a price that counts up reads as a wrong price.
-            let (amount, cur) = price_parts(&r.rates, e.mid_ex, forced);
+            let (amount, cur) = price_parts(&r.rates, e.mid_ex, Some(unit));
             ui.add_space(2.0);
             money(ui, &amount, cur, 38.0, skin().text, Some(currency_name(t, cur)));
-            if forced.is_none() {
-                let other = if cur == Currency::Divine {
-                    Currency::Exalted
-                } else {
-                    Currency::Divine
-                };
-                let (a, c) = price_parts(&r.rates, e.mid_ex, Some(other));
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    ui.label(RichText::new("≈").size(12.0).color(skin().text_faint));
-                    money(ui, &a, c, 12.0, skin().text_dim, None).on_hover_text(currency_name(t, c));
-                });
-            }
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                ui.label(RichText::new("≈").size(12.0).color(skin().text_faint));
+                for c in currency_choices(r, e.mid_ex).into_iter().filter(|c| *c != cur) {
+                    if currency_option(ui, t, r, e.mid_ex, c) {
+                        sh.overlay.currency = Some(c);
+                    }
+                }
+            });
             ui.add_space(8.0);
             range_bar(ui, e.low_ex, e.mid_ex, e.high_ex, r.median_listed_ex, conf_color);
             ui.horizontal(|ui| {
@@ -639,8 +712,7 @@ fn hero_result(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, forced: Op
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(14.0, 4.0);
         if let Some(m) = r.median_listed_ex {
-            let unit = r.estimate.map(|e| price_parts(&r.rates, e.mid_ex, forced).1).or(forced);
-            let (a, c) = price_parts(&r.rates, m, unit);
+            let (a, c) = price_parts(&r.rates, m, Some(unit));
             label_value(ui, t.median_listed, &format!("{a} {}", c.short()));
         }
         label_value(ui, "", &coverage_text(t, r));
@@ -760,4 +832,114 @@ pub(crate) fn error_text(t: &Tr, e: &valtrix_pricecheck::market::MarketError) ->
         E::BadResponse(m) => fmt1(t.err_bad_response_fmt, m),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use valtrix_pricecheck::currency::{Price, Rates};
+
+    /// A result whose used listings are priced in `currencies`.
+    fn result(currencies: &[Currency]) -> ValuationResult {
+        let listing = |c: &Currency| valtrix_pricecheck::valuation::ScoredListing {
+            listing: valtrix_pricecheck::market::Listing {
+                id: String::new(),
+                seller: String::new(),
+                price: Price {
+                    amount: 1.0,
+                    currency: *c,
+                },
+                indexed_hours_ago: 0.0,
+                online: true,
+                base_type: String::new(),
+                item_level: None,
+                stats: Vec::new(),
+            },
+            price_ex: 1.0,
+            adjusted_ex: 1.0,
+            similarity: valtrix_pricecheck::similarity::Similarity {
+                score: 1.0,
+                matched: 0,
+                missing: 0,
+                extra: 0,
+                roll_factor: 1.0,
+                key_total: 0,
+                key_matched: 0,
+                tier_gap: 0.0,
+            },
+            step: 0,
+            weight: 1.0,
+            excluded: None,
+        };
+        ValuationResult {
+            estimate: None,
+            median_listed_ex: None,
+            confidence: Confidence::Low,
+            reasons: Vec::new(),
+            steps: Vec::new(),
+            listings: currencies.iter().map(listing).collect(),
+            analogs_used: 0,
+            total_found: 0,
+            combination_premium: None,
+            rates: Rates::DEMO,
+            is_demo: true,
+            source_name: String::new(),
+            web_url: None,
+            elapsed_ms: 0,
+            more: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn currencies_of_the_listings_are_offered() {
+        use Currency::*;
+        assert_eq!(currency_choices(&result(&[]), 12.0), [Exalted, Chaos, Divine]);
+        assert_eq!(
+            currency_choices(&result(&[Augmentation, Annulment, Exalted, Annulment]), 12.0),
+            [Exalted, Chaos, Divine, Annulment, Augmentation]
+        );
+        // 1 ex is 0.003 div: "0.00" says nothing.
+        assert_eq!(
+            currency_choices(&result(&[Transmutation]), 1.0),
+            [Exalted, Chaos, Transmutation]
+        );
+        let mut unknown = result(&[Annulment]);
+        unknown.rates.ex_per_unit[Annulment.index()] = 0.0;
+        assert_eq!(currency_choices(&unknown, 12.0), [Exalted, Chaos, Divine]);
+    }
+
+    #[test]
+    fn a_click_picks_the_other_currency() {
+        use egui::{Event, PointerButton, pos2};
+        let r = result(&[]);
+        let t = crate::i18n::tr(valtrix_core::config::Language::En);
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, 1.0, crate::theme::Palette::from_config(&Default::default()));
+        let at = pos2(24.0, 16.0);
+        let button = |pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut clicks = 0;
+        for events in [
+            vec![Event::PointerMoved(at)],
+            vec![],
+            vec![button(true)],
+            vec![button(false)],
+            vec![],
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 200.0))),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                clicks += usize::from(currency_option(ui, t, &r, 12.0, Currency::Chaos));
+            });
+            out.drop_without_applying_deltas();
+        }
+        assert_eq!(clicks, 1);
+    }
 }

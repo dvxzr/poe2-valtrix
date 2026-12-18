@@ -49,6 +49,8 @@ pub struct OverlayState {
     pub staged: Option<u8>,
     /// Esc is taken from the game right now (set by the hub, see `sync_escape`).
     pub esc_taken: bool,
+    /// Currency picked on the card for this item (`None`: as in the settings).
+    pub currency: Option<valtrix_pricecheck::currency::Currency>,
 }
 
 impl Default for OverlayState {
@@ -65,6 +67,7 @@ impl Default for OverlayState {
             mouse_was_down: false,
             staged: None,
             esc_taken: false,
+            currency: None,
         }
     }
 }

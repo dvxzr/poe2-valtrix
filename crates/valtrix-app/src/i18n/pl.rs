@@ -83,6 +83,7 @@ pub static TR: Tr = Tr {
     step_core: "Kluczowe mody",
     estimate: "Wycena",
     median_listed: "Mediana ofert",
+    show_in_fmt: "Pokaż w: {}",
     analogs_fmt: "Podobne: {} z {}",
     updated: "Zaktualizowano",
     conf_high: "Wysoka",

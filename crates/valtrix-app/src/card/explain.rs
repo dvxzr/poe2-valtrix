@@ -4,14 +4,14 @@ use egui::{Align2, FontId, RichText, Sense, Ui, vec2};
 use valtrix_pricecheck::currency::{Currency, Rates};
 use valtrix_pricecheck::valuation::{Reason, ValuationResult};
 
-use super::{forced_currency, step_text};
+use super::{price_currency, step_text};
 use crate::i18n::{Tr, fmt1, fmt2};
 use crate::shared::Shared;
 use crate::theme::*;
 use crate::widgets::*;
 
 pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult) {
-    let forced = forced_currency(sh.config.price_check.display_currency);
+    let forced = Some(price_currency(sh, r));
     ui.add_space(2.0);
     caption(ui, &t.explain_steps.to_uppercase());
     for (i, step) in r.steps.iter().enumerate() {

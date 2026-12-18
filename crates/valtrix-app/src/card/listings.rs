@@ -4,12 +4,12 @@
 
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align2, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
-use valtrix_pricecheck::currency::Currency;
+use valtrix_pricecheck::currency::{Currency, most_common};
 use valtrix_pricecheck::session::Phase;
 use valtrix_pricecheck::valuation::{Exclusion, ScoredListing, ValuationResult};
 
-use super::forced_currency;
 use super::format::{age, mod_text, value};
+use super::{chosen_currency, price_currency};
 use crate::i18n::{Tr, currency_name, data_lang, fmt1};
 use crate::shared::Shared;
 use crate::theme::*;
@@ -65,20 +65,8 @@ fn column_currency(rows: &[&ScoredListing], forced: Option<Currency>) -> Currenc
     if let Some(c) = forced {
         return c;
     }
-    let mut counts: Vec<(Currency, usize)> = Vec::new();
-    // Rows come cheapest first, so the first currency to reach a count wins a tie.
-    for s in rows {
-        let c = s.listing.price.currency;
-        match counts.iter_mut().find(|(k, _)| *k == c) {
-            Some((_, n)) => *n += 1,
-            None => counts.push((c, 1)),
-        }
-    }
-    let most = counts.iter().map(|(_, n)| *n).max().unwrap_or(0);
-    counts
-        .into_iter()
-        .find(|(_, n)| *n == most)
-        .map_or(Currency::Exalted, |(c, _)| c)
+    // Rows come cheapest first, so the cheaper currency wins a tie.
+    most_common(rows.iter().map(|s| s.listing.price.currency)).unwrap_or(Currency::Exalted)
 }
 
 /// Text in the right-hand cell of a row, if any.
@@ -120,7 +108,7 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, compact: bool
         ui.label(RichText::new(t.listings_empty).color(skin().text_faint));
         return false;
     }
-    let forced = forced_currency(sh.config.price_check.display_currency);
+    let forced = chosen_currency(sh, r);
     let mut rows: Vec<&ScoredListing> = r.listings.iter().collect();
     rows.sort_by(|a, b| a.price_ex.total_cmp(&b.price_ex));
 
@@ -425,8 +413,7 @@ fn tooltip(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, s: &ScoredList
         .color(currency_color(s.listing.price.currency)),
     );
     if (s.similarity.roll_factor - 1.0).abs() >= 0.03 {
-        let forced = forced_currency(sh.config.price_check.display_currency);
-        let (a, cur) = price_parts(&r.rates, s.adjusted_ex, forced);
+        let (a, cur) = price_parts(&r.rates, s.adjusted_ex, Some(price_currency(sh, r)));
         ui.label(
             RichText::new(fmt1(t.listing_adjusted_fmt, format!("{a} {}", currency_name(t, cur))))
                 .size(11.5)

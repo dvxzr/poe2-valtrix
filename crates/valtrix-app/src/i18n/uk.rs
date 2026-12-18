@@ -83,6 +83,7 @@ pub static TR: Tr = Tr {
     step_core: "Ключові моди",
     estimate: "Оцінка",
     median_listed: "Медіана цін",
+    show_in_fmt: "Показати ціну у валюті: {}",
     analogs_fmt: "Аналогів {} з {}",
     updated: "Оновлено",
     conf_high: "Висока",

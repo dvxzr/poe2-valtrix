@@ -117,10 +117,12 @@ pub enum NetworkMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DisplayCurrency {
-    /// Divine above one divine, exalted below.
+    /// A price check: the currency similar items are listed in. Elsewhere: divine above
+    /// one divine, exalted below.
     #[default]
     Auto,
     Exalted,
+    Chaos,
     Divine,
 }
 

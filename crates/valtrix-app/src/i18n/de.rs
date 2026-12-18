@@ -84,6 +84,7 @@ pub static TR: Tr = Tr {
     step_core: "Schlüssel-Mods",
     estimate: "Schätzung",
     median_listed: "Median der Angebote",
+    show_in_fmt: "In {} anzeigen",
     analogs_fmt: "{} von {} Vergleichen",
     updated: "Aktualisiert",
     conf_high: "Hoch",

@@ -84,6 +84,7 @@ pub static TR: Tr = Tr {
     step_core: "Mods clés",
     estimate: "Estimation",
     median_listed: "Médiane des annonces",
+    show_in_fmt: "Afficher en {}",
     analogs_fmt: "{} analogues sur {}",
     updated: "Mis à jour",
     conf_high: "Élevée",

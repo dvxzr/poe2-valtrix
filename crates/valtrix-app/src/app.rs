@@ -290,6 +290,7 @@ impl ValtrixApp {
         sh.my_build = my_build;
         sh.last_text = Some(text.to_owned());
         sh.overlay.error = None;
+        sh.overlay.currency = None;
         sh.roll_multiplier = 1.0;
         match sh.session.check_text(text) {
             Ok(()) => {}
