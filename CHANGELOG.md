@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.9]
+
 ### Changed
 
 - **Economy** and **Dashboard**: prices refresh by themselves every 15 minutes while the page
@@ -375,7 +377,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.8...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.9...HEAD
+[0.2.9]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.5...v0.2.6
