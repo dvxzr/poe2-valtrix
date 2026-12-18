@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use valtrix_poe_data::{ItemData, ParseError, ParseWarning, parse_item};
 
@@ -67,6 +67,8 @@ pub struct PriceCheckSession {
     pub phase: Phase,
     /// The error behind `Phase::Failed`, for localized messages.
     pub last_error: Option<MarketError>,
+    /// When the check failed: the countdown of a rate-limit wait starts here.
+    failed_at: Option<Instant>,
     pub source_mode: SourceMode,
     pub defaults: FilterDefaults,
     pub config: ValuationConfig,
@@ -105,6 +107,7 @@ impl Default for PriceCheckSession {
             result_time: None,
             phase: Phase::Idle,
             last_error: None,
+            failed_at: None,
             source_mode: SourceMode::Demo,
             defaults: FilterDefaults::default(),
             config: ValuationConfig::default(),
@@ -199,6 +202,32 @@ impl PriceCheckSession {
         if let Err(e) = spawned {
             tracing::error!("failed to spawn valuation worker: {e}");
             self.phase = Phase::Failed(e.to_string());
+        }
+    }
+
+    /// How many searches the current check makes at most: one, or the whole ladder
+    /// once the user asked for the wider searches.
+    pub fn planned_steps(&self) -> usize {
+        if !self.widened {
+            return 1;
+        }
+        self.filters
+            .as_ref()
+            .map_or(1, |f| ladder_len(f, self.config.max_steps))
+            .max(1)
+    }
+
+    /// A check stopped by the trade site's request limit: how long until another one
+    /// may be sent (zero once the wait is over). `None` for every other state.
+    pub fn limit_wait(&self) -> Option<Duration> {
+        if !matches!(self.phase, Phase::Failed(_)) {
+            return None;
+        }
+        match (&self.last_error, self.failed_at) {
+            (Some(MarketError::RateLimited { retry_after_secs }), Some(at)) => {
+                Some(Duration::from_secs(*retry_after_secs).saturating_sub(at.elapsed()))
+            }
+            _ => None,
         }
     }
 
@@ -324,6 +353,7 @@ impl PriceCheckSession {
                         tracing::warn!("price check failed: {e}");
                         self.phase = Phase::Failed(e.to_string());
                         self.last_error = Some(e);
+                        self.failed_at = Some(Instant::now());
                     }
                 },
                 // Not a new check: `result_time` stays, so history records it once.

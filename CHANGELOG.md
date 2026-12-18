@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2]
+
+### Changed
+
+- **Confidence**: an estimate built from only part of the found listings (the page of
+  the cheapest ones) is never labelled High. The card then says "10 cheapest of 31"
+  instead of "9 of 31 analogs".
+- **Overlay**: buttons that spend trade requests say how many: "Wider search · ≤4 req",
+  "Show 10 more · 1 req".
+- **Listings**: the price column uses one currency. A listing priced in another one
+  shows its equivalent there and the asking price as listed on the right.
+- **Trade limits**: the overlay footer and the "Trade limits" card show how many checks
+  fit into the limits right now.
+- **Overlay**: a check stopped by the trade site's request limit counts down, with
+  Retry and Refresh locked until the wait is over. A refused request is a separate
+  message without Retry.
+- **Overlay**: a running check says "Searching for listings…". Steps are numbered only
+  for the wider search, with the real number of steps.
+- **Compact overlay**: the filters are collapsed under "Modifiers & filters".
+- **Economy**: adaptive values sorted by value are grouped under "Priced in …"
+  sub-headers.
+- **Overlay**: the price appears at once instead of counting up.
+
+### Fixed
+
+- **Price Checker**: the demo banner no longer says that trade integration is "the
+  next stage".
+
 ## [0.2.1]
 
 ### Fixed
@@ -178,7 +206,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.1...v0.1.2

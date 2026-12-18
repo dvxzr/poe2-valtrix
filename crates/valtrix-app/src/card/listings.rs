@@ -1,5 +1,6 @@
 //! Listings found by the search ladder, cheapest first, in aligned columns:
-//! asking price (listed currency) · seller · similarity · listed ago · normalised value.
+//! price (one currency for the whole column) · seller · similarity · listed ago ·
+//! the asking price as listed, when it was in another currency.
 
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align2, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
@@ -57,8 +58,31 @@ impl Cols {
     }
 }
 
+/// The currency of the price column: the forced display currency, else the one most
+/// rows are listed in (the cheaper one on a tie). A column in one currency reads top
+/// to bottom as the sort order it is in.
+fn column_currency(rows: &[&ScoredListing], forced: Option<Currency>) -> Currency {
+    if let Some(c) = forced {
+        return c;
+    }
+    let mut counts: Vec<(Currency, usize)> = Vec::new();
+    // Rows come cheapest first, so the first currency to reach a count wins a tie.
+    for s in rows {
+        let c = s.listing.price.currency;
+        match counts.iter_mut().find(|(k, _)| *k == c) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((c, 1)),
+        }
+    }
+    let most = counts.iter().map(|(_, n)| *n).max().unwrap_or(0);
+    counts
+        .into_iter()
+        .find(|(_, n)| *n == most)
+        .map_or(Currency::Exalted, |(c, _)| c)
+}
+
 /// Text in the right-hand cell of a row, if any.
-fn right_cell(t: &Tr, r: &ValuationResult, s: &ScoredListing, forced: Option<Currency>) -> Option<RightCell> {
+fn right_cell(t: &Tr, s: &ScoredListing, unit: Currency) -> Option<RightCell> {
     if let Some(ex) = s.excluded {
         return Some(RightCell::Excluded(match ex {
             Exclusion::LowSimilarity => t.excl_low_similarity,
@@ -66,13 +90,14 @@ fn right_cell(t: &Tr, r: &ValuationResult, s: &ScoredListing, forced: Option<Cur
             Exclusion::Outlier => t.excl_outlier,
         }));
     }
-    let (a, cur) = price_parts(&r.rates, s.price_ex, forced);
-    (cur != s.listing.price.currency).then(|| RightCell::Converted(format!("≈ {a}"), cur))
+    let price = s.listing.price;
+    (price.currency != unit).then(|| RightCell::Listed(format!("{} {}", value(price.amount), price.currency.short())))
 }
 
 enum RightCell {
     Excluded(&'static str),
-    Converted(String, Currency),
+    /// The asking price as listed ("9 div"): the price column shows its equivalent.
+    Listed(String),
 }
 
 fn right_cell_width(ui: &Ui, cell: &RightCell) -> f32 {
@@ -85,7 +110,7 @@ fn right_cell_width(ui: &Ui, cell: &RightCell) -> f32 {
     };
     match cell {
         RightCell::Excluded(s) => text_w(s, 11.0) + 12.0,
-        RightCell::Converted(s, _) => text_w(s, 11.5) + 4.0 + 16.0,
+        RightCell::Listed(s) => text_w(s, 11.5),
     }
 }
 
@@ -101,9 +126,10 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, compact: bool
 
     let width = ui.available_width();
     let shown = &rows[..rows.len().min(MAX_ROWS)];
+    let unit = column_currency(shown, forced);
     let right_w = shown
         .iter()
-        .filter_map(|s| right_cell(t, r, s, forced))
+        .filter_map(|s| right_cell(t, s, unit))
         .map(|c| right_cell_width(ui, &c))
         .fold(0.0, f32::max)
         .min(width * 0.26);
@@ -111,7 +137,7 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, compact: bool
     header(ui, t, &cols, width);
     let band = r.estimate.map(|e| (e.low_ex, e.high_ex));
     for (i, s) in rows.iter().take(MAX_ROWS).enumerate() {
-        ui.push_id(i, |ui| row(ui, sh, t, r, s, forced, &cols, band));
+        ui.push_id(i, |ui| row(ui, sh, t, r, s, unit, &cols, band));
     }
     if rows.len() > MAX_ROWS {
         ui.label(
@@ -147,7 +173,8 @@ fn more_row(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult) -> bool {
             ui.label(RichText::new(t.more_loading).size(12.0).color(skin().text_dim));
             return;
         }
-        let label = fmt1(t.more_fmt, left.min(10));
+        // One fetch, and the button says so.
+        let label = format!("{} · {}", fmt1(t.more_fmt, left.min(10)), fmt1(t.req_cost_fmt, 1));
         clicked = ui
             .add(egui::Button::new(RichText::new(label).size(12.5)))
             .on_hover_text(t.more_tip)
@@ -215,7 +242,7 @@ fn row(
     t: &Tr,
     r: &ValuationResult,
     s: &ScoredListing,
-    forced: Option<Currency>,
+    unit: Currency,
     c: &Cols,
     band: Option<(f64, f64)>,
 ) {
@@ -237,17 +264,25 @@ fn row(
     let y = rect.center().y;
     let x0 = rect.left();
 
-    // Price: amount right-aligned in its column, currency icon in a fixed slot.
+    // Price: amount right-aligned in its column, currency icon in a fixed slot. A
+    // listing in another currency shows its equivalent here, like its neighbours,
+    // and the asking price as listed in the right-hand cell.
     let price = s.listing.price;
+    let amount = if price.currency == unit {
+        value(price.amount)
+    } else {
+        let v = r.rates.from_exalted(s.price_ex, unit);
+        value(if v >= 100.0 { v.round() } else { v })
+    };
     p.text(
         pos2(x0 + c.price_right, y),
         Align2::RIGHT_CENTER,
-        value(price.amount),
+        amount,
         semibold(13.5),
         skin().text.gamma_multiply(alpha),
     );
     let icon = Rect::from_center_size(pos2(x0 + c.icon_x + 9.0, y), vec2(20.0, 20.0));
-    currency_icon(p, icon, price.currency);
+    currency_icon(p, icon, unit);
 
     if c.compact {
         let ilvl = s.listing.item_level.map_or_else(|| "—".to_owned(), |l| l.to_string());
@@ -324,9 +359,9 @@ fn row(
         skin().text_dim.gamma_multiply(alpha),
     );
 
-    // Right column: exclusion reason, or the normalised value when the currency differs.
+    // Right column: exclusion reason, or the asking price when its currency differs.
     let right = rect.right() - 6.0;
-    match right_cell(t, r, s, forced) {
+    match right_cell(t, s, unit) {
         Some(RightCell::Excluded(txt)) => {
             let g = p.layout_no_wrap(txt.to_owned(), FontId::proportional(11.0), skin().text_dim);
             let chip = Rect::from_min_max(pos2(right - g.size().x - 12.0, y - 9.0), pos2(right, y + 9.0));
@@ -339,11 +374,9 @@ fn row(
             );
             p.galley(pos2(chip.left() + 6.0, y - g.size().y / 2.0), g, skin().text_dim);
         }
-        Some(RightCell::Converted(text, cur)) => {
-            let icon = Rect::from_center_size(pos2(right - 8.0, y), vec2(16.0, 16.0));
-            currency_icon(p, icon, cur);
+        Some(RightCell::Listed(text)) => {
             p.text(
-                pos2(icon.left() - 4.0, y),
+                pos2(right, y),
                 Align2::RIGHT_CENTER,
                 text,
                 FontId::proportional(11.5),

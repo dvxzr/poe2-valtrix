@@ -7,11 +7,13 @@ pub mod format;
 mod item_info;
 mod listings;
 
+use std::time::Duration;
+
 use egui::{Align, Layout, RichText, Sense, Spinner, Ui, vec2};
 use valtrix_core::config::DisplayCurrency;
 use valtrix_poe_data::ParseWarning;
 use valtrix_poe_data::trade_data;
-use valtrix_pricecheck::currency::{Currency, format_amount};
+use valtrix_pricecheck::currency::Currency;
 use valtrix_pricecheck::session::Phase;
 use valtrix_pricecheck::valuation::{Confidence, StepKind, ValuationResult};
 
@@ -136,7 +138,7 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
             section(ui, "sec-explain", t.section_explain, None, false, |ui| {
                 explain::show(ui, sh, t, &result);
             });
-            footer(ui, t, &result);
+            footer(ui, sh, t, &result);
         }
     }
     actions
@@ -168,23 +170,99 @@ fn listings_badge(r: &ValuationResult, partial: bool) -> String {
     }
 }
 
-/// Spinner line of a running check: the ladder step, or how many listings are in.
+/// Spinner line of a running check: what is being searched, or how many listings
+/// are in. Steps are numbered only when the check really makes more than one.
 fn searching_line(ui: &mut Ui, sh: &Shared, t: &Tr, step: usize, kind: StepKind) {
     ui.add(Spinner::new().size(14.0).color(crate::theme::accent()));
+    let planned = sh.session.planned_steps();
+    let searching = if planned > 1 {
+        fmt2(
+            t.searching_fmt,
+            format!("{}/{planned}", (step + 1).min(planned)),
+            step_text(t, kind),
+        )
+    } else {
+        t.searching_plain.to_owned()
+    };
     let text = match &sh.session.partial {
         Some(p) => fmt1(t.pricing_fmt, p.listings.len()),
-        None => fmt2(
-            t.searching_fmt,
-            format!("{}/{}", step + 1, sh.session.config.max_steps),
-            step_text(t, kind),
-        ),
+        None => searching.clone(),
     };
     ui.label(RichText::new(text).size(12.5).color(skin().text_dim))
-        .on_hover_text(fmt2(
-            t.searching_fmt,
-            format!("{}/{}", step + 1, sh.session.config.max_steps),
-            step_text(t, kind),
-        ));
+        .on_hover_text(searching);
+}
+
+/// "10 cheapest of 31" while only part of the found listings is fetched (the price
+/// then describes the low end), else "analogs used of found".
+fn coverage_text(t: &Tr, r: &ValuationResult) -> String {
+    if r.partial_sample() {
+        fmt2(t.sample_fmt, r.listings.len(), r.total_found)
+    } else {
+        fmt2(t.analogs_fmt, r.analogs_used, r.total_found)
+    }
+}
+
+/// "m:ss" of a wait, rounded up so it never shows 0:00 while still waiting.
+fn countdown(wait: Duration) -> String {
+    let secs = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+    format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+/// Why the check failed, as far as the card treats the cases differently.
+enum Failure {
+    /// The request limit: counts down, and Retry unlocks when the wait is over.
+    /// `paused`: the trade site itself paused this network (a 429 or full counters).
+    Limit {
+        wait: Duration,
+        paused: bool,
+    },
+    /// The trade site refused the request: nothing to retry right away.
+    Refused,
+    Other,
+}
+
+fn failure(sh: &Shared) -> Failure {
+    use valtrix_pricecheck::market::MarketError as E;
+    if let Some(wait) = sh.session.limit_wait() {
+        let paused = sh
+            .trade_limits()
+            .iter()
+            .any(|s| s.blocked_for >= Duration::from_secs(30));
+        return Failure::Limit { wait, paused };
+    }
+    match sh.session.last_error {
+        Some(E::Blocked(_)) => Failure::Refused,
+        _ => Failure::Other,
+    }
+}
+
+/// Accent of a failed check: a limit is a wait, not an error.
+fn failure_color(sh: &Shared) -> egui::Color32 {
+    if sh.session.limit_wait().is_some() {
+        WARN
+    } else {
+        DANGER
+    }
+}
+
+/// Retry, locked while the limit wait runs. `timed`: the button itself shows the
+/// remaining time (the compact strip has no line for it; one countdown is enough).
+fn retry_button(ui: &mut Ui, sh: &mut Shared, t: &Tr, wait: Duration, timed: bool) {
+    if wait.is_zero() {
+        if ghost_button(ui, t.btn_retry).clicked() {
+            sh.session.search();
+        }
+    } else {
+        // The countdown ticks without input.
+        ui.ctx().request_repaint_after(Duration::from_millis(250));
+        ui.add_enabled_ui(false, |ui| {
+            if timed {
+                ghost_button(ui, &fmt1(t.btn_retry_in_fmt, countdown(wait)));
+            } else {
+                ghost_button(ui, t.btn_retry);
+            }
+        });
+    }
 }
 
 /// Minimal layout (Exiled Exchange-like): one price line, filters, short listings table.
@@ -199,13 +277,25 @@ fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     };
     ui.add_space(8.0);
     price_strip(ui, sh, t);
-    filters::show(ui, sh, t, &item);
     ui.add_space(8.0);
     action_row(ui, sh, t);
+    ui.add_space(6.0);
+    // Closed by default: the compact card is the price and the listings.
+    let stat_count = sh.session.filters.as_ref().map_or(0, |f| f.stats.len());
+    let enabled = sh.session.filters.as_ref().map_or(0, |f| f.enabled_stats().count());
+    section(
+        ui,
+        "sec-mods-compact",
+        t.section_mods,
+        Some(format!("{enabled}/{stat_count}")),
+        false,
+        |ui| {
+            filters::show(ui, sh, t, &item);
+        },
+    );
     if let Some(result) = sh.session.listings_view().cloned() {
         let partial = is_partial(sh);
         let mut more = false;
-        ui.add_space(6.0);
         section(
             ui,
             "sec-listings-compact",
@@ -220,7 +310,7 @@ fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
             sh.session.load_more();
         }
         if !partial {
-            footer(ui, t, &result);
+            footer(ui, sh, t, &result);
         }
     }
     Vec::new()
@@ -232,7 +322,7 @@ fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
     let tint = match (&sh.session.phase, &sh.session.result) {
         (Phase::Ready, Some(r)) => confidence_color(r.confidence),
-        (Phase::Failed(_), _) => DANGER,
+        (Phase::Failed(_), _) => failure_color(sh),
         (Phase::Unsupported, _) => NEUTRAL,
         _ => accent(),
     };
@@ -260,13 +350,28 @@ fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
         (Phase::Unsupported, _) => {
             ui.label(RichText::new(t.unsupported_title).color(skin().text_dim));
         }
-        (Phase::Failed(_), _) => {
-            ui.label(RichText::new(t.failed_title).color(DANGER))
-                .on_hover_text(fail_text(t, sh));
-            if ghost_button(ui, t.btn_retry).clicked() {
-                sh.session.search();
+        (Phase::Failed(_), _) => match failure(sh) {
+            Failure::Limit { wait, paused } => {
+                let label = ui.label(RichText::new(t.limit_title).color(WARN));
+                if wait.is_zero() {
+                    label.on_hover_text(t.limit_over);
+                } else if paused {
+                    label.on_hover_text(t.limit_paused_text);
+                }
+                retry_button(ui, sh, t, wait, true);
             }
-        }
+            Failure::Refused => {
+                ui.label(RichText::new(t.blocked_title).color(DANGER))
+                    .on_hover_text(t.err_blocked);
+            }
+            Failure::Other => {
+                ui.label(RichText::new(t.failed_title).color(DANGER))
+                    .on_hover_text(fail_text(t, sh));
+                if ghost_button(ui, t.btn_retry).clicked() {
+                    sh.session.search();
+                }
+            }
+        },
         (Phase::Ready, Some(r)) => match r.estimate {
             Some(e) => {
                 let (amount, cur) = price_parts(&r.rates, e.mid_ex, forced);
@@ -280,7 +385,7 @@ fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     status_pill(ui, confidence_text(t, r.confidence), confidence_color(r.confidence))
-                        .on_hover_text(fmt2(t.analogs_fmt, r.analogs_used, r.total_found));
+                        .on_hover_text(coverage_text(t, &r));
                 });
             }
             None => {
@@ -400,7 +505,7 @@ fn hero(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
     let forced = forced_currency(sh.config.price_check.display_currency);
     let accent = match (&sh.session.phase, &sh.session.result) {
         (Phase::Ready, Some(r)) => confidence_color(r.confidence),
-        (Phase::Failed(_), _) => DANGER,
+        (Phase::Failed(_), _) => failure_color(sh),
         (Phase::Unsupported, _) => NEUTRAL,
         _ => accent(),
     };
@@ -419,14 +524,35 @@ fn hero(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
                 ui.label(sb(t.unsupported_title, 15.0).color(skin().text_dim));
                 ui.label(RichText::new(t.unsupported_hint).size(12.5).color(skin().text_faint));
             }
-            Phase::Failed(_) => {
-                ui.label(sb(t.failed_title, 15.0).color(DANGER));
-                ui.label(RichText::new(fail_text(t, sh)).size(12.5).color(skin().text_dim));
-                ui.add_space(6.0);
-                if ghost_button(ui, t.btn_retry).clicked() {
-                    sh.session.search();
+            Phase::Failed(_) => match failure(sh) {
+                Failure::Limit { wait, paused } => {
+                    ui.label(sb(t.limit_title, 15.0).color(WARN));
+                    let line = if wait.is_zero() {
+                        t.limit_over.to_owned()
+                    } else {
+                        fmt1(t.limit_next_fmt, countdown(wait))
+                    };
+                    ui.label(RichText::new(line).size(12.5).color(skin().text_dim));
+                    if paused && !wait.is_zero() {
+                        ui.label(RichText::new(t.limit_paused_text).size(12.0).color(skin().text_faint));
+                    }
+                    ui.add_space(6.0);
+                    retry_button(ui, sh, t, wait, false);
                 }
-            }
+                // No Retry: the search opens in the browser from the row below.
+                Failure::Refused => {
+                    ui.label(sb(t.blocked_title, 15.0).color(DANGER));
+                    ui.label(RichText::new(t.err_blocked).size(12.5).color(skin().text_dim));
+                }
+                Failure::Other => {
+                    ui.label(sb(t.failed_title, 15.0).color(DANGER));
+                    ui.label(RichText::new(fail_text(t, sh)).size(12.5).color(skin().text_dim));
+                    ui.add_space(6.0);
+                    if ghost_button(ui, t.btn_retry).clicked() {
+                        sh.session.search();
+                    }
+                }
+            },
             Phase::Idle => {}
             Phase::Ready => {
                 if let Some(r) = sh.session.result.clone() {
@@ -447,11 +573,8 @@ fn hero_result(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, forced: Op
                     status_pill(ui, confidence_text(t, r.confidence), conf_color).on_hover_text(t.confidence);
                 });
             });
-            // The number counts up when a new estimate arrives (ease-out).
-            let (_, cur) = price_parts(&r.rates, e.mid_ex, forced);
-            let g = grow_in(ui, ui.make_persistent_id(("hero-count", e.mid_ex.to_bits())), 0.45);
-            let eased = 0.55 + 0.45 * g as f64; // count up from about half: no flicker of tiny numbers
-            let amount = format_amount(r.rates.from_exalted(e.mid_ex * eased, cur));
+            // The final number at once: a price that counts up reads as a wrong price.
+            let (amount, cur) = price_parts(&r.rates, e.mid_ex, forced);
             ui.add_space(2.0);
             money(ui, &amount, cur, 38.0, skin().text, Some(currency_name(t, cur)));
             if forced.is_none() {
@@ -503,7 +626,7 @@ fn hero_result(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, forced: Op
             let (a, c) = price_parts(&r.rates, m, unit);
             label_value(ui, t.median_listed, &format!("{a} {}", c.short()));
         }
-        label_value(ui, "", &fmt2(t.analogs_fmt, r.analogs_used, r.total_found));
+        label_value(ui, "", &coverage_text(t, r));
         if let Some(time) = sh.session.result_time {
             label_value(ui, t.updated, &format::clock(time));
         }
@@ -513,21 +636,26 @@ fn hero_result(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, forced: Op
 fn action_row(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
     let searching = matches!(sh.session.phase, Phase::Searching { .. });
     let unsupported = sh.session.phase == Phase::Unsupported;
+    // Stopped by the request limit: nothing is sent until the wait is over.
+    let waiting = sh.session.limit_wait().is_some_and(|w| !w.is_zero());
     ui.horizontal(|ui| {
         let dirty = sh.session.filters_dirty();
         let label = if dirty { t.btn_research_dirty } else { t.btn_research };
-        ui.add_enabled_ui(!searching && !unsupported, |ui| {
+        ui.add_enabled_ui(!searching && !unsupported && !waiting, |ui| {
             if icon_text_button(ui, Icon::Refresh, label, dirty).clicked() {
                 sh.session.search();
             }
         });
         let wider = sh.session.wider_searches();
-        if wider > 0
-            && ghost_button(ui, t.btn_widen)
+        if wider > 0 {
+            // The button says what it spends: every wider search is a search and a fetch.
+            let label = format!("{} · {}", t.btn_widen, fmt1(t.req_cost_fmt, format!("≤{}", wider * 2)));
+            if ghost_button(ui, &label)
                 .on_hover_text(fmt1(t.widen_tip_fmt, wider))
                 .clicked()
-        {
-            sh.session.widen();
+            {
+                sh.session.widen();
+            }
         }
         if sh.session.filters_modified() && ghost_button(ui, t.btn_reset_filters).clicked() {
             sh.session.reset_filters();
@@ -554,14 +682,28 @@ fn action_row(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
     });
 }
 
-fn footer(ui: &mut Ui, t: &Tr, r: &ValuationResult) {
+fn footer(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult) {
     ui.add_space(8.0);
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
         ui.label(
             RichText::new(fmt2(t.footer_source_fmt, &r.source_name, r.elapsed_ms))
                 .size(11.0)
                 .color(skin().text_faint),
         );
+        // How many more checks fit into the trade limits right now (nothing to
+        // count for generated data).
+        if !r.is_demo {
+            let left = valtrix_pricecheck::ratelimit::checks_available(&sh.trade_limits());
+            // The number grows back as the windows expire.
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+            ui.label(
+                RichText::new(format!("· {}", fmt1(t.footer_checks_fmt, left)))
+                    .size(11.0)
+                    .color(if left == 0 { WARN } else { skin().text_faint }),
+            )
+            .on_hover_text(t.checks_tip);
+        }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.label(RichText::new(t.footer_esc).size(11.0).color(skin().text_faint));
         });

@@ -215,7 +215,22 @@ impl EconomyPage {
             ui.add_space(10.0);
             ui.label(RichText::new(t.econ_nothing_found).color(skin().text_faint));
         }
+        // Adaptive values sorted by value fall into runs of one currency: a sub-header
+        // names each run, so "2" next to "950" is not read as the cheaper one.
+        let grouped = self.display == Display::Adaptive && self.sort == SortBy::Value;
+        let mut group: Option<Currency> = None;
         for (i, item) in rows.iter().enumerate() {
+            if grouped {
+                let cur = self.value_in(item, &data).1;
+                // The base currencies are priced in another one by design: one opens a
+                // run only when the next row continues it, never a one-row group.
+                let base = matches!(item.id.as_str(), "divine" | "exalted" | "chaos");
+                let continues = rows.get(i + 1).is_some_and(|n| self.value_in(n, &data).1 == cur);
+                if group.is_none() || (group != Some(cur) && (!base || continues)) {
+                    group = Some(cur);
+                    group_header(ui, t, cur, width);
+                }
+            }
             ui.push_id(&item.id, |ui| self.row(ui, t, item, &data, &cols, i));
         }
         ui.add_space(10.0);
@@ -434,6 +449,25 @@ impl EconomyPage {
         self.icons.insert(url.to_owned(), tex);
         Some(id)
     }
+}
+
+/// Sub-header of a run of rows priced in the same currency (adaptive display).
+fn group_header(ui: &mut Ui, t: &Tr, cur: Currency, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let p = ui.painter();
+    let y = rect.center().y + 3.0;
+    let icon = Rect::from_center_size(pos2(rect.left() + 18.0, y), vec2(16.0, 16.0));
+    currency_icon(p, icon, cur);
+    p.text(
+        pos2(icon.right() + 6.0, y),
+        Align2::LEFT_CENTER,
+        fmt1(t.econ_priced_in_fmt, crate::i18n::currency_name(t, cur)).to_uppercase(),
+        semibold(10.5),
+        skin().text_faint,
+    );
 }
 
 /// Column x offsets inside the table.

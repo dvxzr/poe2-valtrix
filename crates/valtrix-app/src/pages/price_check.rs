@@ -103,6 +103,7 @@ impl ValtrixApp {
         let t = self.t();
         let states = lock(&self.shared).trade_limits();
         let paused = states.iter().map(|s| s.blocked_for).max().unwrap_or_default();
+        let checks = valtrix_pricecheck::ratelimit::checks_available(&states);
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
         card(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -116,6 +117,9 @@ impl ValtrixApp {
                     }
                 });
             });
+            // The answer the windows below add up to.
+            ui.label(sb(fmt1(t.checks_now_fmt, checks), 13.0).color(if checks == 0 { WARN } else { skin().text }))
+                .on_hover_text(t.checks_tip);
             ui.label(RichText::new(t.limits_hint).size(12.0).color(skin().text_dim));
             ui.add_space(8.0);
             ui.columns(2, |cols| {

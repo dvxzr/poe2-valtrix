@@ -77,6 +77,25 @@ pub struct LimitState {
     pub from_server: bool,
 }
 
+/// How many price checks (one search and one fetch each) fit into every window
+/// right now without waiting; zero while an endpoint is paused.
+pub fn checks_available(states: &[LimitState]) -> u32 {
+    states
+        .iter()
+        .map(|s| {
+            if !s.blocked_for.is_zero() {
+                return 0;
+            }
+            s.windows
+                .iter()
+                .map(|w| w.allowed.saturating_sub(w.used))
+                .min()
+                .unwrap_or(0)
+        })
+        .min()
+        .unwrap_or(0)
+}
+
 fn rule(max: u32, secs: u64) -> Rule {
     Rule {
         max,
@@ -552,6 +571,23 @@ mod tests {
         assert!(s.blocked_for.is_zero());
         l.penalise(Endpoint::Search, Some(60));
         assert!(l.snapshot(Endpoint::Search, Instant::now()).blocked_for > Duration::from_secs(50));
+    }
+
+    #[test]
+    fn checks_available_follow_the_tightest_window() {
+        let l = RateLimiter::new();
+        let both = |l: &RateLimiter| {
+            let now = Instant::now();
+            [l.snapshot(Endpoint::Search, now), l.snapshot(Endpoint::Fetch, now)]
+        };
+        // Search allows 4 in 10 s (5 minus the spare one): the tightest window.
+        assert_eq!(checks_available(&both(&l)), 4);
+        let t0 = Instant::now();
+        l.with(Endpoint::Search, |p| p.sent.push_back(t0));
+        l.with(Endpoint::Fetch, |p| p.sent.push_back(t0));
+        assert_eq!(checks_available(&both(&l)), 3);
+        l.penalise(Endpoint::Fetch, Some(60));
+        assert_eq!(checks_available(&both(&l)), 0);
     }
 
     #[test]

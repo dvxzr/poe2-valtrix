@@ -250,6 +250,12 @@ impl ValuationResult {
     pub fn more_count(&self) -> usize {
         self.more.iter().map(|m| m.more.ids.len()).sum()
     }
+
+    /// Only part of the found listings has been fetched: the price describes the
+    /// cheapest ones, not the whole result set.
+    pub fn partial_sample(&self) -> bool {
+        self.steps.iter().any(|s| s.total > s.fetched)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -753,8 +759,16 @@ fn assemble(ctx: &Context, mut scored: Vec<ScoredListing>, mut steps: Vec<Ladder
     } else {
         Confidence::Low
     };
-    let confidence = by_analogs.min(by_sellers);
-    let thin_sellers = confidence < by_analogs;
+    // A page of the cheapest listings describes the low end, not the market:
+    // until the whole result set has been seen the label stays at Medium.
+    let partial_sample = steps.iter().any(|s| s.total > s.fetched);
+    let by_coverage = if partial_sample {
+        Confidence::Medium
+    } else {
+        Confidence::High
+    };
+    let confidence = by_analogs.min(by_sellers).min(by_coverage);
+    let thin_sellers = by_sellers < by_analogs;
 
     // Thin market: bracket the price with what the analogs say about direction.
     // Weaker listings (lower tiers, missing key mods) bound it from below, stronger
@@ -839,7 +853,7 @@ fn assemble(ctx: &Context, mut scored: Vec<ScoredListing>, mut steps: Vec<Ladder
         if thin_sellers {
             reasons.push(Reason::ThinMarket { sellers: close_sellers });
         }
-        if steps.iter().any(|s| s.total > s.fetched) {
+        if partial_sample {
             reasons.push(Reason::CheapestSample {
                 seen: scored.len(),
                 total: total_found,
@@ -1146,6 +1160,54 @@ mod tests {
         .unwrap();
         assert_eq!(r.confidence, Confidence::Low);
         assert!(r.reasons.contains(&Reason::ThinMarket { sellers: 2 }));
+    }
+
+    /// Returns its listings but reports a larger result set, like one fetched page.
+    struct FirstPage(Vec<Listing>, usize);
+
+    impl MarketSource for FirstPage {
+        fn name(&self) -> &str {
+            "first page"
+        }
+        fn is_demo(&self) -> bool {
+            false
+        }
+        fn rates(&self) -> Result<Rates, MarketError> {
+            Ok(Rates::DEMO)
+        }
+        fn search(&self, _: &SearchQuery, _: &AtomicBool) -> Result<SearchResponse, MarketError> {
+            Ok(SearchResponse {
+                total: self.1,
+                listings: self.0.clone(),
+                web_url: None,
+                more: None,
+            })
+        }
+    }
+
+    #[test]
+    fn a_page_of_the_cheapest_is_never_high_confidence() {
+        let it = item("RareItem");
+        let f = SearchFilters::from_item(&it, &FilterDefaults::default());
+        let ls: Vec<Listing> = (0..10)
+            .map(|i| listing_of(i, &format!("s{i}"), 100.0, exact_stats(&f, 1.0)))
+            .collect();
+        let cfg = ValuationConfig {
+            max_steps: 1,
+            ..ValuationConfig::default()
+        };
+        let run = |source: &dyn MarketSource| run_valuation(source, &f, &cfg, &AtomicBool::new(false), |_| {}).unwrap();
+
+        let whole = run(&Fixed(ls.clone()));
+        assert_eq!(whole.confidence, Confidence::High, "{:?}", whole.reasons);
+        assert!(!whole.partial_sample());
+
+        let page = run(&FirstPage(ls, 31));
+        assert_eq!(page.confidence, Confidence::Medium, "{:?}", page.reasons);
+        assert!(page.partial_sample());
+        assert!(page.reasons.contains(&Reason::CheapestSample { seen: 10, total: 31 }));
+        // The cap is about coverage, not about the sellers.
+        assert!(!page.reasons.iter().any(|x| matches!(x, Reason::ThinMarket { .. })));
     }
 
     #[test]
