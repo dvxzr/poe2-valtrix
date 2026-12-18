@@ -13,7 +13,7 @@ deployment stays.
   --src      site sources (default: site)
   --out      output folder (default: _site, what the Pages artifact is made of)
 
-The carry-over rule: every mirror file of the previous manifest (`ninja/index.json` on
+The carry-over rule: every mirror file of the previous manifest (`ninja/files.json` on
 the published site) that was not fetched again in this run is downloaded from the
 published site and published again, byte for byte. The one exception: the run crawled
 successfully and the file has not been refreshed for MAX_AGE (a league poe.ninja no
@@ -93,17 +93,20 @@ def check_sources(src: str) -> None:
 
 
 def previous_manifest(live: str, crawled: bool) -> dict | None:
-    raw = fetch(f"{live}/ninja/index.json")
+    raw = fetch(f"{live}/ninja/{ninja_mirror.MANIFEST}")
+    if raw is None:
+        # The name the manifest had until December 2026.
+        raw = fetch(f"{live}/ninja/index.json")
     if raw is None:
         if not crawled:
-            raise BuildError("no published mirror to carry over (ninja/index.json is a 404); run with --crawl")
+            raise BuildError("no published mirror to carry over (no manifest on the published site); run with --crawl")
         print("no previous manifest: first publication")
         return None
     try:
         prev = json.loads(raw.decode("utf-8"))
         prev["leagues"][0]["slug"]  # shape check
     except (UnicodeDecodeError, ValueError, LookupError, TypeError) as e:
-        raise BuildError(f"published ninja/index.json is not a manifest: {e}") from e
+        raise BuildError(f"the published mirror manifest is not a manifest: {e}") from e
     return prev
 
 
@@ -223,9 +226,10 @@ def verify(out: str, live: str, prev: dict | None, expired: list) -> None:
     for root, _, files in os.walk(ninja):
         for name in files:
             path = os.path.join(root, name)
-            if name.endswith(".html"):
+            # Pages serves index.html, and index.json too, as the folder itself.
+            if name.endswith(".html") or name.startswith("index."):
                 raise BuildError(f"{path}: the mirror folder must not open as a page")
-            if os.path.relpath(path, ninja) == "index.json":
+            if os.path.relpath(path, ninja) == ninja_mirror.MANIFEST:
                 continue
             with open(path, "rb") as f:
                 if not mirror_json(f.read()):
@@ -233,8 +237,8 @@ def verify(out: str, live: str, prev: dict | None, expired: list) -> None:
             count += 1
     if count == 0:
         raise BuildError("the mirror is empty")
-    if not os.path.isfile(os.path.join(ninja, "index.json")):
-        raise BuildError("ninja/index.json is missing")
+    if not os.path.isfile(os.path.join(ninja, ninja_mirror.MANIFEST)):
+        raise BuildError(f"ninja/{ninja_mirror.MANIFEST} is missing")
     for old in (prev or {}).get("leagues", []):
         for t in old.get("types", []):
             name = f"{old['slug']}/{t}"

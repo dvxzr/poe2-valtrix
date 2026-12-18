@@ -33,6 +33,9 @@ TYPES = [
     "Verisium", "Forgemarks",
 ]
 PAUSE = 1.0  # seconds between requests: one polite client
+# The list of mirrored files. Not `index.json`: GitHub Pages serves a folder's
+# `index.json` as the folder itself, and `ninja/` must not open as a page.
+MANIFEST = "files.json"
 
 
 def slug(league: str) -> str:
@@ -90,7 +93,7 @@ def crawl(out: str) -> tuple[bool, list]:
 
 
 def manifest(leagues: list, generated_at: int) -> dict:
-    """`ninja/index.json`: what the mirror holds. The app does not read it; the next
+    """`ninja/files.json`: what the mirror holds. The app does not read it; the next
     build does, to carry over the files it could not fetch again. `fetched_at` maps a
     type to the time its file was last fetched from poe.ninja."""
     return {"generated_at": generated_at, "source": "https://poe.ninja", "leagues": leagues}
@@ -98,7 +101,7 @@ def manifest(leagues: list, generated_at: int) -> dict:
 
 def write_manifest(out: str, index: dict) -> None:
     os.makedirs(os.path.join(out, "ninja"), exist_ok=True)
-    with open(os.path.join(out, "ninja", "index.json"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out, "ninja", MANIFEST), "w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, indent=1)
 
 
