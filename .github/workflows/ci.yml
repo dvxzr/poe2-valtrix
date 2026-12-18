@@ -4,8 +4,10 @@ name: ci
 on:
   push:
     branches: [main]
+    paths-ignore: ["site/**"] # the site is built and checked by pages.yml
   pull_request:
     branches: [main]
+    paths-ignore: ["site/**"]
 
 permissions:
   contents: read

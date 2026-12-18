@@ -7,6 +7,8 @@
 Price checks in one keystroke · live economy · build library and comparison ·
 crafting simulator · trade history · play statistics
 
+**[Website](https://dvxzr.github.io/poe2-valtrix/)** · **[Download](https://github.com/dvxzr/poe2-valtrix/releases/latest)** · **[Changelog](CHANGELOG.md)**
+
 [![CI](https://github.com/dvxzr/poe2-valtrix/actions/workflows/ci.yml/badge.svg)](https://github.com/dvxzr/poe2-valtrix/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/dvxzr/poe2-valtrix?sort=semver)](https://github.com/dvxzr/poe2-valtrix/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -310,6 +312,17 @@ config, so use portable mode (`portable.flag` next to a copied exe) for clean sh
 3. The release workflow checks that the tag matches the crate version, builds
    `valtrix-<version>-windows-x64.zip` and its `.sha256`, and publishes the GitHub
    Release. Installed copies will offer the update.
+4. If the interface changed, refresh the site's screenshots:
+   `powershell -File tools/site_screenshots.ps1` (uses `target\release\valtrix.exe`),
+   then update "Valtrix X.Y.Z" in the two captions of `site/index.html`.
+
+The [website](https://dvxzr.github.io/poe2-valtrix/) is the `site/` folder, published
+as it is by `.github/workflows/pages.yml` on every push that changes it. The same
+workflow refreshes the poe.ninja data mirror every hour; `tools/pages_build.py`
+assembles both and refuses to publish one without the other. To look at the site
+before pushing: `python tools/pages_build.py --live https://dvxzr.github.io/poe2-valtrix`
+(asks only the published site, not poe.ninja), then serve `_site` from a folder named
+`poe2-valtrix`.
 
 </details>
 

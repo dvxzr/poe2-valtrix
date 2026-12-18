@@ -1,0 +1,76 @@
+# Builds and deploys the GitHub Pages site: the static pages from site/ plus the hourly
+# poe.ninja data mirror under ninja/ (https://poe.ninja/docs/api: "Desktop apps … should
+# proxy these requests through their own backend"; released copies of Valtrix read it).
+# A deployment replaces the whole Pages site, so every run assembles both parts, and
+# tools/pages_build.py refuses to produce an incomplete one: a failed run publishes
+# nothing and the previous deployment stays.
+# Requires: public repo, Settings → Pages → Source: GitHub Actions.
+name: pages
+
+on:
+  schedule:
+    - cron: "23 * * * *" # hourly crawl; poe.ninja PoE 2 data refreshes about hourly
+  push:
+    branches: [main]
+    # A push never asks poe.ninja for anything: the published mirror is carried over.
+    paths: ["site/**", "tools/pages_build.py", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+    inputs:
+      crawl:
+        description: "Fetch poe.ninja (off: carry the published mirror over)"
+        type: boolean
+        default: true
+      deploy:
+        description: "Deploy (off: dry run, the result is the site-preview artifact)"
+        type: boolean
+        default: true
+      live_base:
+        description: "Published site to carry mirror files over from (empty: this repository's Pages URL)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble _site
+        env:
+          LIVE_BASE: ${{ inputs.live_base }}
+          CRAWL: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.crawl) }}
+        run: |
+          live="${LIVE_BASE:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}}"
+          args=""
+          if [ "$CRAWL" = "true" ]; then args="--crawl"; fi
+          python3 tools/pages_build.py --src site --out _site --live "$live" $args
+      - if: ${{ github.event_name != 'workflow_dispatch' || inputs.deploy }}
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - if: ${{ github.event_name == 'workflow_dispatch' && !inputs.deploy }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: site-preview
+          path: _site
+          retention-days: 3
+
+  deploy:
+    needs: build
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.deploy }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -3,14 +3,17 @@
 poe.ninja asks desktop apps not to call its API from every user's machine but to go
 through their own backend (https://poe.ninja/docs/api). This script is that backend:
 a GitHub Actions job runs it once an hour (poe.ninja's PoE 2 data refreshes about
-hourly), and the result is published as static files on GitHub Pages. The app reads
+hourly), and the result is published as static files on GitHub Pages, next to the
+project's site (`tools/pages_build.py` assembles both). The app reads
 `<pages>/ninja/<league-slug>/<Type>.json` — the poe.ninja response, unchanged.
 
 Only the documented public endpoints are used:
   GET /poe2/api/economy/leagues
   GET /poe2/api/economy/exchange/current/overview?league=..&type=..
 
-Usage: python tools/ninja_mirror.py <out-dir>   (env MIRROR_LIMIT=n: first n types only)
+The crawl itself is `crawl()`; `tools/pages_build.py --crawl` calls it. Run on its own
+(`python tools/ninja_mirror.py [out-dir]`, default `_site`) it writes only the mirror.
+Env MIRROR_LIMIT=n: first n types only.
 """
 
 import json
@@ -43,11 +46,20 @@ def get(url: str):
         return json.loads(r.read().decode("utf-8"))
 
 
-def main() -> int:
-    out = sys.argv[1] if len(sys.argv) > 1 else "site"
+def crawl(out: str) -> tuple[bool, list]:
+    """Fetches every league's overviews into `<out>/ninja/<slug>/<Type>.json`.
+
+    Returns `(ok, leagues)`: `leagues` lists what was written (`id`, `name`, `slug`,
+    `types`); `ok` is false when the league list could not be read or more than half of
+    the requests failed — such a run must not be published.
+    """
     limit = int(os.environ.get("MIRROR_LIMIT", "0")) or len(TYPES)
-    leagues = get(f"{BASE}/leagues")
-    index = {"generated_at": int(time.time()), "source": "https://poe.ninja", "leagues": []}
+    try:
+        leagues = get(f"{BASE}/leagues")
+    except Exception as e:  # noqa: BLE001
+        print(f"leagues: {e}", file=sys.stderr)
+        return False, []
+    written = []
     failures = 0
     for lg in leagues:
         lid = lg["id"]
@@ -70,22 +82,34 @@ def main() -> int:
             with open(os.path.join(path, f"{t}.json"), "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
             entry["types"].append(t)
-        index["leagues"].append(entry)
+        written.append(entry)
         print(f"{lid}: {len(entry['types'])} types")
+    # Publish only if most of it worked; a failed run keeps the previous deployment.
+    total = len(leagues) * limit
+    return total > 0 and failures <= total // 2, written
+
+
+def manifest(leagues: list, generated_at: int) -> dict:
+    """`ninja/index.json`: what the mirror holds. The app does not read it; the next
+    build does, to carry over the files it could not fetch again. `fetched_at` maps a
+    type to the time its file was last fetched from poe.ninja."""
+    return {"generated_at": generated_at, "source": "https://poe.ninja", "leagues": leagues}
+
+
+def write_manifest(out: str, index: dict) -> None:
     os.makedirs(os.path.join(out, "ninja"), exist_ok=True)
     with open(os.path.join(out, "ninja", "index.json"), "w", encoding="utf-8") as f:
         json.dump(index, f, ensure_ascii=False, indent=1)
-    with open(os.path.join(out, "index.html"), "w", encoding="utf-8") as f:
-        f.write(
-            "<!doctype html><meta charset=utf-8><title>Valtrix data mirror</title>"
-            "<p>Hourly mirror of poe.ninja PoE 2 economy data for "
-            "<a href='https://github.com/dvxzr/poe2-valtrix'>Valtrix</a>. "
-            "Data: <a href='https://poe.ninja'>poe.ninja</a>. "
-            "This product isn't affiliated with or endorsed by Grinding Gear Games in any way.</p>"
-        )
-    # Publish only if most of it worked; a failed run keeps the previous deployment.
-    total = len(leagues) * limit
-    return 1 if total == 0 or failures > total // 2 else 0
+
+
+def main() -> int:
+    out = sys.argv[1] if len(sys.argv) > 1 else "_site"
+    now = int(time.time())
+    ok, leagues = crawl(out)
+    for lg in leagues:
+        lg["fetched_at"] = {t: now for t in lg["types"]}
+    write_manifest(out, manifest(leagues, now))
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

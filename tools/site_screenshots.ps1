@@ -1,0 +1,89 @@
+# Screenshots for the site (site/assets/img/*.jpg and site/assets/og.jpg).
+#
+# Renders the pages of a built valtrix.exe with its offline demo data (the developer
+# screenshot mode, see README "Developer screenshots") and converts them to JPEG.
+# The exe is copied to a temporary folder with a portable.flag next to it, so your own
+# settings and data are neither used nor touched.
+#
+#   powershell -File tools/site_screenshots.ps1 [-Exe target\release\valtrix.exe]
+#
+# After a release: run it, then update "Valtrix X.Y.Z" in the captions of site/index.html.
+param(
+    [string]$Exe = "target\release\valtrix.exe",
+    [int]$Quality = 82,
+    # Hub pages are cut above the sidebar's status pills: those depend on the machine
+    # (a running copy of Valtrix holds the hotkey), the rest of the page does not.
+    [int]$PageHeight = 688,
+    [int]$OverlayHeight = 900
+)
+$ErrorActionPreference = "Stop"
+Add-Type -AssemblyName System.Drawing
+
+$repo = Split-Path -Parent $PSScriptRoot
+$exePath = (Resolve-Path (Join-Path $repo $Exe)).Path
+$img = Join-Path $repo "site\assets\img"
+$work = Join-Path ([System.IO.Path]::GetTempPath()) "valtrix-site-shots"
+if (Test-Path $work) { Remove-Item -Recurse -Force $work -Confirm:$false }
+New-Item -ItemType Directory -Force (Join-Path $work "app") | Out-Null
+New-Item -ItemType Directory -Force $img | Out-Null
+Copy-Item $exePath (Join-Path $work "app\valtrix.exe")
+New-Item -ItemType File (Join-Path $work "app\portable.flag") | Out-Null
+
+# Runs the app once in screenshot mode; returns the folder with hub.png / overlay.png.
+function Invoke-Shot([string]$Name, [hashtable]$Vars) {
+    $out = Join-Path $work $Name
+    New-Item -ItemType Directory -Force $out | Out-Null
+    $all = @{ VALTRIX_DEV_SHOT = $out; VALTRIX_DEV_LANG = "en"; VALTRIX_DEV_THEME = "valtrix" } + $Vars
+    foreach ($k in $all.Keys) { Set-Item -Path "env:$k" -Value $all[$k] }
+    try {
+        Start-Process -FilePath (Join-Path $work "app\valtrix.exe") -Wait
+    } finally {
+        foreach ($k in $all.Keys) { Remove-Item -Path "env:$k" -ErrorAction SilentlyContinue }
+    }
+    return $out
+}
+
+# Top-left crop of a PNG saved as JPEG.
+function Save-Jpeg([string]$Png, [string]$Jpg, [int]$Width, [int]$Height) {
+    if (-not (Test-Path $Png)) { throw "missing screenshot: $Png" }
+    $src = [System.Drawing.Image]::FromFile($Png)
+    try {
+        if ($src.Width -lt $Width -or $src.Height -lt $Height) {
+            throw "$Png is $($src.Width)x$($src.Height), expected at least ${Width}x$Height"
+        }
+        $bmp = New-Object System.Drawing.Bitmap $Width, $Height
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $rect = New-Object System.Drawing.Rectangle 0, 0, $Width, $Height
+        $g.DrawImage($src, $rect, $rect, [System.Drawing.GraphicsUnit]::Pixel)
+        $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
+        $ep = New-Object System.Drawing.Imaging.EncoderParameters 1
+        $ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), ([long]$Quality)
+        $bmp.Save($Jpg, $codec, $ep)
+        $g.Dispose(); $bmp.Dispose()
+    } finally {
+        $src.Dispose()
+    }
+    "{0}: {1:N0} KB" -f (Split-Path -Leaf $Jpg), ((Get-Item $Jpg).Length / 1KB)
+}
+
+$pages = @(
+    @{ name = "dashboard"; vars = @{ VALTRIX_DEV_PAGE = "dashboard" } },
+    # The economy page needs a few seconds to load its data and icons.
+    @{ name = "economy"; vars = @{ VALTRIX_DEV_PAGE = "economy"; VALTRIX_DEV_SHOT_AT = "7" } },
+    @{ name = "build"; vars = @{ VALTRIX_DEV_PAGE = "build" } },
+    @{ name = "craft"; vars = @{ VALTRIX_DEV_PAGE = "craft" } },
+    @{ name = "shop"; vars = @{ VALTRIX_DEV_PAGE = "shop" } }
+)
+foreach ($p in $pages) {
+    $dir = Invoke-Shot $p.name $p.vars
+    Save-Jpeg (Join-Path $dir "hub.png") (Join-Path $img "$($p.name).jpg") 1120 $PageHeight
+}
+
+$dir = Invoke-Shot "overlay" @{ VALTRIX_DEV_PAGE = "pricecheck"; VALTRIX_DEV_ITEM = "0"; VALTRIX_DEV_TALL = "1"; VALTRIX_DEV_STYLE = "detailed" }
+Save-Jpeg (Join-Path $dir "overlay.png") (Join-Path $img "overlay.jpg") 420 $OverlayHeight
+
+# Open Graph preview: the dashboard at 1200 px, top 630 px.
+$dir = Invoke-Shot "og" @{ VALTRIX_DEV_PAGE = "dashboard"; VALTRIX_DEV_WIDTH = "1200" }
+Save-Jpeg (Join-Path $dir "hub.png") (Join-Path $repo "site\assets\og.jpg") 1200 630
+
+Remove-Item -Recurse -Force $work -Confirm:$false
