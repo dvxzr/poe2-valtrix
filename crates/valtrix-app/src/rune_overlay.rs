@@ -4,14 +4,23 @@
 //! (`valtrix-expedition`) and their poe.ninja prices are drawn beside them. The picture is
 //! dropped right after reading. The window lets every click through to the game and goes
 //! away on Esc, a second press, a click anywhere else, or when the game is left.
+//!
+//! With the automatic prices on (off by default, [`watch`]) the panel is looked for while
+//! the game is in front: the prices come and go with it and follow the scrolled list. Esc
+//! and clicks stay with the game then, and the hotkey hides or shows the prices.
+//!
+//! Where to look can be chosen by hand ([`area`]); by default it is the whole window.
+
+mod area;
+mod watch;
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use egui::{
-    Align2, Context, CornerRadius, FontId, Rect, Stroke, StrokeKind, Ui, ViewportBuilder, ViewportCommand, ViewportId,
-    pos2, vec2,
+    Align2, Color32, Context, CornerRadius, FontId, Rect, Stroke, StrokeKind, Ui, ViewportBuilder, ViewportCommand,
+    ViewportId, pos2, vec2,
 };
 use valtrix_core::config::{AppConfig, Language};
 use valtrix_economy::{Category, EconomyService, Overview};
@@ -22,6 +31,8 @@ use valtrix_pricecheck::currency::{Currency, Rates};
 use crate::pages::expedition::strings::{Et, et};
 use crate::theme::*;
 use crate::widgets::*;
+use area::{Picked, Picker};
+use watch::{Auto, Watch};
 
 /// The poe.ninja categories the rewards are in.
 const CATEGORIES: [Category; 5] = [
@@ -31,6 +42,7 @@ const CATEGORIES: [Category; 5] = [
     Category::Verisium,
     Category::UncutGems,
 ];
+const TITLE: &str = "Valtrix — Expedition";
 const OFF_SCREEN: egui::Pos2 = pos2(-32000.0, -32000.0);
 /// A message (nothing found) goes away by itself.
 const MESSAGE_FOR: Duration = Duration::from_secs(4);
@@ -62,6 +74,8 @@ struct View {
     drawn: Option<(usize, bool)>,
     /// Prices in screen pixels: a click on them keeps the window.
     pills: Vec<Rect>,
+    /// Shown without a press: goes away with the panel, not on Esc or a click.
+    auto: bool,
     dev: bool,
 }
 
@@ -71,14 +85,27 @@ struct State {
     league: String,
     lang: Language,
     dev_prices: Vec<Arc<Overview>>,
+    picker: Option<Picker>,
+    picked: Option<Picked>,
 }
 
 type Found = Result<(Rect, Option<Panel>), String>;
 
+enum Msg {
+    Pressed(Found),
+    Auto(Auto),
+}
+
 pub struct RuneOverlay {
     state: Arc<Mutex<State>>,
-    tx: Sender<Found>,
-    rx: Receiver<Found>,
+    tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    watch: Option<Watch>,
+    region: Option<[f32; 4]>,
+    /// The rows of the panel that is open, as the watcher read them.
+    last_auto: Option<(Rect, Vec<Row>)>,
+    /// The automatic prices were hidden by hand until the panel is closed.
+    muted: bool,
     busy: bool,
     last_press: Option<Instant>,
     game_lang: Option<GameLang>,
@@ -99,9 +126,15 @@ impl RuneOverlay {
                 league: String::new(),
                 lang: Language::default(),
                 dev_prices: Vec::new(),
+                picker: None,
+                picked: None,
             })),
             tx,
             rx,
+            watch: None,
+            region: None,
+            last_auto: None,
+            muted: false,
             busy: false,
             last_press: None,
             game_lang: None,
@@ -109,14 +142,42 @@ impl RuneOverlay {
         }
     }
 
-    pub fn is_open(&self) -> bool {
-        lock(&self.state).view.is_some()
+    /// Esc closes the prices shown on a press; the automatic ones leave it to the game.
+    pub fn takes_escape(&self) -> bool {
+        lock(&self.state).view.as_ref().is_some_and(|v| !v.auto)
     }
 
     /// Esc, taken from the game while the prices are shown.
     pub fn dismiss(&mut self, ctx: &Context) {
-        if lock(&self.state).view.take().is_some() {
+        if self.takes_escape() {
+            lock(&self.state).view = None;
             close(ctx);
+        }
+    }
+
+    /// Lets the user draw where the rewards are, over the game. False: no game window.
+    pub fn pick_area(&self, ctx: &Context) -> bool {
+        let Some(game) = screen::game_rect() else {
+            return false;
+        };
+        let mut st = lock(&self.state);
+        st.view = None;
+        st.picker = Some(Picker::new(window_of(game), self.region));
+        drop(st);
+        // The hub is usually over the game.
+        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Minimized(true));
+        ctx.request_repaint();
+        true
+    }
+
+    /// The area just drawn.
+    pub fn take_area(&self, ctx: &Context) -> Option<[f32; 4]> {
+        let picked = lock(&self.state).picked.take()?;
+        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
+        match picked {
+            Picked::Area(a) => Some(a),
+            Picked::Cancelled => None,
         }
     }
 
@@ -129,19 +190,28 @@ impl RuneOverlay {
         self.last_press = Some(now);
         {
             let mut st = lock(&self.state);
-            if st.view.take().is_some() {
+            if let Some(v) = st.view.take() {
+                self.muted = v.auto;
                 drop(st);
                 close(ctx);
                 return;
             }
         }
+        if self.muted
+            && let Some((game, rows)) = self.last_auto.clone()
+        {
+            self.muted = false;
+            self.open(ctx, game, Content::Rows(rows), true, false);
+            return;
+        }
         self.busy = true;
-        let (tx, ctx, last) = (self.tx.clone(), ctx.clone(), self.game_lang);
+        let last = self.game_lang.or(Some(usual_client(lock(&self.state).lang)));
+        let (tx, ctx, region) = (self.tx.clone(), ctx.clone(), self.region);
         let spawned = std::thread::Builder::new().name("runes".into()).spawn(move || {
-            let found = screen::capture_game()
+            let found = screen::capture_game(region)
                 .map_err(|e| e.to_string())
-                .map(|s| read(&s, last));
-            let _ = tx.send(found);
+                .map(|(shot, window)| (window_of(window), read(&shot, window, last)));
+            let _ = tx.send(Msg::Pressed(found));
             ctx.request_repaint();
         });
         self.busy = spawned.is_ok();
@@ -157,16 +227,26 @@ impl RuneOverlay {
             }
             st.lang = cfg.general.language;
         }
-        while let Ok(found) = self.rx.try_recv() {
+        self.sync_watch(ctx, cfg);
+        while let Ok(msg) = self.rx.try_recv() {
+            let found = match msg {
+                Msg::Pressed(found) => found,
+                Msg::Auto(a) => {
+                    if self.watch.is_some() {
+                        self.auto(ctx, a);
+                    }
+                    continue;
+                }
+            };
             self.busy = false;
             let s = et(cfg.general.language);
             match found {
                 Ok((game, Some(panel))) => {
                     tracing::info!("expedition rewards: {} rows, client {:?}", panel.rows.len(), panel.lang);
                     self.game_lang = Some(panel.lang);
-                    self.open(ctx, game, Content::Rows(panel.rows), false);
+                    self.open(ctx, game, Content::Rows(panel.rows), false, false);
                 }
-                Ok((game, None)) => self.open(ctx, game, Content::Message(s.ov_nothing.to_owned()), false),
+                Ok((game, None)) => self.open(ctx, game, Content::Message(s.ov_nothing.to_owned()), false, false),
                 // Pressed outside the game: nothing to show and nowhere to show it.
                 Err(e) => tracing::info!("expedition rewards: {e}"),
             }
@@ -199,7 +279,49 @@ impl RuneOverlay {
         }
     }
 
-    fn open(&mut self, ctx: &Context, game: Rect, content: Content, dev: bool) {
+    /// Starts, stops or redirects the watcher as the settings say.
+    fn sync_watch(&mut self, ctx: &Context, cfg: &AppConfig) {
+        let on = cfg.expedition.auto_prices;
+        if self.region != cfg.expedition.region {
+            self.region = cfg.expedition.region;
+            if let Some(w) = &self.watch {
+                w.set_region(self.region);
+            }
+        }
+        if on && self.watch.is_none() {
+            self.watch = Watch::start(ctx, self.tx.clone(), self.region, usual_client(cfg.general.language));
+            let st = lock(&self.state);
+            for cat in CATEGORIES {
+                st.econ.ensure(&st.league, cat); // at hand when the panel opens
+            }
+        } else if !on && self.watch.take().is_some() {
+            self.auto(ctx, Auto::Gone);
+        }
+    }
+
+    /// What the watcher has seen.
+    fn auto(&mut self, ctx: &Context, a: Auto) {
+        match a {
+            Auto::Rows(game, panel) => {
+                tracing::debug!("expedition rewards: {} rows, by itself", panel.rows.len());
+                self.last_auto = Some((game, panel.rows.clone()));
+                if !self.muted {
+                    self.open(ctx, game, Content::Rows(panel.rows), true, false);
+                }
+            }
+            Auto::Gone => {
+                self.last_auto = None;
+                self.muted = false;
+                let mut st = lock(&self.state);
+                if st.view.as_ref().is_some_and(|v| v.auto) {
+                    st.view = None;
+                    close(ctx);
+                }
+            }
+        }
+    }
+
+    fn open(&mut self, ctx: &Context, game: Rect, content: Content, auto: bool, dev: bool) {
         let mut st = lock(&self.state);
         if matches!(content, Content::Rows(_)) && !dev {
             for cat in CATEGORIES {
@@ -207,6 +329,14 @@ impl RuneOverlay {
             }
         }
         let window = window_rect(game, &content);
+        let content = match (&mut st.view, content) {
+            // Scrolled: the window stays, only the prices change.
+            (Some(v), Content::Rows(rows)) if v.auto && auto && same_place(v.window, window) => {
+                v.set_rows(ctx, rows);
+                return;
+            }
+            (_, c) => c,
+        };
         st.view = Some(View {
             content,
             game,
@@ -217,6 +347,7 @@ impl RuneOverlay {
             painted: false,
             drawn: None,
             pills: Vec::new(),
+            auto,
             dev,
         });
         drop(st);
@@ -243,14 +374,15 @@ impl RuneOverlay {
             .map(Arc::new)
             .into_iter()
             .collect();
-        let (game, panel) = read(&shot, None);
-        if let Some(panel) = panel {
-            self.open(ctx, game, Content::Rows(panel.rows), true);
+        let window = [0, 0, width as i32, height as i32];
+        if let Some(panel) = read(&shot, window, None) {
+            self.open(ctx, window_of(window), Content::Rows(panel.rows), false, true);
         }
     }
 
     /// Call every root pass; keeps the window alive while there is something to show.
     pub fn show(&self, ctx: &Context) {
+        self.show_picker(ctx);
         let (window, staged, painted) = {
             let st = lock(&self.state);
             let Some(v) = &st.view else {
@@ -260,7 +392,7 @@ impl RuneOverlay {
         };
         let ppp = ctx.pixels_per_point().max(0.1);
         let builder = ViewportBuilder::default()
-            .with_title("Valtrix — Expedition")
+            .with_title(TITLE)
             .with_decorations(false)
             .with_transparent(true)
             .with_always_on_top()
@@ -268,6 +400,7 @@ impl RuneOverlay {
             .with_resizable(false)
             .with_has_shadow(false)
             .with_active(false)
+            .with_visible(false) // shown by its first frame, as the price check overlay
             .with_mouse_passthrough(painted)
             .with_position(if staged { OFF_SCREEN } else { window.min / ppp })
             .with_inner_size(window.size() / ppp);
@@ -275,6 +408,60 @@ impl RuneOverlay {
         ctx.show_viewport_deferred(id(), builder, move |ui, _class| {
             overlay_ui(ui, &mut lock(&state));
         });
+        if staged {
+            // A hidden window gets no paint events: ask for its first frame.
+            ctx.request_repaint_of(id());
+        }
+    }
+}
+
+impl RuneOverlay {
+    fn show_picker(&self, ctx: &Context) {
+        let (builder, staged) = match &lock(&self.state).picker {
+            Some(p) => (p.builder(ctx.pixels_per_point().max(0.1)), p.staged()),
+            None => return,
+        };
+        let state = self.state.clone();
+        ctx.show_viewport_deferred(area::id(), builder, move |ui, _class| {
+            let mut st = lock(&state);
+            let lang = st.lang;
+            let Some(picked) = st.picker.as_mut().and_then(|p| p.ui(ui, lang)) else {
+                return;
+            };
+            st.picker = None;
+            st.picked = Some(picked);
+            let ctx = ui.ctx();
+            ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::RequestPaintWhileHidden);
+            ctx.request_repaint_of(ViewportId::ROOT);
+        });
+        if staged {
+            ctx.request_repaint_of(area::id());
+        }
+    }
+}
+
+impl View {
+    /// Other rows in the same window.
+    fn set_rows(&mut self, ctx: &Context, rows: Vec<Row>) {
+        self.content = Content::Rows(rows);
+        self.painted = false;
+        self.drawn = None;
+        self.pills.clear();
+        ctx.send_viewport_cmd_to(id(), ViewportCommand::MousePassthrough(false));
+        ctx.request_repaint_of(id());
+    }
+}
+
+/// The game's language is tried first in the app's one; the right one is found anyway.
+fn usual_client(lang: Language) -> GameLang {
+    match lang {
+        Language::Ru => GameLang::Ru,
+        Language::De => GameLang::De,
+        Language::Fr => GameLang::Fr,
+        Language::Es => GameLang::Es,
+        Language::PtBr => GameLang::Pt,
+        Language::En | Language::Uk | Language::Pl => GameLang::En,
     }
 }
 
@@ -283,12 +470,25 @@ fn close(ctx: &Context) {
     ctx.request_repaint_of(ViewportId::ROOT);
 }
 
-/// The game window and the rewards on it, positions in screen pixels.
-fn read(shot: &Shot, last: Option<GameLang>) -> (Rect, Option<Panel>) {
-    let game = Rect::from_min_size(
-        pos2(shot.left as f32, shot.top as f32),
-        vec2(shot.width as f32, shot.height as f32),
-    );
+/// The game window (left, top, width, height) in screen pixels.
+fn window_of(w: [i32; 4]) -> Rect {
+    let [x, y, w, h] = w.map(|v| v as f32);
+    Rect::from_min_size(pos2(x, y), vec2(w, h))
+}
+
+/// A picture of the game `window` or of a part of it.
+fn picture(shot: &Shot, window: [i32; 4]) -> Picture<'_> {
+    Picture {
+        width: shot.width as usize,
+        height: shot.height as usize,
+        bgra: &shot.bgra,
+        window_height: window[3] as usize,
+    }
+}
+
+/// The rewards on a picture, positions in screen pixels.
+fn read(shot: &Shot, window: [i32; 4], last: Option<GameLang>) -> Option<Panel> {
+    let at = pos2(shot.left as f32, shot.top as f32);
     let tag = screen::languages().into_iter().find(|l| is_traditional_chinese(l));
     let chinese = |line: &valtrix_expedition::Gray| -> Option<String> {
         let line = Shot {
@@ -302,23 +502,12 @@ fn read(shot: &Shot, last: Option<GameLang>) -> (Rect, Option<Panel>) {
         let words = lines.into_iter().flat_map(|l| l.words).map(|w| w.text);
         Some(words.collect::<Vec<_>>().join(" "))
     };
-    let pic = Picture {
-        width: shot.width as usize,
-        height: shot.height as usize,
-        bgra: &shot.bgra,
-        window_height: shot.height as usize,
-    };
-    let mut panel = valtrix_expedition::read(pic, last, tag.is_some().then_some(&chinese));
+    let mut panel = valtrix_expedition::read(picture(shot, window), last, tag.is_some().then_some(&chinese));
     for r in panel.iter_mut().flat_map(|p| &mut p.rows) {
-        r.area = [
-            r.area[0] + game.left(),
-            r.area[1] + game.top(),
-            r.area[2] + game.left(),
-            r.area[3] + game.top(),
-        ];
-        r.edge += game.left();
+        r.area = [r.area[0] + at.x, r.area[1] + at.y, r.area[2] + at.x, r.area[3] + at.y];
+        r.edge += at.x;
     }
-    (game, panel)
+    panel
 }
 
 /// Windows' name of the recognizer for Traditional Chinese.
@@ -334,6 +523,8 @@ fn scale(game: Rect) -> f32 {
 const PILL_W: f32 = 250.0;
 /// From the edge of the rows to the prices: past the panel's frame and scroll bar.
 const GAP: f32 = 50.0;
+/// Of the window around the prices.
+const MARGIN: f32 = 4.0;
 const ROW_W: f32 = 494.0;
 
 /// Where the prices start, and whether they are left of the panel.
@@ -357,17 +548,18 @@ fn window_rect(game: Rect, content: &Content) -> Rect {
         Content::Rows(rows) => {
             let edge = rows.first().map_or(game.center().x, |r| r.edge);
             let x = pills_x(game, edge);
-            let left = rows.iter().map(|r| r.area[0]).fold(x, f32::min);
-            let (top, bottom) = (
-                rows.iter().map(|r| r.area[1]).fold(f32::MAX, f32::min),
-                rows.iter().map(|r| r.area[3]).fold(f32::MIN, f32::max),
-            );
+            // The whole height: the list scrolls beside it.
             Rect::from_min_max(
-                pos2(left - 24.0 * k, top - 34.0 * k),
-                pos2((x + PILL_W * k).max(edge) + 12.0 * k, bottom + 62.0 * k),
+                pos2((x - MARGIN * k).round(), game.top()),
+                pos2((x + PILL_W * k).round(), game.bottom()),
             )
         }
     }
+}
+
+/// A few pixels aside are the same panel, found a little differently.
+fn same_place(a: Rect, b: Rect) -> bool {
+    (a.min - b.min).abs().max_elem() <= 8.0 && (a.max - b.max).abs().max_elem() <= 8.0
 }
 
 /// What a row is worth, in exalted orbs.
@@ -423,7 +615,7 @@ fn overlay_ui(ui: &mut Ui, st: &mut State) {
     let k = scale(v.game) / ppp;
     let s = et(st.lang);
 
-    let age = v.shown_at.elapsed().as_secs_f32() / 0.16;
+    let age = v.shown_at.elapsed().as_secs_f32() / 0.08;
     if v.staged.is_some() {
         ui.multiply_opacity(0.0);
         ctx.request_repaint();
@@ -445,42 +637,36 @@ fn overlay_ui(ui: &mut Ui, st: &mut State) {
             let top = best(&worths);
             let rates = prices.first().and_then(rates);
             v.pills.clear();
-            let x = pills_x(v.game, rows.first().map_or(0.0, |r| r.edge));
-            for (i, (row, w)) in rows.iter().zip(&worths).enumerate() {
+            // Of the window, not of the rows: these are found a pixel aside now and then.
+            let x = v.window.left() + MARGIN * scale(v.game);
+            let p = ui.painter();
+            let cells: Vec<Option<Cell>> = worths
+                .iter()
+                .map(|w| cell(p, s, k, *w, rates.as_ref(), loading))
+                .collect();
+            let most = worths.iter().flatten().map(|w| w.total()).fold(0.0, f64::max);
+            for (i, ((row, c), w)) in rows.iter().zip(&cells).zip(&worths).enumerate() {
+                let Some(c) = c else { continue };
+                let share = w.filter(|_| most > 0.0).map_or(0.0, |w| (w.total() / most) as f32);
                 let y = (row.area[1] + row.area[3]) / 2.0;
-                let is_top = top == Some(i);
-                if is_top {
-                    let m = 9.0 * scale(v.game);
-                    let r = Rect::from_min_max(
-                        at(row.area[0] - m, row.area[1] - m * 0.8),
-                        at(row.area[2] + m, row.area[3] + m * 0.8),
-                    );
-                    let p = ui.painter();
-                    // Light outside the row only: its text stays readable.
-                    for (w, a) in [(9.0, 0.10), (6.0, 0.16), (4.0, 0.25)] {
-                        let soft = Stroke::new(w, accent().gamma_multiply(a));
-                        p.rect_stroke(r, CornerRadius::same(5), soft, StrokeKind::Outside);
-                    }
-                    p.rect_stroke(
-                        r,
-                        CornerRadius::same(5),
-                        Stroke::new(2.0, accent_hi()),
-                        StrokeKind::Outside,
-                    );
-                }
-                let r = pill(ui, s, at(x, y), k, *w, rates.as_ref(), is_top, loading);
+                let r = price(p, at(x, y), k, c, share, top == Some(i));
                 v.pills.push(Rect::from_min_max(
                     origin + r.min.to_vec2() * ppp,
                     origin + r.max.to_vec2() * ppp,
                 ));
             }
-            if let Some(last) = rows.last() {
-                footer(ui, st.lang, at(x, last.area[3] + 34.0 * scale(v.game)), k, fetched);
+            if let Some(last) = rows.last().filter(|_| !v.auto) {
+                let y = (last.area[3] + 30.0 * scale(v.game)).min(v.game.bottom() - 24.0 * scale(v.game));
+                footer(ui, st.lang, at(x, y), k, fetched);
             }
         }
     }
 
     if let Some(frames) = v.staged {
+        if frames == 0 {
+            valtrix_platform::window::remove_frame(TITLE);
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+        }
         if frames >= 2 {
             v.staged = None;
             v.shown_at = Instant::now();
@@ -496,7 +682,8 @@ fn overlay_ui(ui: &mut Ui, st: &mut State) {
     }
 }
 
-/// Esc, a click outside the prices, the game left, or a message read.
+/// Esc, a click outside the prices, the game left, or a message read. Automatic prices
+/// go with their panel ([`watch`]) or the game.
 fn leaves(v: &mut View) -> bool {
     use valtrix_platform::window;
     let down = window::mouse_button_down();
@@ -504,6 +691,9 @@ fn leaves(v: &mut View) -> bool {
     v.mouse_was_down = down;
     if v.staged.is_some() {
         return false;
+    }
+    if v.auto {
+        return !window::game_is_foreground();
     }
     let outside = pressed
         && window::cursor_pos().is_some_and(|(x, y)| {
@@ -531,89 +721,96 @@ fn rates(currency: &Arc<Overview>) -> Option<Rates> {
     })
 }
 
-/// One price; returns its rectangle. `at`: the left edge and the middle of the row.
-#[allow(clippy::too_many_arguments)]
-fn pill(
-    ui: &Ui,
-    s: &Et,
-    at: egui::Pos2,
-    k: f32,
-    w: Option<Worth>,
-    rates: Option<&Rates>,
-    top: bool,
-    loading: bool,
-) -> Rect {
-    let p = ui.painter();
-    let size = if top { 17.0 } else { 14.5 } * k;
-    let (h, pad, icon) = (if top { 36.0 } else { 28.0 } * k, 10.0 * k, size * 1.25);
-    let (text, cur) = match (w, rates) {
+/// What is written beside a row.
+struct Cell {
+    amount: Arc<egui::Galley>,
+    currency: Option<Currency>,
+    note: Option<Arc<egui::Galley>>,
+}
+
+/// The price of a row. `None`: no market price, or not read, so nothing to say about it.
+fn cell(p: &egui::Painter, s: &Et, k: f32, w: Option<Worth>, rates: Option<&Rates>, loading: bool) -> Option<Cell> {
+    let (text, currency) = match (w, rates) {
         (Some(w), Some(r)) => {
             let (a, c) = price_parts(r, w.total(), None);
             (a, Some(c))
         }
         (Some(w), None) => (format!("{:.1}", w.total()), Some(Currency::Exalted)),
         (None, _) if loading => ("…".to_owned(), None),
-        (None, _) => ("?".to_owned(), None),
+        (None, _) => return None,
     };
-    let color = if w.is_some() { skin().text } else { skin().text_faint };
-    let amount = p.layout_no_wrap(text, semibold(size), color);
     // "3 × 317" beside a total; "for 1" when the number was not read.
     let note = match (w, rates) {
         (Some(w), Some(r)) => match w.quantity {
             Some(1) => None,
-            Some(n) => Some(format!("{n} × {}", price_parts(r, w.each, cur).0)),
+            Some(n) => Some(format!("{n} × {}", price_parts(r, w.each, currency).0)),
             None => Some(s.ov_each.to_owned()),
         },
         _ => None,
     };
-    let note = note.map(|n| p.layout_no_wrap(n, FontId::proportional(11.5 * k), skin().text_dim));
-    let tag = top.then(|| p.layout_no_wrap(s.ov_best.to_owned(), semibold(10.5 * k), skin().bg0));
+    // Coloured when painted.
+    let galley = |t: String, f: FontId| p.layout_no_wrap(t, f, Color32::PLACEHOLDER);
+    Some(Cell {
+        amount: galley(text, semibold(19.5 * k)),
+        currency,
+        note: note.map(|n| galley(n, FontId::proportional(14.0 * k))),
+    })
+}
 
-    let mut width = pad * 2.0 + amount.size().x;
-    if cur.is_some() {
-        width += 5.0 * k + icon;
+const ICON: f32 = 26.0;
+/// From the left edge to the amount, and from the amount to the number of items.
+const TEXT_X: f32 = 32.0;
+const SPACE: f32 = 9.0;
+/// The neon line under an amount: as long as this for the most expensive row.
+const BAR_W: f32 = 105.0;
+
+/// Text on the bare game picture: a dark edge keeps it readable on anything.
+fn outlined(p: &egui::Painter, at: egui::Pos2, text: &Arc<egui::Galley>, k: f32, color: Color32) {
+    let d = (1.3 * k).max(1.0);
+    for (x, y) in [
+        (-d, 0.0),
+        (d, 0.0),
+        (0.0, -d),
+        (0.0, d),
+        (-d, -d),
+        (d, -d),
+        (-d, d),
+        (d, d),
+    ] {
+        p.galley_with_override_text_color(at + vec2(x, y), text.clone(), Color32::from_black_alpha(190));
     }
-    if let Some(n) = &note {
-        width += 9.0 * k + n.size().x;
+    p.galley_with_override_text_color(at, text.clone(), color);
+}
+
+/// One price, straight on the game; returns its rectangle. `at`: the left edge and the
+/// middle of the row, `share`: of the most expensive row's price.
+fn price(p: &egui::Painter, at: egui::Pos2, k: f32, cell: &Cell, share: f32, top: bool) -> Rect {
+    if let Some(c) = cell.currency {
+        let icon = Rect::from_center_size(at + vec2(ICON / 2.0 * k, 0.0), vec2(ICON, ICON) * k);
+        currency_icon(p, icon, c);
     }
-    let r = Rect::from_min_size(pos2(at.x, at.y - h / 2.0), vec2(width.max(40.0 * k), h));
-    let round = CornerRadius::same((h * 0.25) as u8);
-    if top {
-        glow(p, r, round.nw, accent(), 0.8);
+    let x = at.x + TEXT_X * k;
+    let middle = at.y - 3.0 * k;
+    let put = |x: f32, g: &Arc<egui::Galley>, c: Color32| outlined(p, pos2(x, middle - g.size().y / 2.0), g, k, c);
+    put(x, &cell.amount, if top { accent_hi() } else { Color32::WHITE });
+    let mut right = x + cell.amount.size().x;
+    if let Some(n) = &cell.note {
+        put(right + SPACE * k, n, Color32::from_gray(200));
+        right += SPACE * k + n.size().x;
     }
-    p.rect_filled(r, round, skin().bg1.gamma_multiply(0.95));
-    let edge = if top {
-        Stroke::new(1.5, accent())
-    } else {
-        Stroke::new(1.0, skin().border)
-    };
-    p.rect_stroke(r, round, edge, StrokeKind::Inside);
-    let mut x = r.left() + pad;
-    let mut put = |g: Arc<egui::Galley>, gap: f32| {
-        x += gap;
-        let w = g.size().x;
-        p.galley(pos2(x, r.center().y - g.size().y / 2.0), g, color);
-        x += w;
-        x
-    };
-    let end = put(amount, 0.0);
-    if let Some(c) = cur {
-        let ir = Rect::from_center_size(pos2(end + 5.0 * k + icon / 2.0, r.center().y), vec2(icon, icon));
-        currency_icon(p, ir, c);
+    if share > 0.0 {
+        let height = (3.0 * k).round().max(2.0);
+        let line = Rect::from_min_size(pos2(x, at.y + 10.0 * k), vec2(BAR_W * k, height));
+        p.rect_filled(line.expand(1.0), CornerRadius::same(3), Color32::from_black_alpha(170));
+        let mut filled = line;
+        filled.set_width((line.width() * share.min(1.0)).max(height));
+        gradient_rect(p, filled, 2, 1.0);
+        right = right.max(line.right());
     }
-    if let Some(n) = note {
-        put(n, if cur.is_some() { 14.0 * k + icon } else { 9.0 * k });
-    }
-    if let Some(g) = tag {
-        let tr = Rect::from_min_size(
-            pos2(r.left() + pad, r.top() - g.size().y * 0.75),
-            g.size() + vec2(10.0 * k, 2.0 * k),
-        );
-        p.rect_filled(tr, CornerRadius::same(4), accent());
-        p.galley(tr.min + vec2(5.0 * k, k), g, skin().bg0);
-        return r.union(tr);
-    }
-    r
+    Rect::from_min_max(
+        pos2(at.x, at.y - ICON / 2.0 * k),
+        pos2(right, at.y + (ICON / 2.0 + 1.0) * k),
+    )
 }
 
 fn footer(ui: &Ui, lang: Language, at: egui::Pos2, k: f32, fetched: Option<std::time::SystemTime>) {
@@ -624,10 +821,8 @@ fn footer(ui: &Ui, lang: Language, at: egui::Pos2, k: f32, fetched: Option<std::
     });
     let text = format!("{}{}", age.unwrap_or_default(), s.ov_close);
     let p = ui.painter();
-    let g = p.layout_no_wrap(text, FontId::proportional(11.0 * k), skin().text_dim);
-    let r = Rect::from_min_size(at, g.size() + vec2(16.0, 8.0) * k);
-    p.rect_filled(r, CornerRadius::same(5), skin().bg1.gamma_multiply(0.9));
-    p.galley(r.min + vec2(8.0, 4.0) * k, g, skin().text_dim);
+    let g = p.layout_no_wrap(text, FontId::proportional(12.0 * k), skin().text_dim);
+    outlined(p, at, &g, k, Color32::from_gray(205));
 }
 
 fn message(ui: &Ui, text: &str, k: f32) {

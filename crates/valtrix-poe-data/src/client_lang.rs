@@ -122,6 +122,12 @@ fn key(k: &str, lang: ClientLang) -> &'static str {
     DATA.keys.get(k).map_or("", |t| t[lang.col()])
 }
 
+/// "Grants Skill: " in translated column `col` of the game texts.
+pub(crate) fn grants_skill(col: usize) -> Option<&'static str> {
+    let lang = ClientLang::ALL.into_iter().find(|l| l.text_col() == Some(col))?;
+    Some(key("GRANTS_SKILL", lang)).filter(|s| !s.is_empty())
+}
+
 fn en(k: &str) -> &'static str {
     key(k, ClientLang::En)
 }

@@ -16,10 +16,11 @@ pub enum Currency {
     Augmentation,
     Transmutation,
     Mirror,
+    Chance,
 }
 
 impl Currency {
-    pub const ALL: [Currency; 10] = [
+    pub const ALL: [Currency; 11] = [
         Currency::Exalted,
         Currency::Divine,
         Currency::Chaos,
@@ -30,6 +31,7 @@ impl Currency {
         Currency::Augmentation,
         Currency::Transmutation,
         Currency::Mirror,
+        Currency::Chance,
     ];
 
     /// The currencies a price can always be shown in. Others join them when similar items
@@ -53,6 +55,7 @@ impl Currency {
             Self::Augmentation => "aug",
             Self::Transmutation => "transmute",
             Self::Mirror => "mirror",
+            Self::Chance => "chance",
         }
     }
 
@@ -83,6 +86,7 @@ impl Currency {
             Self::Augmentation => ("Orb of Augmentation", "Сфера усиления"),
             Self::Transmutation => ("Orb of Transmutation", "Сфера превращения"),
             Self::Mirror => ("Mirror of Kalandra", "Зеркало Каландры"),
+            Self::Chance => ("Orb of Chance", "Сфера удачи"),
         };
         match lang {
             Lang::En => en,
@@ -115,7 +119,7 @@ pub struct Price {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Rates {
     /// Indexed by [`Currency::index`].
-    pub ex_per_unit: [f64; 10],
+    pub ex_per_unit: [f64; 11],
     /// True when rates are placeholders (demo), not market data.
     pub is_demo: bool,
 }
@@ -124,8 +128,8 @@ impl Rates {
     /// Placeholder rates used only by the demo market. NOT market data: the live
     /// stage takes them from GGG's Currency Exchange.
     pub const DEMO: Rates = Rates {
-        // ex, div, chaos, regal, alch, vaal, annul, aug, transmute, mirror
-        ex_per_unit: [1.0, 300.0, 12.0, 0.6, 0.35, 2.0, 9.0, 0.12, 0.06, 250_000.0],
+        // ex, div, chaos, regal, alch, vaal, annul, aug, transmute, mirror, chance
+        ex_per_unit: [1.0, 300.0, 12.0, 0.6, 0.35, 2.0, 9.0, 0.12, 0.06, 250_000.0, 8.0],
         is_demo: true,
     };
 

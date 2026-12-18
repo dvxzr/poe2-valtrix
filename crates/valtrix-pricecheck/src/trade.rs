@@ -21,7 +21,7 @@ use crate::currency::{Currency, Price, Rates};
 use crate::filters::ListingStatus;
 use crate::market::{Listing, ListingStat, MarketError, MarketSource, MoreListings, SearchQuery, SearchResponse};
 use crate::ratelimit::{Endpoint, RateLimiter};
-use crate::trade_url::{encode, indexed_option, stat_filter_json};
+use crate::trade_url::{encode, indexed_option, single_mod_json, stat_filter_json};
 
 const API: &str = "https://www.pathofexile.com/api/trade2";
 const SITE: &str = "https://www.pathofexile.com/trade2/search/poe2";
@@ -30,6 +30,8 @@ const FETCH_CHUNK: usize = 10;
 /// Gap between two trade requests (random in this range), even when the rules allow more.
 const MIN_GAP: Duration = Duration::from_millis(350);
 const MAX_GAP: Duration = Duration::from_millis(700);
+/// The connection is kept this long, so checks in a row do not open a new one each.
+const KEEP_CONNECTION: Duration = Duration::from_secs(60);
 /// Wait before each wider ladder step. The first step's listings are on screen by
 /// then, so the estimate can take a little longer and the request rate stays low.
 const STEP_PAUSE: Duration = Duration::from_millis(1500);
@@ -50,6 +52,8 @@ pub struct TradeMarket {
     rates: RatesProvider,
     cache: Mutex<HashMap<String, (Instant, SearchResponse)>>,
     max_wait: Duration,
+    /// A search's listings are fetched right after it, as the trade site itself does.
+    fetch_at_once: bool,
     /// Held for a whole request: one request in flight at a time, so every request sees
     /// the rate-limit state from the previous response.
     in_flight: Mutex<()>,
@@ -60,20 +64,24 @@ impl TradeMarket {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(15)))
             .user_agent(user_agent)
+            .max_idle_age(KEEP_CONNECTION)
             .http_status_as_error(false)
             .build()
             .into();
-        Self {
+        let mut market = Self {
             agent,
             limiter: RateLimiter::new(),
             league: Mutex::new(trade_data::latest_league().id.to_owned()),
             rates,
             cache: Mutex::new(HashMap::new()),
             max_wait: MAX_LIMIT_WAIT,
+            fetch_at_once: false,
             in_flight: Mutex::new(()),
         }
-        // A small random gap before every request on top of GGG's rules: no bursts.
-        .with_random_spacing(MIN_GAP, MAX_GAP)
+        // A small random gap between checks on top of GGG's rules: no bursts.
+        .with_random_spacing(MIN_GAP, MAX_GAP);
+        market.fetch_at_once = true;
+        market
     }
 
     /// Batch tools: space requests further apart than GGG's rules require.
@@ -84,8 +92,9 @@ impl TradeMarket {
     }
 
     /// Batch tools: a random gap in `min..=max` before every request (search or fetch).
-    pub fn with_random_spacing(self, min: Duration, max: Duration) -> Self {
+    pub fn with_random_spacing(mut self, min: Duration, max: Duration) -> Self {
         self.limiter.set_random_spacing(min, max);
+        self.fetch_at_once = false;
         self
     }
 
@@ -322,6 +331,9 @@ impl MarketSource for TradeMarket {
         let (listings, more) = if more.ids.is_empty() {
             (Vec::new(), None)
         } else {
+            if self.fetch_at_once {
+                self.limiter.skip_gap();
+            }
             self.fetch_chunk(q, &more, cancel)?
         };
         let resp = SearchResponse {
@@ -344,7 +356,7 @@ fn api_error(text: &str) -> Option<String> {
 }
 
 /// Search body for one ladder step.
-fn api_query(q: &SearchQuery) -> Value {
+pub(crate) fn api_query(q: &SearchQuery) -> Value {
     let category = q.item_class.as_deref().and_then(trade_data::category_for_class);
     let local = trade_data::has_local_stats(category);
     let to_json = |list: &[crate::market::StatQuery]| -> Vec<Value> {
@@ -352,7 +364,11 @@ fn api_query(q: &SearchQuery) -> Value {
             .filter_map(|s| stat_filter_json(&s.template, s.kind, local, s.min, s.max))
             .collect()
     };
-    let mut stat_groups = vec![json!({ "type": "and", "filters": to_json(&q.stats) })];
+    let mut required = to_json(&q.stats);
+    if q.single_mod {
+        required.push(single_mod_json());
+    }
+    let mut stat_groups = vec![json!({ "type": "and", "filters": required })];
     for g in &q.groups {
         let filters = to_json(&g.stats);
         // Stats without a trade id are left out; never ask for more than remain.
@@ -651,7 +667,7 @@ pub fn rates_from_divine_values(ex_per_div: f64, div_value: impl Fn(&str) -> Opt
     if !(ex_per_div.is_finite() && ex_per_div > 0.0) {
         return None;
     }
-    let mut ex_per_unit = [0.0; 10];
+    let mut ex_per_unit = [0.0; Currency::ALL.len()];
     for c in Currency::ALL {
         ex_per_unit[c.index()] = match c {
             Currency::Exalted => 1.0,
@@ -695,6 +711,7 @@ mod tests {
             rarity: crate::filters::RarityFilter::NonUnique,
             name: None,
             item_stats: item_stats.iter().map(|(t, k)| ((*t).to_owned(), *k)).collect(),
+            single_mod: false,
         }
     }
 

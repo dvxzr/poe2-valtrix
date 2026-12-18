@@ -552,7 +552,7 @@ impl TreeView {
                 p2.text(
                     pos2(inset.left() + 10.0, inset.top() + 8.0),
                     Align2::LEFT_TOP,
-                    tree.ascendancies[asc as usize - 1].to_uppercase(),
+                    gt::name(&tree.ascendancies[asc as usize - 1]).to_uppercase(),
                     semibold(9.5),
                     skin().text_faint,
                 );
@@ -1169,7 +1169,7 @@ fn node_tooltip(ui: &mut Ui, s: &Bt, tree: &PassiveTree, n: &Node, allocated: bo
     ui.label(sb(gt::passive(tree.name(n)), 14.0).color(color));
     let mut kind = kind_label(s, n.kind).to_owned();
     if let Some(a) = tree.ascendancy_name(n) {
-        kind = format!("{kind} · {a}");
+        kind = format!("{kind} · {}", gt::name(a));
     }
     if allocated {
         kind = format!("{kind} · {}", s.allocated);

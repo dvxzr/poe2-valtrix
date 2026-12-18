@@ -86,6 +86,8 @@ pub struct Shared {
     last_recorded: Option<SystemTime>,
     /// Path of Building engine: what the checked item changes in the saved build.
     pub engine: Arc<crate::engine::EngineService>,
+    /// poe.ninja exchange rates: the price of currency and other exchange items.
+    pub economy: Arc<valtrix_economy::EconomyService>,
     /// The saved build (Path of Building XML) at the time of the check.
     pub my_build: Option<Arc<str>>,
     /// Check whose search was opened in the browser after hitting the trade limit.
@@ -97,6 +99,7 @@ impl Shared {
         config: AppConfig,
         trade: Arc<valtrix_pricecheck::trade::TradeMarket>,
         engine: Arc<crate::engine::EngineService>,
+        economy: Arc<valtrix_economy::EconomyService>,
     ) -> Self {
         let mut session = PriceCheckSession::default();
         session.trade = Some(trade.clone());
@@ -112,6 +115,7 @@ impl Shared {
             roll_multiplier: 1.0,
             last_recorded: None,
             engine,
+            economy,
             my_build: None,
             limit_opened: None,
         }

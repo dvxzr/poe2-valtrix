@@ -1,5 +1,6 @@
 //! Price card: the overlay's content. Pure UI over [`Shared`]; no platform code.
 
+pub(crate) mod exchange;
 mod explain;
 mod filters;
 pub(crate) mod for_build;
@@ -13,7 +14,7 @@ use egui::{Align, Layout, RichText, Sense, Spinner, Ui, vec2};
 use valtrix_core::config::DisplayCurrency;
 use valtrix_poe_data::ParseWarning;
 use valtrix_poe_data::trade_data;
-use valtrix_pricecheck::currency::{Currency, most_common};
+use valtrix_pricecheck::currency::{Currency, Rates, most_common};
 use valtrix_pricecheck::session::Phase;
 use valtrix_pricecheck::valuation::{Confidence, StepKind, ValuationResult};
 
@@ -95,8 +96,8 @@ fn currency_choices(r: &ValuationResult, ex: f64) -> Vec<Currency> {
 }
 
 /// The price in one more currency; a click shows the whole card in it.
-fn currency_option(ui: &mut Ui, t: &Tr, r: &ValuationResult, ex: f64, cur: Currency) -> bool {
-    let (amount, _) = price_parts(&r.rates, ex, Some(cur));
+fn currency_option(ui: &mut Ui, t: &Tr, rates: &Rates, ex: f64, cur: Currency) -> bool {
+    let (amount, _) = price_parts(rates, ex, Some(cur));
     let frame = egui::Frame::new()
         .corner_radius(egui::CornerRadius::same(R_SM))
         .inner_margin(egui::Margin::symmetric(8, 3));
@@ -122,6 +123,9 @@ fn currency_option(ui: &mut Ui, t: &Tr, r: &ValuationResult, ex: f64, cur: Curre
 
 /// Item class in the interface language (official trade category label).
 pub fn class_label(sh: &Shared, class: &str) -> String {
+    if class == "Stackable Currency" {
+        return crate::i18n::category_label(valtrix_economy::Category::Currency, sh.config.general.language).to_owned();
+    }
     trade_data::category_for_class(class)
         .and_then(|c| trade_data::category_label(c, data_lang(sh.config.general.language)))
         .map_or_else(|| class.to_owned(), str::to_owned)
@@ -167,12 +171,15 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
         price_strip(ui, sh, t);
     }
     ui.add_space(10.0);
+    if sh.session.phase == Phase::Unsupported && exchange::actions(ui, sh, t) {
+        return actions; // an exchange item has no mods or listings
+    }
     action_row(ui, sh, t);
     ui.add_space(12.0);
 
-    // What the item gives the saved Path of Building build.
+    // What the item gives the saved Path of Building build; closed until asked for.
     if let Some((xml, text)) = for_build::target(sh, &item) {
-        section(ui, "sec-build", t.fit_title, None, true, |ui| {
+        section(ui, "sec-build", t.fit_title, None, false, |ui| {
             for_build::show(ui, sh, t, &xml, &text);
         });
     }
@@ -351,6 +358,9 @@ fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     ui.add_space(8.0);
     price_strip(ui, sh, t);
     ui.add_space(8.0);
+    if sh.session.phase == Phase::Unsupported && exchange::actions(ui, sh, t) {
+        return Vec::new();
+    }
     action_row(ui, sh, t);
     ui.add_space(6.0);
     // Closed by default: the compact card is the price and the listings.
@@ -420,9 +430,7 @@ fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
             let (step, kind) = (*step, *kind);
             searching_line(ui, sh, t, step, kind);
         }
-        (Phase::Unsupported, _) => {
-            ui.label(RichText::new(t.unsupported_title).color(skin().text_dim));
-        }
+        (Phase::Unsupported, _) => exchange::strip(ui, sh, t),
         (Phase::Failed(_), _) => match failure(sh) {
             Failure::Limit { wait, paused } => {
                 let label = ui.label(RichText::new(t.limit_title).color(WARN));
@@ -612,10 +620,7 @@ fn hero(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
                 ui.add_space(10.0);
                 skeleton(ui, ui.available_width(), 6.0);
             }
-            Phase::Unsupported => {
-                ui.label(sb(t.unsupported_title, 15.0).color(skin().text_dim));
-                ui.label(RichText::new(t.unsupported_hint).size(12.5).color(skin().text_faint));
-            }
+            Phase::Unsupported => exchange::hero(ui, sh, t),
             Phase::Failed(_) => match failure(sh) {
                 Failure::Limit { wait, paused } => {
                     ui.label(sb(t.limit_title, 15.0).color(WARN));
@@ -675,7 +680,7 @@ fn hero_result(ui: &mut Ui, sh: &mut Shared, t: &Tr, r: &ValuationResult) {
                 ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
                 ui.label(RichText::new("≈").size(12.0).color(skin().text_faint));
                 for c in currency_choices(r, e.mid_ex).into_iter().filter(|c| *c != cur) {
-                    if currency_option(ui, t, r, e.mid_ex, c) {
+                    if currency_option(ui, t, &r.rates, e.mid_ex, c) {
                         sh.overlay.currency = Some(c);
                     }
                 }
@@ -838,7 +843,7 @@ pub(crate) fn error_text(t: &Tr, e: &valtrix_pricecheck::market::MarketError) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use valtrix_pricecheck::currency::{Price, Rates};
+    use valtrix_pricecheck::currency::Price;
 
     /// A result whose used listings are priced in `currencies`.
     fn result(currencies: &[Currency]) -> ValuationResult {
@@ -856,6 +861,7 @@ mod tests {
                 item_level: None,
                 stats: Vec::new(),
             },
+            place: 0,
             price_ex: 1.0,
             adjusted_ex: 1.0,
             similarity: valtrix_pricecheck::similarity::Similarity {
@@ -937,7 +943,7 @@ mod tests {
                 ..Default::default()
             };
             let out = ctx.run_ui(input, |ui| {
-                clicks += usize::from(currency_option(ui, t, &r, 12.0, Currency::Chaos));
+                clicks += usize::from(currency_option(ui, t, &r.rates, 12.0, Currency::Chaos));
             });
             out.drop_without_applying_deltas();
         }

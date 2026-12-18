@@ -84,6 +84,7 @@ impl ValtrixApp {
         let t = self.t();
         let mut on = self.cfg.expedition.reward_prices;
         let spec = self.cfg.hotkeys.expedition.clone();
+        let mut no_game = false;
         settings_card(ui, s.prices_title, |ui| {
             if toggle(ui, &mut on, s.prices_on).changed() {
                 self.apply_expedition_hotkey(on, &spec);
@@ -102,6 +103,30 @@ impl ValtrixApp {
             ui.add_space(4.0);
             for text in [s.how, s.how_close, s.no_price] {
                 ui.label(RichText::new(text).size(13.0).color(skin().text_dim));
+            }
+            ui.add_space(10.0);
+            let exp = &mut self.cfg.expedition;
+            let mut changed = toggle(ui, &mut exp.auto_prices, s.auto_on).changed();
+            ui.add_space(2.0);
+            ui.label(RichText::new(s.auto_text).size(13.0).color(skin().text_dim));
+            ui.add_space(8.0);
+            row(ui, s.area, |ui| {
+                let own = exp.region.is_some();
+                ui.label(
+                    RichText::new(if own { s.area_own } else { s.area_auto })
+                        .size(13.0)
+                        .color(skin().text_dim),
+                );
+                if ghost_button(ui, s.area_pick).clicked() && !self.runes.pick_area(ui.ctx()) {
+                    no_game = true;
+                }
+                if own && ghost_button(ui, s.area_reset).clicked() {
+                    exp.region = None;
+                    changed = true;
+                }
+            });
+            if changed {
+                self.mark_config_changed();
             }
             ui.add_space(6.0);
             // English names for the last ones: the interface fonts have no Asian letters.
@@ -122,6 +147,9 @@ impl ValtrixApp {
             note_line(ui, s.fullscreen, WARN);
             note_line(ui, s.privacy, skin().text_faint);
         });
+        if no_game {
+            self.toast(s.no_game.to_owned(), WARN);
+        }
         if self.expedition.recording {
             match crate::keys::record(ui) {
                 Some(Recorded::Cancel) => self.expedition.recording = false,

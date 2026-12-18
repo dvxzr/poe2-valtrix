@@ -1047,7 +1047,12 @@ fn gem_tooltip_content(ui: &mut Ui, s: &Bt, icons: &Icons, gem: &Gem, info: Opti
                 ui.label(sb(crate::game_text::gem(&gem.name), 15.0).color(color));
                 if let Some(i) = info.filter(|i| !i.tags.is_empty()) {
                     ui.add(
-                        egui::Label::new(RichText::new(i.tags.join(", ")).size(11.5).color(skin().text_faint)).wrap(),
+                        egui::Label::new(
+                            RichText::new(crate::game_text::gem_tags(&i.tags))
+                                .size(11.5)
+                                .color(skin().text_faint),
+                        )
+                        .wrap(),
                     );
                 }
             });
@@ -1100,7 +1105,14 @@ fn gem_tooltip_content(ui: &mut Ui, s: &Bt, icons: &Icons, gem: &Gem, info: Opti
             if let Some(d) = info.map(|i| i.description.as_str()).filter(|d| !d.is_empty()) {
                 tip_separator(ui, color);
                 ui.vertical_centered(|ui| {
-                    ui.add(egui::Label::new(RichText::new(d).size(12.0).color(MOD_ENCHANT)).wrap());
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(crate::game_text::gem_description(d))
+                                .size(12.0)
+                                .color(MOD_ENCHANT),
+                        )
+                        .wrap(),
+                    );
                 });
             }
             if info.is_none() {

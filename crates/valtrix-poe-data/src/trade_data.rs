@@ -155,6 +155,15 @@ pub(crate) fn text_reach(template: &str) -> usize {
     })
 }
 
+/// One-line stat texts of the trade site, English and Russian.
+pub(crate) fn russian_lines() -> impl Iterator<Item = (&'static str, &'static str)> {
+    INDEX.defs.iter().filter_map(|d| {
+        let en = d.en.strip_suffix(" (Local)").unwrap_or(&d.en);
+        let ru = d.ru.strip_suffix(" (На предмете)").unwrap_or(&d.ru);
+        (en != ru && !en.contains('\n') && !ru.contains('\n')).then_some((en, ru))
+    })
+}
+
 /// Finds the stat definition for a parser template.
 ///
 /// `prefer_local` should be true for weapons and armour pieces: their own
@@ -168,9 +177,10 @@ pub fn find_stat(template: &str, kind: ModKind, prefer_local: bool) -> Option<&'
     if prefer_local && let Some(d) = defs().filter(in_cat).find(|d| d.is_local()) {
         return Some(d);
     }
+    // Two stats may share a text: the one that exists in the mod's own category first.
     defs()
-        .filter(in_cat)
-        .find(|d| !d.is_local())
+        .find(|d| d.has_category(cat) && !d.is_local())
+        .or_else(|| defs().filter(in_cat).find(|d| !d.is_local()))
         .or_else(|| defs().find(|d| !d.is_local()))
         .or_else(|| defs().next())
 }
@@ -193,7 +203,8 @@ pub fn trade_stat(template: &str, kind: ModKind, prefer_local: bool) -> Option<T
             find_stat(&template.replacen(" reduced ", " increased ", 1), kind, prefer_local)?,
             true,
         ),
-        None => return None,
+        // "Has 2 Charm Slots" is "Has # Charm Slot" on the trade site.
+        None => (find_stat(template.strip_suffix('s')?, kind, prefer_local)?, false),
     };
     let mut cat = trade_category(kind);
     if !def.has_category(cat) {
@@ -441,6 +452,11 @@ mod tests {
         let local = trade_stat("+# to Accuracy Rating", ModKind::Explicit, true).unwrap();
         let global = trade_stat("+# to Accuracy Rating", ModKind::Explicit, false).unwrap();
         assert_ne!(local.id, global.id);
+        let slots = trade_stat("Has # Charm Slots", ModKind::Implicit, false).unwrap();
+        assert_eq!(slots.id, "implicit.stat_1416292992");
+        let unique = trade_stat("Has +# Charm Slots", ModKind::Unique, false).unwrap();
+        assert_eq!(unique.id, "explicit.stat_2582079000");
+        assert!(trade_stat("Nothing like thiss", ModKind::Implicit, false).is_none());
         let reduced = trade_stat("#% reduced Projectile Range", ModKind::Implicit, false);
         assert!(reduced.is_some_and(|r| r.negated && r.id.starts_with("implicit.")));
     }

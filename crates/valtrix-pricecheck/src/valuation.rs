@@ -156,6 +156,8 @@ pub struct ScoredListing {
     pub similarity: Similarity,
     /// Index of the ladder step that found it.
     pub step: usize,
+    /// Place in the order the listings came in: the trade site's own order by price.
+    pub place: usize,
     pub weight: f64,
     pub excluded: Option<Exclusion>,
 }
@@ -422,6 +424,7 @@ fn to_query(filters: &SearchFilters, step: &PlannedStep, limit: usize) -> Search
         rarity: filters.rarity,
         name: filters.unique_name.clone(),
         item_stats: filters.stats.iter().map(|s| (s.template.clone(), s.kind)).collect(),
+        single_mod: filters.only_single_mod(),
     }
 }
 
@@ -572,6 +575,7 @@ fn score_into(
             similarity: sim,
             listing,
             step,
+            place: scored.len(),
             weight: 0.0,
             excluded: None,
         });
@@ -1035,6 +1039,43 @@ mod tests {
                 more: None,
             })
         }
+    }
+
+    #[test]
+    fn trade_link_searches_the_same_as_the_check() {
+        let path = format!(
+            "{}/../../tests/fixtures/items/ee2/RareItem.txt",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let item = valtrix_poe_data::parse_item(&std::fs::read_to_string(path).unwrap())
+            .unwrap()
+            .item;
+        let mut f = SearchFilters::from_item(&item, &crate::filters::FilterDefaults::default());
+        let same = |f: &SearchFilters| {
+            // The order of the stats means nothing to the site.
+            let sorted = |mut q: serde_json::Value| {
+                if let Some(list) = q["query"]["stats"][0]["filters"].as_array_mut() {
+                    list.sort_by_key(|s| s["id"].to_string());
+                }
+                q
+            };
+            let step = plan_steps(f, 1).remove(0);
+            let check = crate::trade::api_query(&to_query(f, &step, 10));
+            let link = crate::trade_url::build_json(f, &item);
+            assert_eq!(sorted(check), sorted(link));
+        };
+        same(&f);
+        f.single_mod = Some(true);
+        f.use_base_type = false;
+        f.use_item_level = true;
+        f.corrupted = Some(false);
+        f.max_age_days = 3;
+        let on = f.stats.iter().position(|s| s.enabled).unwrap();
+        f.stats[on].enabled = false;
+        for s in &mut f.stats {
+            s.max = s.item_value;
+        }
+        same(&f);
     }
 
     #[test]

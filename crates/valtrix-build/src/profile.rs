@@ -140,9 +140,9 @@ pub fn parse_link(input: &str) -> Option<ParsedLink> {
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let parts: Vec<String> = path.split('/').filter(|p| !p.is_empty()).map(decode).collect();
     let parts: Vec<&str> = parts.iter().map(String::as_str).collect();
-    // An optional locale segment (`/ru/poe2/...`) is skipped.
+    // An optional locale segment (`/ru/poe2/...`, `/pt-br/poe2/...`) is skipped.
     let parts = match parts.as_slice() {
-        [loc, rest @ ..] if loc.len() == 2 && rest.first() == Some(&"poe2") => rest,
+        [loc, rest @ ..] if matches!(loc.len(), 2 | 5) && rest.first() == Some(&"poe2") => rest,
         all => all,
     };
     let account = |a: &str| account_slug(a);
@@ -270,6 +270,7 @@ mod tests {
         assert_eq!(l.account, "Exile-0001");
         assert_eq!(l.character, None);
 
+        assert!(parse_link("https://poe.ninja/pt-br/poe2/profile/Exile-0001/standard/character/A").is_some());
         let l = parse_link("https://poe.ninja/poe2/builds/standard/character/Exile-0001/Other#tree").unwrap();
         assert_eq!(l.league.as_deref(), Some("standard"));
         assert_eq!(l.character.as_deref(), Some("Other"));

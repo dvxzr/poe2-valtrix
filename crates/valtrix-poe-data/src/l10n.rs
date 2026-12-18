@@ -2,8 +2,8 @@
 //! names, passive (notable, keystone) names and modifier lines.
 //!
 //! Bundled from `data/l10n/game_text.tsv.gz` (built by `tools/l10n_data.py` from
-//! Exiled Exchange 2's per-language game data; game texts © Grinding Gear Games), so
-//! nothing is downloaded at run time. English stays the internal key everywhere: these
+//! Exiled Exchange 2's per-language game data and the game's own tables; game texts
+//! © Grinding Gear Games), so nothing is downloaded at run time. English stays the internal key everywhere: these
 //! functions are for display only, and every lookup falls back to the English text.
 //!
 //! Stat lines are matched by *shape*: every number (`+57`, `12.5`, a range `(10-20)`)
@@ -22,6 +22,8 @@ const GAME_TEXT_GZ: &[u8] = include_bytes!("../data/l10n/game_text.tsv.gz");
 /// Number of translated columns (ru, de, fr, es, pt, then ko, ja, zh-Hant, th: those
 /// four are only read back, for item text copied from a client in that language).
 pub(crate) const COLS: usize = 9;
+/// The Russian column.
+const RU: usize = 0;
 
 fn column(lang: Lang) -> Option<usize> {
     match lang {
@@ -50,6 +52,8 @@ struct Table {
     names: HashMap<&'static str, Row>,
     passives: HashMap<&'static str, Row>,
     stats: HashMap<String, Vec<StatEntry>>,
+    descriptions: HashMap<String, Row>,
+    tags: HashMap<&'static str, Row>,
 }
 
 static RAW: LazyLock<String> = LazyLock::new(|| {
@@ -88,6 +92,12 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| {
             }
             "p" => {
                 t.passives.entry(en).or_insert(row);
+            }
+            "d" => {
+                t.descriptions.entry(en.replace("\\n", "\n")).or_insert(row);
+            }
+            "t" => {
+                t.tags.entry(en).or_insert(row);
             }
             "s" => {
                 let en = en.replace("\\n", "\n");
@@ -142,7 +152,17 @@ pub fn is_name(en: &str) -> bool {
     TABLE.names.contains_key(en.trim())
 }
 
-/// Notable or keystone name of the passive tree.
+/// What a skill or support gem does, as its tooltip says.
+pub fn gem_description(en: &str, lang: Lang) -> &str {
+    pick(TABLE.descriptions.get(en.trim()), lang, en)
+}
+
+/// A gem tag (`Herald` → `Вестник`).
+pub fn gem_tag(en: &str, lang: Lang) -> &str {
+    pick(TABLE.tags.get(en), lang, en)
+}
+
+/// Name of a passive tree node.
 pub fn passive_name(en: &str, lang: Lang) -> &str {
     if lang == Lang::En {
         return en;
@@ -270,6 +290,11 @@ pub fn stat_line(text: &str, lang: Lang) -> Option<String> {
 
 /// [`stat_line`] by column (any of the client languages).
 pub(crate) fn stat_line_in(text: &str, col: usize) -> Option<String> {
+    if let Some(skill) = text.trim().strip_prefix("Grants Skill: ")
+        && let Some(skill) = name_in(skill, col)
+    {
+        return Some(format!("{}{skill}", crate::client_lang::grants_skill(col)?));
+    }
     let shape = Shape::of(text.trim());
     let entries = TABLE.stats.get(&shape.key)?;
     let literal_tokens = |e: &StatEntry| -> Vec<&str> {
@@ -405,6 +430,29 @@ static REVERSE: LazyLock<Vec<Reverse>> = LazyLock::new(|| {
                             .filter(|t| !t.contains('#'))
                             .map(|t| (*t).to_owned())
                             .collect(),
+                    });
+                }
+            }
+            // The game texts lack some Russian lines ("#% increased Rarity of Items
+            // found"): the trade site's own Russian text fills in.
+            if col == RU {
+                for (en, ru) in crate::trade_data::russian_lines() {
+                    let en = Shape::of(en);
+                    let known = |e: &StatEntry| e.row[col].is_some();
+                    if TABLE.stats.get(&en.key).is_some_and(|l| l.iter().any(known)) {
+                        continue;
+                    }
+                    let ru = Shape::of(ru);
+                    let value = |t: &&str| t.contains('#');
+                    let literals = |tokens: &[&str]| -> Vec<String> {
+                        tokens.iter().filter(|t| !value(t)).map(|t| (*t).to_owned()).collect()
+                    };
+                    stats.entry(ru.key).or_default().push(RevStat {
+                        en_slots: en.tokens.iter().map(value).collect::<Vec<_>>().leak(),
+                        en_literals: literals(&en.tokens).leak(),
+                        en_key: en.key.leak(),
+                        slots: ru.tokens.iter().map(value).collect(),
+                        literals: literals(&ru.tokens),
                     });
                 }
             }
@@ -588,6 +636,19 @@ mod tests {
     }
 
     #[test]
+    fn russian_lines_the_game_texts_lack_come_from_the_trade_site() {
+        assert_eq!(
+            english_stat("13(6-15)% повышение редкости найденных предметов (implicit)", RU).as_deref(),
+            Some("13(6-15)% increased Rarity of Items found (implicit)")
+        );
+        // Every one-line Russian trade text reads back as some English line.
+        let lost: Vec<_> = crate::trade_data::russian_lines()
+            .filter(|(_, ru)| english_stat(&ru.replace('#', "7"), RU).is_none())
+            .collect();
+        assert!(lost.len() < 20, "{} lost: {lost:#?}", lost.len());
+    }
+
+    #[test]
     fn names() {
         assert_eq!(name("Exalted Orb", Lang::De), "Erhabene Sphäre");
         assert_eq!(name("Exalted Orb", Lang::Ru), "Сфера возвышения");
@@ -614,6 +675,20 @@ mod tests {
         // "reduced" is its own line in the game data.
         let r = stat_line("10% reduced Spell Damage", Lang::De).unwrap();
         assert!(r.starts_with("10%") && !r.contains("increased"), "{r}");
+    }
+
+    #[test]
+    fn gems_and_the_whole_tree() {
+        let d = gem_description("Supports Herald Skills, causing them to deal more damage.", Lang::Ru);
+        assert!(d.contains("вестник") && !d.contains('['), "{d}");
+        assert_eq!(gem_tag("Herald", Lang::Ru), "Вестник");
+        assert_eq!(gem_tag("Herald", Lang::En), "Herald");
+        let keystone = "Withered you inflict also increases Chaos Hit Damage Taken\nYou deal no Damage over Time";
+        assert!(stat_text(keystone, Lang::Ru).ends_with("Вы не наносите постепенный урон"));
+        assert_eq!(
+            stat_line("Grants Skill: Into the Breach", Lang::Ru).as_deref(),
+            Some("Дарует умение: Проход в Разлом")
+        );
     }
 
     #[test]

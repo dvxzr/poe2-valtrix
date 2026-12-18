@@ -71,7 +71,7 @@ pub struct ValtrixApp {
     pub(crate) dashboard: crate::pages::dashboard::DashboardPage,
     pub(crate) expedition: crate::pages::expedition::ExpeditionPage,
     /// Prices of the Expedition rewards over the game.
-    runes: crate::rune_overlay::RuneOverlay,
+    pub(crate) runes: crate::rune_overlay::RuneOverlay,
     /// Self-update from GitHub Releases (Settings → Updates).
     pub(crate) updates: crate::pages::updates::UpdatesUi,
     applied_scale: f32,
@@ -118,7 +118,8 @@ impl ValtrixApp {
         // Start page: summaries of the other modules, play statistics from Client.txt (opt-in).
         let dashboard = crate::pages::dashboard::DashboardPage::new(&ctx, &paths, economy.service(), build.service());
         let expedition = crate::pages::expedition::ExpeditionPage::default();
-        // Expedition reward prices: nothing happens until the hotkey is pressed.
+        // Expedition reward prices: nothing happens until the hotkey is pressed or the
+        // automatic prices are turned on.
         let runes = crate::rune_overlay::RuneOverlay::new(economy.service());
         // GitHub Releases: a daily check (if enabled), installs only on a click.
         let updates = crate::pages::updates::UpdatesUi::new(&ctx);
@@ -134,7 +135,12 @@ impl ValtrixApp {
             });
             Arc::new(valtrix_pricecheck::trade::TradeMarket::new(&config.user_agent(), rates))
         };
-        let shared: SharedRef = Arc::new(Mutex::new(Shared::new(config.clone(), trade, engine.clone())));
+        let shared: SharedRef = Arc::new(Mutex::new(Shared::new(
+            config.clone(),
+            trade,
+            engine.clone(),
+            economy.service(),
+        )));
         {
             let wake_ctx = ctx.clone();
             lock(&shared).session.set_waker(Arc::new(move || {
@@ -414,7 +420,7 @@ impl ValtrixApp {
     /// Esc closes an overlay without reaching the game: taken while one is open over it,
     /// given back after.
     fn sync_escape(&mut self, ctx: &egui::Context) {
-        let want = overlay::wants_escape(&lock(&self.shared)) || self.runes.is_open();
+        let want = overlay::wants_escape(&lock(&self.shared)) || self.runes.takes_escape();
         let Some(svc) = self.hotkeys.as_mut() else {
             return;
         };
@@ -645,6 +651,10 @@ impl eframe::App for ValtrixApp {
             if Some(id) == runes_id && !self.expedition.recording() {
                 self.runes.press(ctx);
             }
+        }
+        if let Some(area) = self.runes.take_area(ctx) {
+            self.cfg.expedition.region = Some(area);
+            self.mark_config_changed();
         }
         self.runes.poll(ctx, &self.cfg);
         while let Ok((result, cursor)) = self.capture_rx.try_recv() {

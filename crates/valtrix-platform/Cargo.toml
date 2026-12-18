@@ -16,6 +16,7 @@ global-hotkey.workspace = true
 clipboard-win.workspace = true
 windows = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_UI_Shell",
     "Win32_Graphics_Gdi",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Input_KeyboardAndMouse",

@@ -376,6 +376,12 @@ pub struct ExpeditionConfig {
     /// The hotkey takes one picture of the game window and shows the rewards' prices.
     /// Off until the user turns it on.
     pub reward_prices: bool,
+    /// Look for the rewards panel by itself while the game is in front, and show the prices
+    /// as soon as it opens. Off until the user turns it on.
+    pub auto_prices: bool,
+    /// Where to look for the panel, chosen by hand: left, top, right, bottom as shares of the
+    /// game window. `None`: anywhere in it.
+    pub region: Option<[f32; 4]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

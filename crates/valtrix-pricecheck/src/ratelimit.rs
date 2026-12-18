@@ -208,6 +208,12 @@ impl RateLimiter {
         sp.max = max.max(min);
     }
 
+    /// The next request continues the one just made: no random gap before it. The trade
+    /// site's own rules still apply.
+    pub fn skip_gap(&self) {
+        self.spacing.lock().unwrap_or_else(|p| p.into_inner()).next_at = None;
+    }
+
     fn spacing_wait(&self, now: Instant) -> Duration {
         let sp = self.spacing.lock().unwrap_or_else(|p| p.into_inner());
         sp.next_at.map_or(Duration::ZERO, |t| t.saturating_duration_since(now))
@@ -623,6 +629,9 @@ mod tests {
             panic!("{err:?}");
         };
         assert!((9..=30).contains(&retry_after_secs), "{retry_after_secs}");
+        l.skip_gap();
+        l.acquire(Endpoint::Fetch, &cancel, Duration::from_secs(1)).unwrap();
+        assert!(l.acquire(Endpoint::Fetch, &cancel, Duration::from_secs(1)).is_err());
         let mut sp = Spacing {
             min: Duration::from_secs(10),
             max: Duration::from_secs(30),

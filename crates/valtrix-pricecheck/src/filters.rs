@@ -119,6 +119,10 @@ pub struct SearchFilters {
     /// Name of a unique item (uniques are searched by name).
     #[serde(default)]
     pub unique_name: Option<String>,
+    /// The item has exactly one modifier: `Some(true)` finds only items with one too.
+    /// `None`: the item has none or several, so there is nothing to limit.
+    #[serde(default)]
+    pub single_mod: Option<bool>,
 }
 
 impl SearchFilters {
@@ -178,13 +182,26 @@ impl SearchFilters {
             use_base_type: true,
             rarity: RarityFilter::for_item(item.rarity.as_ref()),
             item_level_min: item.item_level,
-            use_item_level: false,
+            // A clean base is bought for crafting: its level decides which mods it can get.
+            // Waystones and tablets have tiers and uses instead.
+            use_item_level: item.rarity == Some(Rarity::Normal)
+                && item.item_level.is_some()
+                && !item
+                    .item_class
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("Waystone") || c.starts_with("Tablet")),
             corrupted: if item.flags.corrupted { Some(true) } else { None },
             status: ListingStatus::InstantBuyout,
             max_age_days: defaults.max_age_days,
             stats,
             unique_name: item.name.clone().filter(|_| item.rarity == Some(Rarity::Unique)),
+            single_mod: has_single_mod(item).then_some(true),
         }
+    }
+
+    /// Whether only items with one modifier are searched.
+    pub fn only_single_mod(&self) -> bool {
+        self.single_mod == Some(true)
     }
 
     pub fn enabled_stats(&self) -> impl Iterator<Item = &StatFilter> {
@@ -199,6 +216,18 @@ impl SearchFilters {
             }
         }
     }
+}
+
+/// Whether a magic or rare item has exactly one prefix or suffix. A second modifier
+/// changes the price, so such an item is compared only with its like.
+fn has_single_mod(item: &ItemData) -> bool {
+    matches!(item.rarity, Some(Rarity::Magic | Rarity::Rare))
+        && item
+            .mods
+            .iter()
+            .filter(|m| matches!(m.kind, ModKind::Explicit | ModKind::Crafted))
+            .count()
+            == 1
 }
 
 /// Typical value ratio between neighbouring tiers of a mod (PoE2 high tiers step by
@@ -396,6 +425,35 @@ mod tests {
             .find(|s| s.template.contains("Lightning Damage"))
             .unwrap();
         assert!(light_dmg.enabled);
+    }
+
+    #[test]
+    fn only_a_normal_base_is_searched_by_item_level() {
+        let mut it = item("RareItem");
+        let on = |it: &ItemData| SearchFilters::from_item(it, &FilterDefaults::default()).use_item_level;
+        assert!(it.item_level.is_some() && !on(&it));
+        it.rarity = Some(Rarity::Normal);
+        assert!(on(&it));
+        it.item_class = Some("Waystones".to_owned());
+        assert!(!on(&it));
+        it.item_class = None;
+        it.item_level = None;
+        assert!(!on(&it));
+    }
+
+    #[test]
+    fn an_item_with_one_modifier_is_searched_among_its_like() {
+        let mut it = item("RareItem");
+        let single = |it: &ItemData| SearchFilters::from_item(it, &FilterDefaults::default()).single_mod;
+        assert_eq!(single(&it), None);
+        let first = it.mods.iter().position(|m| m.kind == ModKind::Explicit).unwrap();
+        let keep = it.mods[first].clone();
+        it.mods.retain(|m| m.kind != ModKind::Explicit);
+        assert_eq!(single(&it), None);
+        it.mods.push(keep);
+        assert_eq!(single(&it), Some(true));
+        it.rarity = Some(Rarity::Unique);
+        assert_eq!(single(&it), None);
     }
 
     #[test]

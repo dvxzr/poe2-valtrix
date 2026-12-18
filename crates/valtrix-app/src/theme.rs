@@ -310,6 +310,7 @@ pub fn currency_color(c: valtrix_pricecheck::currency::Currency) -> Color32 {
         Augmentation => Color32::from_rgb(0x7c, 0xb6, 0xff),
         Transmutation => Color32::from_rgb(0xa8, 0xd4, 0xff),
         Mirror => Color32::from_rgb(0xb8, 0xf4, 0xff),
+        Chance => Color32::from_rgb(0xd8, 0xb0, 0x6c),
     }
 }
 
@@ -576,7 +577,7 @@ pub fn rim_light(p: &Painter, rect: Rect, radius: f32, color: Color32, border: C
 static CURRENCY_ICONS: OnceLock<Vec<Option<TextureHandle>>> = OnceLock::new();
 
 /// Icon files by trade id, in [`Currency::ALL`] order.
-const CURRENCY_PNGS: [(&str, &[u8]); 10] = [
+const CURRENCY_PNGS: [(&str, &[u8]); 11] = [
     ("exalted", include_bytes!("../assets/currency/exalted.png")),
     ("divine", include_bytes!("../assets/currency/divine.png")),
     ("chaos", include_bytes!("../assets/currency/chaos.png")),
@@ -587,6 +588,7 @@ const CURRENCY_PNGS: [(&str, &[u8]); 10] = [
     ("aug", include_bytes!("../assets/currency/aug.png")),
     ("transmute", include_bytes!("../assets/currency/transmute.png")),
     ("mirror", include_bytes!("../assets/currency/mirror.png")),
+    ("chance", include_bytes!("../assets/currency/chance.png")),
 ];
 
 fn load_png(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHandle> {

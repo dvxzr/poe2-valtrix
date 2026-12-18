@@ -114,6 +114,56 @@ pub fn game_is_foreground() -> bool {
     foreground_title().is_some_and(|t| t.trim() == crate::GAME_WINDOW_TITLE)
 }
 
+/// Takes away the border, the shadow and the title bar Windows draws for a window with the
+/// styles of an ordinary one, also when it is transparent and has no decorations. `title`:
+/// a window of the calling thread, best still hidden.
+#[cfg(windows)]
+pub fn remove_frame(title: &str) {
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GWL_STYLE, GetWindowLongPtrW, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WM_NCCALCSIZE, WM_STYLECHANGING, WS_CAPTION,
+        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU, WS_THICKFRAME,
+    };
+    use windows::core::HSTRING;
+
+    /// The window library sets its styles anew with every change (shown, clicks pass
+    /// through), so they are corrected on the way.
+    unsafe extern "system" fn plain(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM, _id: usize, _data: usize) -> LRESULT {
+        if msg == WM_STYLECHANGING && w.0 as i32 == GWL_STYLE.0 {
+            let frame = WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+            // SAFETY: the message carries a valid, writable STYLESTRUCT.
+            let style = unsafe { &mut *(l.0 as *mut STYLESTRUCT) };
+            style.styleNew = style.styleNew & !frame.0 | WS_POPUP.0;
+        }
+        if msg == WM_NCCALCSIZE && w.0 != 0 {
+            // All of the window is ours; the library leaves out a line at the top, which
+            // Windows would paint white.
+            return LRESULT(0);
+        }
+        // SAFETY: passes the message on, as every subclass does.
+        unsafe { DefSubclassProc(hwnd, msg, w, l) }
+    }
+
+    // SAFETY: plain window calls on a window of this thread; `plain` lives for ever.
+    unsafe {
+        let Ok(hwnd) = FindWindowW(None, &HSTRING::from(title)) else {
+            return;
+        };
+        if !SetWindowSubclass(hwnd, Some(plain), 1, 0).as_bool() {
+            tracing::info!("the frame of {title:?} stays");
+            return;
+        }
+        SetWindowLongPtrW(hwnd, GWL_STYLE, GetWindowLongPtrW(hwnd, GWL_STYLE));
+        let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED;
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, keep);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn remove_frame(_title: &str) {}
+
 /// Cursor position in physical screen pixels.
 #[cfg(windows)]
 pub fn cursor_pos() -> Option<(i32, i32)> {

@@ -169,8 +169,12 @@ deleted, and **Start from scratch** clears the history.
 A tab per league mechanic. The first one is **Expedition**:
 
 - **Reward prices over the game.** Open the runeshape rewards panel and press **Alt+R**
-  (turn it on first on the page): a price appears beside every row and the most expensive
-  reward is outlined. Close it with Esc, the same hotkey or a click anywhere else.
+  (turn it on first on the page): every row gets its price for the whole quantity and the
+  most expensive reward is highlighted. Close it with Esc, the same hotkey or a click anywhere
+  else.
+- **Or without a key.** Turn on **Show prices as soon as the panel opens**: prices come and
+  go with the panel and follow the list when you scroll it. The panel is found by itself;
+  if that fails, draw a box around it once with **Select by hand**.
 - The game language is detected by itself: English, Russian, German, French, Spanish,
   Portuguese, Korean, Japanese and Thai. Traditional Chinese needs the Windows language
   pack with text recognition.
@@ -192,8 +196,8 @@ Valtrix is designed to stay within Grinding Gear Games'
 | | |
 |---|---|
 | **Game client** | No memory reading, no packet inspection, no injection, no input automation. One copy key combination per hotkey press, sent only while the PoE 2 window is in the foreground, and one clipboard read per press. While an overlay is open over the game, Esc closes it and is not passed on to the game (an ordinary Windows hotkey, no keyboard hook). |
-| **Screen** | Only for the Expedition reward prices, **off by default**. One ordinary Windows capture of the game window per hotkey press, read on your PC and dropped at once: never saved, never sent. No background capture. |
-| **Browser** | Refreshing a character from poe.ninja opens its page and reads the Path of Building code shown on it through Windows UI Automation (the interface screen readers use). It looks only at the browser window in front, for up to two minutes, and only at that page; nothing is clicked. If the browser does not allow it, copy the code there yourself. Then Valtrix closes that tab with one Ctrl+W, only if it is still the tab in front. |
+| **Screen** | Only for the Expedition reward prices, **off by default**. Ordinary Windows captures of the game window, read on your PC and dropped at once: never saved, never sent. The hotkey takes one per press. The automatic prices, a separate switch, take about 5 per second, only while the game is in front. With both off, nothing is captured. |
+| **Browser** | Refreshing a character from poe.ninja opens its page and reads the Path of Building code shown on it through Windows UI Automation (the interface screen readers use). It looks only at the browser window in front, for up to two minutes, and only at that page. For your own character it presses that page's **Refresh character** button once (poe.ninja shows it when you are logged in there); nothing else is clicked. If the browser does not allow it, copy the code there yourself. Then Valtrix closes that tab with one Ctrl+W, only if it is still the tab in front. |
 | **Game files** | Only the text log `Client.txt`, only when you turn it on (**Settings → Game log**, off by default). It is opened read-only with shared access, never written or locked. |
 | **Account** | No login, no `POESESSID`, no cookies. Nothing to steal, nothing to leak. |
 | **Trade site** | Anonymous searches with an identifiable User-Agent. Valtrix follows GGG's `X-Rate-Limit-*` headers with headroom and waits out a 429 instead of retrying in a loop. Identical searches are reused for 5 minutes, and refused requests are reported, never bypassed. |
@@ -231,7 +235,7 @@ Self-update needs a folder you can write to, so keep Valtrix out of `Program Fil
 |---|---|
 | Price-check an item | Hover it in game and press **Alt+E** |
 | Close the overlay | Click outside it, press **Esc** or press **Alt+E** again |
-| Prices of Expedition rewards | Turn them on in **Mechanics**, open the rewards panel and press **Alt+R** |
+| Prices of Expedition rewards | Turn them on in **Mechanics**, open the rewards panel and press **Alt+R**, or let them appear by themselves |
 | Pin the overlay | Use the pin button in its header |
 | Import a build | **Build → Add build**, or paste a code with **Ctrl+V** |
 | Enable play statistics and trade history | **Settings → Game log → Read the game log** |

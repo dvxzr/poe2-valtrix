@@ -1,6 +1,6 @@
 //! Listings found by the search ladder, cheapest first, in aligned columns:
-//! price (one currency for the whole column) · seller · similarity · listed ago ·
-//! the asking price as listed, when it was in another currency.
+//! asking price as listed · seller · similarity · listed ago · what it is worth in the
+//! card's currency, when it was listed in another one.
 
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align2, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
@@ -58,9 +58,8 @@ impl Cols {
     }
 }
 
-/// The currency of the price column: the forced display currency, else the one most
-/// rows are listed in (the cheaper one on a tie). A column in one currency reads top
-/// to bottom as the sort order it is in.
+/// The currency prices in other ones are compared in: the forced display currency, else
+/// the one most rows are listed in (the cheaper one on a tie).
 fn column_currency(rows: &[&ScoredListing], forced: Option<Currency>) -> Currency {
     if let Some(c) = forced {
         return c;
@@ -70,7 +69,7 @@ fn column_currency(rows: &[&ScoredListing], forced: Option<Currency>) -> Currenc
 }
 
 /// Text in the right-hand cell of a row, if any.
-fn right_cell(t: &Tr, s: &ScoredListing, unit: Currency) -> Option<RightCell> {
+fn right_cell(t: &Tr, r: &ValuationResult, s: &ScoredListing, unit: Currency) -> Option<RightCell> {
     if let Some(ex) = s.excluded {
         return Some(RightCell::Excluded(match ex {
             Exclusion::LowSimilarity => t.excl_low_similarity,
@@ -78,14 +77,17 @@ fn right_cell(t: &Tr, s: &ScoredListing, unit: Currency) -> Option<RightCell> {
             Exclusion::Outlier => t.excl_outlier,
         }));
     }
-    let price = s.listing.price;
-    (price.currency != unit).then(|| RightCell::Listed(format!("{} {}", value(price.amount), price.currency.short())))
+    (s.listing.price.currency != unit).then(|| {
+        let v = r.rates.from_exalted(s.price_ex, unit);
+        let v = if v >= 100.0 { v.round() } else { v };
+        RightCell::Worth(format!("≈ {} {}", value(v), unit.short()))
+    })
 }
 
 enum RightCell {
     Excluded(&'static str),
-    /// The asking price as listed ("9 div"): the price column shows its equivalent.
-    Listed(String),
+    /// The asking price in the currency of most listings ("≈ 0.2 chaos").
+    Worth(String),
 }
 
 fn right_cell_width(ui: &Ui, cell: &RightCell) -> f32 {
@@ -98,7 +100,7 @@ fn right_cell_width(ui: &Ui, cell: &RightCell) -> f32 {
     };
     match cell {
         RightCell::Excluded(s) => text_w(s, 11.0) + 12.0,
-        RightCell::Listed(s) => text_w(s, 11.5),
+        RightCell::Worth(s) => text_w(s, 11.5),
     }
 }
 
@@ -110,14 +112,19 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, compact: bool
     }
     let forced = chosen_currency(sh, r);
     let mut rows: Vec<&ScoredListing> = r.listings.iter().collect();
-    rows.sort_by(|a, b| a.price_ex.total_cmp(&b.price_ex));
+    if r.steps.len() > 1 {
+        rows.sort_by(|a, b| a.price_ex.total_cmp(&b.price_ex));
+    } else {
+        // One search: in the trade site's order, so both lists read the same.
+        rows.sort_by_key(|s| s.place);
+    }
 
     let width = ui.available_width();
     let shown = &rows[..rows.len().min(MAX_ROWS)];
     let unit = column_currency(shown, forced);
     let right_w = shown
         .iter()
-        .filter_map(|s| right_cell(t, s, unit))
+        .filter_map(|s| right_cell(t, r, s, unit))
         .map(|c| right_cell_width(ui, &c))
         .fold(0.0, f32::max)
         .min(width * 0.26);
@@ -253,25 +260,17 @@ fn row(
     let y = rect.center().y;
     let x0 = rect.left();
 
-    // Price: amount right-aligned in its column, currency icon in a fixed slot. A
-    // listing in another currency shows its equivalent here, like its neighbours,
-    // and the asking price as listed in the right-hand cell.
+    // Price: amount right-aligned in its column, currency icon in a fixed slot, as listed.
     let price = s.listing.price;
-    let amount = if price.currency == unit {
-        value(price.amount)
-    } else {
-        let v = r.rates.from_exalted(s.price_ex, unit);
-        value(if v >= 100.0 { v.round() } else { v })
-    };
     p.text(
         pos2(x0 + c.price_right, y),
         Align2::RIGHT_CENTER,
-        amount,
+        value(price.amount),
         semibold(13.5),
         skin().text.gamma_multiply(alpha),
     );
     let icon = Rect::from_center_size(pos2(x0 + c.icon_x + 9.0, y), vec2(20.0, 20.0));
-    currency_icon(p, icon, unit);
+    currency_icon(p, icon, price.currency);
 
     if c.compact {
         let ilvl = s.listing.item_level.map_or_else(|| "—".to_owned(), |l| l.to_string());
@@ -348,9 +347,9 @@ fn row(
         skin().text_dim.gamma_multiply(alpha),
     );
 
-    // Right column: exclusion reason, or the asking price when its currency differs.
+    // Right column: exclusion reason, or the price in the card's currency when it differs.
     let right = rect.right() - 6.0;
-    match right_cell(t, s, unit) {
+    match right_cell(t, r, s, unit) {
         Some(RightCell::Excluded(txt)) => {
             let g = p.layout_no_wrap(txt.to_owned(), FontId::proportional(11.0), skin().text_dim);
             let chip = Rect::from_min_max(pos2(right - g.size().x - 12.0, y - 9.0), pos2(right, y + 9.0));
@@ -363,7 +362,7 @@ fn row(
             );
             p.galley(pos2(chip.left() + 6.0, y - g.size().y / 2.0), g, skin().text_dim);
         }
-        Some(RightCell::Listed(text)) => {
+        Some(RightCell::Worth(text)) => {
             p.text(
                 pos2(right, y),
                 Align2::RIGHT_CENTER,

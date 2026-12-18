@@ -48,7 +48,18 @@ pub fn gem(en: &str) -> &str {
         .unwrap_or(en)
 }
 
-/// Notable / keystone name of the passive tree.
+/// What a gem does.
+pub fn gem_description(en: &str) -> &str {
+    l10n::gem_description(en, lang())
+}
+
+/// Tags of a gem in one line.
+pub fn gem_tags(tags: &[String]) -> String {
+    let tags: Vec<&str> = tags.iter().map(|t| l10n::gem_tag(t, lang())).collect();
+    tags.join(", ")
+}
+
+/// Name of a passive tree node.
 pub fn passive(en: &str) -> &str {
     l10n::passive_name(en, lang())
 }
@@ -83,12 +94,12 @@ pub fn item_line(en: &str) -> Cow<'_, str> {
     Cow::Borrowed(en)
 }
 
-/// Title and base line of a parsed item: unique names and base types translated,
+/// Title and base line of a parsed item: unique, currency and gem names and base types translated,
 /// rare / magic names as the game wrote them.
 pub fn item_title(item: &ItemData) -> (&str, Option<&str>) {
     let base = item.base_type.as_deref();
     let title = match (&item.rarity, item.name.as_deref()) {
-        (Some(Rarity::Unique), Some(n)) => name(n),
+        (Some(Rarity::Unique | Rarity::Currency | Rarity::Gem), Some(n)) => name(n),
         (_, Some(n)) => n,
         (_, None) => base.map_or("?", name),
     };

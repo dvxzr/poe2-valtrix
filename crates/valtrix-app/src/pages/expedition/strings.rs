@@ -40,20 +40,40 @@ strings! {
     prices_title: "Цены наград", "Reward prices";
     prices_on: "Показывать цены наград по клавише", "Show reward prices on a hotkey";
     prices_hotkey: "Клавиша", "Hotkey";
-    how: "Откройте в игре панель наград руноформ и нажмите клавишу. Справа от каждой строки появится цена, самая дорогая награда будет обведена. После прокрутки списка нажмите клавишу ещё раз.",
-        "Open the runeshape rewards panel in game and press the hotkey. A price appears beside every row and the most expensive reward is outlined. After scrolling the list, press the hotkey again.";
+    how: "Откройте в игре панель наград руноформ и нажмите клавишу. Справа от каждой строки появится цена за всё количество, самая дорогая награда выделена зелёным. После прокрутки списка нажмите клавишу ещё раз.",
+        "Open the runeshape rewards panel in game and press the hotkey. Every row gets its price for the whole quantity, and the most expensive reward is green. After scrolling the list, press the hotkey again.";
     how_close: "Закрыть: Esc, та же клавиша или клик в любом другом месте.",
         "To close: Esc, the same hotkey, or a click anywhere else.";
-    privacy: "На каждое нажатие Valtrix делает один снимок окна игры обычным способом Windows, читает его на этом компьютере и сразу удаляет. Без нажатия экран не читается. Снимок не сохраняется и никуда не отправляется.",
-        "Each press takes one ordinary Windows picture of the game window, reads it on this PC and drops it at once. Without a press the screen is never read. The picture is not saved or sent anywhere.";
+    privacy: "Снимок окна игры делается обычным способом Windows, читается на этом компьютере и сразу удаляется: он не сохраняется и никуда не отправляется. По клавише это один снимок на нажатие, с автоматическим показом — около 5 снимков в секунду, пока игра на переднем плане. Если выключено и то и другое, экран не читается.",
+        "The game window is captured the ordinary Windows way, read on this PC and dropped at once: the picture is not saved or sent anywhere. The hotkey takes one picture per press; the automatic prices take about 5 per second while the game is in front. With both off, the screen is never read.";
+    auto_on: "Показывать цены сразу, как открылась панель",
+        "Show prices as soon as the panel opens";
+    auto_text: "Без клавиши: цены появляются вместе с панелью, переставляются после прокрутки и исчезают, когда она закрыта. Клавиша прячет их и показывает снова.",
+        "No hotkey needed: prices appear with the panel, move to the right rows after scrolling and go away when it is closed. The hotkey hides them and shows them again.";
+    area: "Где искать награды",
+        "Where to look for rewards";
+    area_auto: "Определяется автоматически",
+        "Found automatically";
+    area_own: "Выбрано вручную",
+        "Chosen by hand";
+    area_pick: "Выделить вручную",
+        "Select by hand";
+    area_reset: "Вернуть автоматически",
+        "Back to automatic";
+    area_hint: "Выделите мышью список наград",
+        "Drag a box around the list of rewards";
+    area_keys: "Enter — сохранить, Esc — отмена",
+        "Enter to save, Esc to cancel";
+    no_game: "Окно игры не найдено. Запустите игру и откройте панель наград.",
+        "Game window not found. Start the game and open the rewards panel.";
     fullscreen: "Игра должна быть в режиме «Окно без рамки» или «Окно»: поверх полноэкранного режима цены могут не показаться.",
         "The game must run in Windowed Fullscreen or Windowed mode: prices may not show over exclusive fullscreen.";
     langs: "Язык игры определяется сам:",
         "The game language is detected automatically:";
     zh_missing: "Для китайского (традиционного) нужен языковой пакет Windows с распознаванием текста.",
         "Traditional Chinese needs the Windows language pack with text recognition.";
-    no_price: "«?» — строку не удалось прочитать или у награды нет общей цены: случайные уникальные предметы, камни умений, случайная валюта.",
-        "\"?\" means the row could not be read or the reward has no market price: random uniques, skill gems, random currency.";
+    no_price: "Если рядом со строкой нет цены, её не удалось прочитать или у награды нет рыночной цены: случайные уникальные предметы, камни умений, случайная валюта.",
+        "No price beside a row means it could not be read or the reward has no market price: random uniques, skill gems, random currency.";
     rumours_title: "Острова по слухам", "Islands by rumour";
     rumours_text: "Слухи видны у области вод в журнале экспедиции. Сама игра не говорит, какие из них хорошие.",
         "Rumours are shown for an area of the waters on an expedition logbook. The game does not say which ones are good.";
@@ -106,7 +126,6 @@ strings! {
     tip_runes: "Позолоченные руны, которые переходят дальше: сначала Opulent, затем Power, Death, Bond, Time. Не берите Wisdom в одной цепочке с Opulent: останется только та, что выбрана первой.",
         "Gilded runes that carry over: Opulent first, then Power, Death, Bond, Time. Do not take Wisdom in one chain with Opulent: only the one taken first stays.";
     sources: "Источники", "Sources";
-    ov_best: "САМАЯ ДОРОГАЯ", "MOST EXPENSIVE";
     ov_each: "за 1 шт.", "for 1";
     ov_close: "Esc: скрыть", "Esc: hide";
     ov_nothing: "Панель наград не найдена. Откройте её в игре и нажмите клавишу ещё раз.",

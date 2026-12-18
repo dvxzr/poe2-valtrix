@@ -5,7 +5,7 @@
 
 use serde_json::{Value, json};
 use valtrix_poe_data::trade_data::{self, Lang};
-use valtrix_poe_data::{ItemData, Rarity};
+use valtrix_poe_data::{ItemData, Rarity, l10n};
 
 use crate::filters::{ListingStatus, SearchFilters};
 
@@ -18,9 +18,9 @@ pub struct TradeLink {
     pub unmapped: usize,
 }
 
-/// Builds the search link. Item names and base types are only sent to the English
-/// site (the clipboard text is English; other sites expect localized names) —
-/// elsewhere the category, rarity and stat ids (language independent) scope it.
+/// Builds the search link. Every site knows item names and base types only in its own
+/// language, so they are translated; a base without a known translation is searched by
+/// its category instead.
 pub fn build(filters: &SearchFilters, item: &ItemData, lang: Lang, league: &str) -> TradeLink {
     build_inner(filters, item, lang, league, None, &Scope::default())
 }
@@ -66,12 +66,22 @@ fn build_inner(
         }
     }
 
+    let mapped = stats.len();
+    if filters.only_single_mod() {
+        stats.push(single_mod_json());
+    }
+    let localized = |en: &str| match lang {
+        Lang::En => Some(en.to_owned()),
+        _ => l10n::translated_name(en, lang).map(str::to_owned),
+    };
+    let base = filters
+        .base_type
+        .as_deref()
+        .filter(|_| filters.use_base_type)
+        .and_then(localized);
+
     let mut type_filters = serde_json::Map::new();
-    if let Some(c) = scope
-        .category
-        .or(category)
-        .filter(|_| !filters.use_base_type || lang != Lang::En)
-    {
+    if let Some(c) = scope.category.or(category).filter(|_| base.is_none()) {
         type_filters.insert("category".into(), json!({ "option": c }));
     }
     if let Some(r) = filters.rarity.trade_id() {
@@ -110,17 +120,13 @@ fn build_inner(
     };
     let mut query = serde_json::Map::new();
     query.insert("status".into(), json!({ "option": status }));
-    if lang == Lang::En {
-        if filters.use_base_type
-            && let Some(b) = &filters.base_type
-        {
-            query.insert("type".into(), json!(b));
-        }
-        if item.rarity == Some(Rarity::Unique)
-            && let Some(n) = &item.name
-        {
-            query.insert("name".into(), json!(n));
-        }
+    if let Some(b) = base {
+        query.insert("type".into(), json!(b));
+    }
+    if item.rarity == Some(Rarity::Unique)
+        && let Some(n) = item.name.as_deref().and_then(localized)
+    {
+        query.insert("name".into(), json!(n));
     }
     if !stats.is_empty() {
         query.insert("stats".into(), json!([{ "type": "and", "filters": stats }]));
@@ -134,11 +140,12 @@ fn build_inner(
         encode(valtrix_poe_data::trade_data::resolve_league(league)),
         encode(&q)
     );
-    TradeLink {
-        url,
-        mapped: stats.len(),
-        unmapped,
-    }
+    TradeLink { url, mapped, unmapped }
+}
+
+/// The `stats[].filters[]` entry for "one modifier": prefixes and suffixes together.
+pub(crate) fn single_mod_json() -> Value {
+    json!({ "id": "pseudo.pseudo_number_of_affix_mods", "value": { "max": 1 }, "disabled": false })
 }
 
 /// One `stats[].filters[]` entry, or `None` when the stat has no known trade id.
@@ -189,12 +196,19 @@ pub(crate) fn encode(s: &str) -> String {
     out
 }
 
+/// The query inside the English [`build`] link.
+#[cfg(test)]
+pub(crate) fn build_json(filters: &SearchFilters, item: &ItemData) -> Value {
+    let url = build(filters, item, Lang::En, "").url;
+    serde_json::from_str(&tests::decode(url.split("?q=").nth(1).unwrap())).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::filters::FilterDefaults;
 
-    fn decode(s: &str) -> String {
+    pub(super) fn decode(s: &str) -> String {
         let b = s.as_bytes();
         let mut out = Vec::new();
         let mut i = 0;
@@ -249,9 +263,9 @@ mod tests {
     }
 
     #[test]
-    fn russian_link_uses_category_not_names() {
+    fn russian_link_uses_russian_names() {
         let item = fixture("RareItem");
-        let f = SearchFilters::from_item(&item, &FilterDefaults::default());
+        let mut f = SearchFilters::from_item(&item, &FilterDefaults::default());
         let link = build(&f, &item, Lang::Ru, "");
         assert!(
             link.url.contains("/poe2/Conquerors%20of%20Wraeclast?q="),
@@ -260,7 +274,55 @@ mod tests {
         );
         assert!(link.url.starts_with("https://ru.pathofexile.com/"));
         let q: Value = serde_json::from_str(&decode(link.url.split("?q=").nth(1).unwrap())).unwrap();
+        let base = item.base_type.as_deref().unwrap();
+        assert_eq!(
+            q["query"]["type"],
+            json!(l10n::translated_name(base, Lang::Ru).unwrap())
+        );
+        assert!(
+            q["query"]["filters"]["type_filters"]["filters"]
+                .get("category")
+                .is_none()
+        );
+
+        // A base the site would not know: the category instead of an error.
+        f.base_type = Some("No Such Base".into());
+        let q = query(&build(&f, &item, Lang::Ru, ""));
         assert!(q["query"].get("type").is_none());
         assert!(q["query"]["filters"]["type_filters"]["filters"]["category"]["option"].is_string());
+    }
+
+    fn query(link: &TradeLink) -> Value {
+        serde_json::from_str(&decode(link.url.split("?q=").nth(1).unwrap())).unwrap()
+    }
+
+    #[test]
+    fn link_follows_every_edit_of_the_filters() {
+        let item = fixture("RareItem");
+        let mut f = SearchFilters::from_item(&item, &FilterDefaults::default());
+        let ids = |f: &SearchFilters| query(&build(f, &item, Lang::En, ""))["query"]["stats"][0]["filters"].clone();
+        let on = f.stats.iter().position(|s| s.enabled).unwrap();
+        let count = ids(&f).as_array().unwrap().len();
+
+        f.stats[on].min = Some(7.0);
+        f.stats[on].max = Some(9.0);
+        assert_eq!(ids(&f)[0]["value"], json!({ "min": 7.0, "max": 9.0 }));
+        f.stats[on].enabled = false;
+        assert_eq!(ids(&f).as_array().unwrap().len(), count - 1);
+
+        f.single_mod = Some(true);
+        let with = ids(&f);
+        assert_eq!(with.as_array().unwrap().last().unwrap(), &single_mod_json());
+        f.single_mod = Some(false);
+        assert_eq!(ids(&f).as_array().unwrap().len(), count - 1);
+
+        f.use_base_type = false;
+        f.use_item_level = true;
+        f.item_level_min = Some(80);
+        let q = query(&build(&f, &item, Lang::En, ""));
+        assert!(q["query"].get("type").is_none());
+        let types = &q["query"]["filters"]["type_filters"]["filters"];
+        assert!(types["category"]["option"].is_string());
+        assert_eq!(types["ilvl"]["min"], 80);
     }
 }

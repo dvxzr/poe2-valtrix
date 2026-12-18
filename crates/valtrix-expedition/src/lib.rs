@@ -74,21 +74,81 @@ pub struct Panel {
 /// Traditional Chinese): the line's picture in, text out.
 pub type OtherReader<'a> = &'a (dyn Fn(&Gray) -> Option<String> + Sync);
 
-/// Finds and reads the panel. `last`: the client language found the previous time (tried
-/// first). `None` when no reward is on the picture.
-pub fn read(pic: Picture, last: Option<GameLang>, chinese: Option<OtherReader>) -> Option<Panel> {
+/// Where the rows of a panel are, without reading them: cheap enough to look for the panel
+/// again and again. Sizes are for a game window 1080 px high.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layout {
+    /// Right edge of the rows.
+    pub edge: f32,
+    /// Top and left end of every row's text. Other rewards have other text widths, so a
+    /// list scrolled by whole rows differs as well.
+    pub rows: Vec<[f32; 2]>,
+}
+
+impl Layout {
+    fn common(&self, o: &Self) -> usize {
+        let near = |a: &[f32; 2], b: &[f32; 2]| (a[0] - b[0]).abs() <= 3.0 && (a[1] - b[1]).abs() <= 4.0;
+        self.rows.iter().filter(|a| o.rows.iter().any(|b| near(a, b))).count()
+    }
+
+    /// The same rows at the same places.
+    pub fn same(&self, o: &Self) -> bool {
+        (self.edge - o.edge).abs() <= 6.0 && self.rows.len() == o.rows.len() && self.common(o) == self.rows.len()
+    }
+
+    /// Most rows are where they were: the list has not been scrolled (a row under the
+    /// cursor or at the cut lower end may look different).
+    pub fn mostly(&self, o: &Self) -> bool {
+        (self.edge - o.edge).abs() <= 6.0 && self.common(o) * 10 >= self.rows.len().max(o.rows.len()) * 7
+    }
+}
+
+/// Looks for something like the panel: at least two light strips with text that end at one
+/// edge. `at`: where the picture starts in the game window, in pixels. Whether these are
+/// rewards only [`read`] can tell.
+pub fn look(pic: Picture, at: [f32; 2]) -> Option<Layout> {
+    let (_, small, k) = prepare(pic)?;
+    LIGHT.into_iter().find_map(|light| {
+        let lines = panel::lines(&small, light);
+        let of = |e: f32| lines.iter().filter(move |l| (l.edge - e).abs() <= 6.0);
+        let edge = lines.iter().map(|l| l.edge).max_by_key(|e| of(*e).count())?;
+        let mut rows: Vec<[f32; 2]> = Vec::new();
+        for l in of(edge) {
+            let y = l.y0 + at[1] / k;
+            if rows.last().is_none_or(|r| y - r[0] >= 24.0) {
+                rows.push([y, l.x0 + at[0] / k]);
+            }
+        }
+        (rows.len() >= 2).then_some(Layout {
+            edge: edge + at[0] / k,
+            rows,
+        })
+    })
+}
+
+/// Parchment is about 165 bright; darker when the game is dimmed.
+const LIGHT: [u8; 3] = [125, 95, 65];
+
+/// The picture in grey, the same for a window 1080 px high, and the scale between them.
+fn prepare(pic: Picture) -> Option<(Gray, Gray, f32)> {
     let full = Gray::from_bgra(pic.width, pic.height, pic.bgra);
     if full.w < 64 || full.h < 32 || full.px.len() < full.w * full.h {
         return None;
     }
-    // Rows are looked for at one size; the text is read from the original pixels.
     let k = pic.window_height as f32 / panel::BASE_H;
     let small = full.resized(
         ((full.w as f32 / k) as usize).max(1),
         ((full.h as f32 / k) as usize).max(1),
     );
-    // Parchment is about 165 bright; darker when the game is dimmed.
-    [125, 95, 65].into_iter().find_map(|light| {
+    Some((full, small, k))
+}
+
+/// Finds and reads the panel. `last`: the client language found the previous time (tried
+/// first). `None` when no reward is on the picture.
+pub fn read(pic: Picture, last: Option<GameLang>, chinese: Option<OtherReader>) -> Option<Panel> {
+    // Rows are looked for at one size; the text is read from the original pixels.
+    let (full, small, k) = prepare(pic)?;
+    LIGHT.into_iter().find_map(|light| {
         let lines = panel::lines(&small, light);
         read_lines(&full, &lines, k, last, chinese)
     })

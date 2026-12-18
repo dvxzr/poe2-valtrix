@@ -113,6 +113,7 @@ impl Similar {
         let mut filters = SearchFilters::from_item(&parsed, defaults);
         // A similar item may be corrupted or not.
         filters.corrupted = None;
+        filters.single_mod = None;
         let category = parsed.item_class.as_deref().and_then(trade_data::category_for_class);
         let unique = parsed.rarity == Some(Rarity::Unique);
         let by_base = unique

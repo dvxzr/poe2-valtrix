@@ -541,7 +541,7 @@ pub(crate) fn age_text(t: &Tr, secs: u64) -> String {
 }
 
 /// 7-day line with a soft fill below it; gaps (`None`) are skipped.
-fn sparkline(p: &egui::Painter, rect: Rect, data: &[Option<f64>], color: egui::Color32) {
+pub(crate) fn sparkline(p: &egui::Painter, rect: Rect, data: &[Option<f64>], color: egui::Color32) {
     let pts: Vec<(usize, f64)> = data.iter().enumerate().filter_map(|(i, v)| v.map(|v| (i, v))).collect();
     if pts.len() < 2 {
         p.line_segment(

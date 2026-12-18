@@ -7,7 +7,9 @@
 //! The window is created again for every check (a closed overlay is not kept). A new
 //! window shows as a blank white rectangle until its first frame is painted, so its
 //! first frames are drawn off-screen ([`OFF_SCREEN`]) and it is moved into place once
-//! painted at its final size.
+//! painted at its final size. It is also created hidden and shown after its first frame:
+//! winit shows a new window at Windows' default spot *before* it applies the position,
+//! which flashed the blank window on screen.
 
 use egui::{
     Context, CornerRadius, Frame, Key, Margin, ScrollArea, Stroke, Ui, ViewportBuilder, ViewportCommand, ViewportId,
@@ -28,14 +30,14 @@ pub fn overlay_id() -> ViewportId {
 
 /// Call every root pass; keeps the overlay viewport alive while it is open.
 pub fn show(ctx: &Context, shared: &SharedRef) {
-    let (open, pos, size) = {
+    let (open, pos, size, staged) = {
         let sh = lock(shared);
         let pos = if sh.overlay.staged.is_some() {
             OFF_SCREEN
         } else {
             sh.overlay.pos
         };
-        (sh.overlay.open, pos, sh.overlay.size)
+        (sh.overlay.open, pos, sh.overlay.size, sh.overlay.staged.is_some())
     };
     if !open {
         return;
@@ -49,12 +51,17 @@ pub fn show(ctx: &Context, shared: &SharedRef) {
         .with_resizable(false)
         .with_has_shadow(false)
         .with_active(false)
+        .with_visible(false) // shown by its first frame, see `overlay_ui`
         .with_position(pos)
         .with_inner_size(size);
     let shared = shared.clone();
     ctx.show_viewport_deferred(overlay_id(), builder, move |ui, _class| {
         overlay_ui(ui, &shared);
     });
+    if staged {
+        // A hidden window gets no paint events: ask for its first frame.
+        ctx.request_repaint_of(overlay_id());
+    }
 }
 
 fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
@@ -225,6 +232,10 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
     // Off-screen until a frame has been painted at the final size, then into place
     // (the fade-in starts there).
     if let Some(frames) = sh.overlay.staged {
+        if frames == 0 {
+            // Applied after this frame is painted; the window is off-screen by now.
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+        }
         if (frames >= 2 && !resized) || frames >= 12 {
             sh.overlay.staged = None;
             sh.overlay.shown_at = std::time::Instant::now();
@@ -278,7 +289,12 @@ fn clicked_outside(ctx: &Context, sh: &mut Shared) -> bool {
 /// The card has its final shape (result, error or "not supported" shown).
 fn settled(sh: &Shared) -> bool {
     use valtrix_pricecheck::session::Phase;
-    sh.overlay.error.is_some() || matches!(sh.session.phase, Phase::Ready | Phase::Unsupported | Phase::Failed(_))
+    sh.overlay.error.is_some()
+        || match sh.session.phase {
+            Phase::Ready | Phase::Failed(_) => true,
+            Phase::Unsupported => !matches!(card::exchange::quote(sh), card::exchange::Quote::Loading),
+            _ => false,
+        }
 }
 
 fn close(ctx: &Context, sh: &mut Shared) {

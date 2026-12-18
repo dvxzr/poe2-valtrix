@@ -24,6 +24,7 @@ const TEXTS: &[&str] = &[
     fixture!("RareMap"),
     fixture!("NormalItem"),
     fixture!("UncutSkillGem"),
+    "Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 2/10\n",
 ];
 
 /// The bundled texts that parse (developer screenshots check one of them).

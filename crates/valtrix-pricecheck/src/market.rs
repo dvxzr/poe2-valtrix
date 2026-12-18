@@ -46,6 +46,9 @@ pub struct SearchQuery {
     /// Every stat of the checked item (template + kind), searched or not: lets a
     /// source map listing mods back onto the item's templates.
     pub item_stats: Vec<(String, ModKind)>,
+    /// Only items with one modifier (prefix or suffix).
+    #[serde(default)]
+    pub single_mod: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -237,6 +240,7 @@ mod tests {
             rarity: Default::default(),
             name: None,
             item_stats: Vec::new(),
+            single_mod: false,
         };
         // b passes, c is too low, d is missing: 1 of 3.
         assert!(!q.stats_match(&listing));

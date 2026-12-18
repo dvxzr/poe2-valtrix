@@ -48,7 +48,7 @@ use valtrix_build::profile::{ProfileRef, account_display, account_page_url, char
 use valtrix_build::{BuildService, BuildState, Character, ImportError, Input, LocalBuild, Source};
 use valtrix_core::config::{AppConfig, Language};
 use valtrix_core::paths::AppPaths;
-use valtrix_platform::browser::{PageWatch, Wanted};
+use valtrix_platform::browser::{Button, PageWatch, Wanted};
 use valtrix_poe_data::trade_data::{LEAGUES, resolve_league};
 
 use crate::i18n::{Tr, fmt1, fmt2, tr};
@@ -60,6 +60,35 @@ use strings::{Bt, bt};
 const DEV_NINJA: &str = include_str!("../../../../tests/fixtures/build/ninja-character.json");
 const DEV_POB: &str = include_str!("../../../../tests/fixtures/build/pob-build.txt");
 const DEV_TARGET: &str = include_str!("../../../../tests/fixtures/build/pob-target.xml");
+
+/// poe.ninja's "Refresh character" in the languages of the site. Only the owner of the
+/// character sees it, when logged in there.
+const NINJA_REFRESH: Button = Button {
+    names: &[
+        "Refresh character",
+        "Обновить персонажа",
+        "Charakter aktualisieren",
+        "Rafraîchir le personnage",
+        "Actualizar personaje",
+        "Atualizar personagem",
+        "캐릭터 새로고침",
+        "キャラクターを更新",
+        "重新整理角色",
+        "รีเฟรชตัวละคร",
+    ],
+    busy: &[
+        "Refreshing...",
+        "Обновление...",
+        "Wird aktualisiert ...",
+        "Rafraîchissement...",
+        "Actualizando...",
+        "Atualizando...",
+        "새로고침 중...",
+        "更新中...",
+        "重新整理中……",
+        "กำลังรีเฟรช...",
+    ],
+};
 
 /// How long Refresh watches the clipboard for a code.
 const WATCH_FOR: Duration = Duration::from_secs(120);
@@ -1149,6 +1178,7 @@ impl BuildPage {
                 page: Box::new(move |url| character_page(url).is_some_and(|(_, n)| n.to_lowercase() == wanted)),
                 field: "Path of Building",
                 text: valtrix_build::pob::looks_like_code,
+                button: (target == WatchFor::Mine).then_some(NINJA_REFRESH),
                 timeout: WATCH_FOR,
             },
             move || wake.request_repaint(),

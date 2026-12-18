@@ -19,6 +19,11 @@ Exiled Exchange 2 is MIT licensed, Copyright (c) 2020 Alexander Drozdov (see
 tests/fixtures/items/ee2/LICENSE-EE2); the game data inside it is (c) Grinding Gear
 Games.
 
+Gem descriptions (rows "d") and tags (rows "t"), the names of the small passives and
+the tree and crafting lines Exiled Exchange 2 does not carry come from the game's own
+tables (version 1.0.0.5.3) on GGG's public patch server, exported with pathofexile-dat
+(https://github.com/SnosMe/poe-dat-viewer, MIT) and tools/game_tables.json.
+
 Built by tools/l10n_data.py (pairs each language with English by the English item
 name / stat reference and the matcher order) and tools/client_text.py; nothing is
 downloaded at run time.

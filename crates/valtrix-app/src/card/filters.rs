@@ -98,6 +98,12 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData) {
             }
             ui.end_row();
         });
+    if let Some(single) = f.single_mod.as_mut() {
+        ui.checkbox(
+            single,
+            RichText::new(t.filter_single_mod).size(12.5).color(skin().text_dim),
+        );
+    }
     ui.horizontal(|ui| {
         ui.label(RichText::new(t.filter_roll).size(12.5).color(skin().text_dim));
         let resp = ui.add(

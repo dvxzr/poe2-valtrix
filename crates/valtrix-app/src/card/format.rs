@@ -17,8 +17,11 @@ pub fn value(v: f64) -> String {
 }
 
 pub fn age(t: &Tr, hours: f32) -> String {
-    if hours < 48.0 {
-        fmt1(t.hours_short_fmt, hours.max(1.0).round() as u32)
+    let minutes = (hours * 60.0).round();
+    if minutes < 60.0 {
+        fmt1(t.minutes_short_fmt, minutes.max(1.0) as u32)
+    } else if hours < 48.0 {
+        fmt1(t.hours_short_fmt, hours.round() as u32)
     } else {
         fmt1(t.days_short_fmt, (hours / 24.0).round() as u32)
     }
@@ -100,4 +103,17 @@ pub fn mod_job(text: &str, color: Color32, size: f32, wrap_width: f32) -> Layout
 /// Mod line in the interface language (official trade texts); game text otherwise.
 pub fn mod_text(template: &str, text: &str, lang: valtrix_poe_data::trade_data::Lang) -> String {
     valtrix_poe_data::trade_data::localize_line(template, text, lang).unwrap_or_else(|| text.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fresh_listing_is_minutes_old() {
+        let t = crate::i18n::tr(valtrix_core::config::Language::En);
+        let of = |hours: f32| age(t, hours);
+        assert_eq!([of(0.0), of(0.2), of(0.999)], ["1m", "12m", "1h"]);
+        assert_eq!([of(1.4), of(20.0), of(60.0)], ["1h", "20h", "3d"]);
+    }
 }

@@ -1,5 +1,6 @@
-//! One picture of the game window, taken with the ordinary Windows screen copy (GDI) when
-//! the user presses a hotkey, and the text on it, read by Windows' own text recognition.
+//! A picture of the game window, taken with the ordinary Windows screen copy (GDI) when the
+//! user presses a hotkey or has turned on the automatic Expedition prices, and the text on
+//! it, read by Windows' own text recognition.
 //!
 //! The picture stays in memory and is dropped after reading; nothing is saved or sent.
 //! The game itself is not touched: no memory, no files, no injected code, no input.
@@ -115,7 +116,7 @@ impl Shot {
 }
 
 #[cfg(windows)]
-pub use imp::{capture_game, languages, read_text};
+pub use imp::{capture_game, game_rect, languages, read_text};
 
 #[cfg(windows)]
 mod imp {
@@ -123,18 +124,47 @@ mod imp {
     use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::DataWriter;
-    use windows::Win32::Foundation::{POINT, RECT};
+    use windows::Win32::Foundation::{HWND, POINT, RECT};
     use windows::Win32::Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, ClientToScreen, CreateCompatibleBitmap, CreateCompatibleDC,
         DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
     };
-    use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetClientRect, GetForegroundWindow};
     use windows::core::HSTRING;
 
     use super::{Area, ScreenError, Shot, TextLine, Word};
 
-    /// Copies what the game window shows. Only while that window is in front.
-    pub fn capture_game() -> Result<Shot, ScreenError> {
+    /// Inside of the game window on the screen, in front or not: left, top, width, height.
+    pub fn game_rect() -> Option<[i32; 4]> {
+        // SAFETY: plain window queries.
+        unsafe {
+            let hwnd = FindWindowW(None, &HSTRING::from(crate::GAME_WINDOW_TITLE)).ok()?;
+            client_rect(hwnd).ok()
+        }
+    }
+
+    /// # Safety
+    /// Any window handle is fine; a stale one gives an error.
+    unsafe fn client_rect(hwnd: HWND) -> Result<[i32; 4], ScreenError> {
+        let mut r = RECT::default();
+        let mut origin = POINT::default();
+        // SAFETY: both out-pointers are valid for the calls.
+        unsafe {
+            GetClientRect(hwnd, &mut r).map_err(|e| ScreenError::Copy(e.to_string()))?;
+            if !ClientToScreen(hwnd, &mut origin).as_bool() {
+                return Err(ScreenError::Copy("window position".to_owned()));
+            }
+        }
+        let (w, h) = (r.right - r.left, r.bottom - r.top);
+        if w < 320 || h < 200 {
+            return Err(ScreenError::Copy("the window is too small or minimised".to_owned()));
+        }
+        Ok([origin.x, origin.y, w, h])
+    }
+
+    /// Copies what the game window shows, or a `part` of it (left, top, right, bottom as
+    /// shares of the window), with the window's own rectangle. Only while it is in front.
+    pub fn capture_game(part: Option<[f32; 4]>) -> Result<(Shot, [i32; 4]), ScreenError> {
         if !crate::window::game_is_foreground() {
             return Err(ScreenError::GameNotInFront);
         }
@@ -142,16 +172,16 @@ mod imp {
         // SAFETY: plain GDI calls; every object created here is released below, and the
         // pixel buffer holds exactly width * height * 4 bytes.
         unsafe {
-            let hwnd = GetForegroundWindow();
-            let mut r = RECT::default();
-            GetClientRect(hwnd, &mut r).map_err(|e| ScreenError::Copy(e.to_string()))?;
-            let mut origin = POINT::default();
-            if !ClientToScreen(hwnd, &mut origin).as_bool() {
-                return Err(failed("window position"));
-            }
-            let (w, h) = (r.right - r.left, r.bottom - r.top);
-            if w < 320 || h < 200 {
-                return Err(failed("the window is too small or minimised"));
+            let window = client_rect(GetForegroundWindow())?;
+            let [l, t, r, b] = part.unwrap_or([0.0, 0.0, 1.0, 1.0]).map(|v| v.clamp(0.0, 1.0));
+            let (ww, wh) = (window[2] as f32, window[3] as f32);
+            let origin = POINT {
+                x: window[0] + (l * ww) as i32,
+                y: window[1] + (t * wh) as i32,
+            };
+            let (w, h) = (((r - l) * ww) as i32, ((b - t) * wh) as i32);
+            if w < 64 || h < 32 {
+                return Err(failed("the area is too small"));
             }
             let screen = GetDC(None);
             let mem = CreateCompatibleDC(Some(screen));
@@ -188,13 +218,14 @@ mod imp {
             if lines != h {
                 return Err(failed("pixels"));
             }
-            Ok(Shot {
+            let shot = Shot {
                 left: origin.x,
                 top: origin.y,
                 width: w as u32,
                 height: h as u32,
                 bgra,
-            })
+            };
+            Ok((shot, window))
         }
     }
 
@@ -248,8 +279,13 @@ mod imp {
 }
 
 #[cfg(not(windows))]
-pub fn capture_game() -> Result<Shot, ScreenError> {
+pub fn capture_game(_part: Option<[f32; 4]>) -> Result<(Shot, [i32; 4]), ScreenError> {
     Err(ScreenError::GameNotInFront)
+}
+
+#[cfg(not(windows))]
+pub fn game_rect() -> Option<[i32; 4]> {
+    None
 }
 
 #[cfg(not(windows))]

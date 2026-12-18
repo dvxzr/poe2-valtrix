@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.8]
+
+### Added
+
+- **Price Checker**: currency, omens, essences, runes, uncut gems and the other exchange items
+  show their Currency Exchange rate from poe.ninja: the whole stack, one piece and the 7-day
+  change.
+- **Expedition reward prices**: can appear by themselves as soon as the rewards panel opens,
+  follow the list when it is scrolled and go away with the panel. Off by default; with it on
+  Valtrix looks at the game window about 5 times per second while the game is in front. The
+  panel is found automatically, or inside a box you draw by hand.
+- **Build**: gem descriptions and tags, skill names, small passives and almost all passive
+  tree texts in Russian, German, French, Spanish and Portuguese.
+
+### Fixed
+
+- **Build**: Refresh takes the code from the poe.ninja page in Opera, Chrome, Edge and other
+  Chromium browsers as well. They hand out only the first 10,000 characters of it the usual way.
+- **Price Checker**: listings priced in Orbs of Chance were left out.
+- **Price Checker**: the number of charm slots of a belt ("Has 2 Charm Slots") was not searched.
+- **Price Checker**: the Trade link to the Russian, German, French, Spanish and Portuguese
+  sites searches the same base (or unique) as the window. It used to open the whole category.
+- **Price Checker**: a listing younger than an hour shows its age in minutes, not "1h".
+- **Price Checker**: items copied from the Russian client with increased Rarity of Items found
+  (a Gold Ring, for example) matched no listing and got no price; the same for a few other
+  modifiers missing from the Russian game texts.
+- **Price Checker** and Expedition reward prices: a blank white window no longer flashes when
+  the overlay opens.
+
+### Changed
+
+- **Build**: Refresh of your own character first presses "Refresh character" on its poe.ninja
+  page and waits for the new data. poe.ninja shows that button only when you are logged in there.
+- **Price Checker**: listings show the asking price in the currency it was set in, in the
+  trade site's order; what it is worth in the card's currency stands at the right.
+- **Price Checker**: listings appear sooner: they are fetched right after the search, over a
+  connection that is kept between checks.
+- **Price Checker**: a magic or rare item with a single modifier is compared only with items
+  that have one too. A checkbox in the filters turns this off; the Trade link follows it.
+- **Price Checker**: a normal base is searched with its item level or higher from the start.
+- **Price Checker**: "For your build" is closed until you open it.
+- **Expedition reward prices**: no frames; the price of the whole quantity stands beside every
+  row, over a line as long as the reward is expensive. The best one is highlighted. A row
+  without a price stays empty.
+- The "game copied nothing" message no longer suggests items on the ground.
+
 ## [0.2.7]
 
 ### Added
@@ -324,7 +370,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.7...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.8...HEAD
+[0.2.8]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.4...v0.2.5
