@@ -2,7 +2,7 @@
 //! implement the same trait, so the valuation pipeline does not know which one it uses.
 
 use serde::{Deserialize, Serialize};
-use valtrix_poe_data::{ModKind, Rarity};
+use valtrix_poe_data::ModKind;
 
 use crate::currency::{Price, Rates};
 use crate::filters::ListingStatus;
@@ -40,7 +40,7 @@ pub struct SearchQuery {
     pub groups: Vec<StatGroup>,
     /// Maximum number of listings to fetch (trade2 fetches 10 per request).
     pub limit: usize,
-    pub rarity: Option<Rarity>,
+    pub rarity: crate::filters::RarityFilter,
     /// Unique item name (uniques are searched by name).
     pub name: Option<String>,
     /// Every stat of the checked item (template + kind), searched or not: lets a
@@ -136,6 +136,9 @@ pub enum MarketError {
     /// pathofexile.com is down for maintenance (it serves an HTML page, often HTTP 405/503).
     #[error("the trade site is down for maintenance")]
     Maintenance,
+    /// The site's own server error (HTTP 5xx): overload, a restart after a patch.
+    #[error("the trade site failed to answer: HTTP {0}")]
+    ServerError(u16),
     /// Currency rates are not available, so prices cannot be compared.
     #[error("currency rates are not available yet")]
     NoRates,
@@ -231,7 +234,7 @@ mod tests {
                 stats: vec![stat_q("b", 4.0), stat_q("c", 2.0), stat_q("d", 1.0)],
             }],
             limit: 10,
-            rarity: None,
+            rarity: Default::default(),
             name: None,
             item_stats: Vec::new(),
         };

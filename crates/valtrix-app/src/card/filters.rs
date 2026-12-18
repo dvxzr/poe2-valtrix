@@ -4,7 +4,7 @@
 use egui::{DragValue, Label, RichText, Ui, vec2};
 use valtrix_poe_data::trade_data::Lang;
 use valtrix_poe_data::{Affix, ItemData, ModKind};
-use valtrix_pricecheck::filters::StatFilter;
+use valtrix_pricecheck::filters::{RarityFilter, StatFilter};
 
 use super::format::{mod_job, mod_text, value};
 use crate::i18n::{Tr, data_lang, fmt1, fmt2};
@@ -35,7 +35,8 @@ fn group_of(s: &StatFilter) -> Group {
 
 pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData) {
     let mut roll = sh.roll_multiplier;
-    let lang = data_lang(sh.config.general.language);
+    let ui_lang = sh.config.general.language;
+    let lang = data_lang(ui_lang);
     let class = item.item_class.as_deref().map(|c| super::class_label(sh, c));
     let league = crate::i18n::league_name(&sh.config.price_check.league, lang);
     let Some(f) = sh.session.filters.as_mut() else {
@@ -82,8 +83,20 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData) {
                     RichText::new(t.filter_ilvl).size(12.5).color(skin().text_dim),
                 );
                 ui.add_enabled(f.use_item_level, DragValue::new(ilvl).range(1..=100).speed(0.2));
-                ui.end_row();
             }
+            // A unique is searched by its name.
+            if !matches!(f.rarity, RarityFilter::Any | RarityFilter::Unique) {
+                dim(ui, t.filter_rarity);
+                let c = crate::pages::craft::strings::ct(ui_lang);
+                let options = [
+                    (RarityFilter::NonUnique, t.filter_rarity_any.to_owned()),
+                    (RarityFilter::Normal, c.rarity_normal.to_owned()),
+                    (RarityFilter::Magic, c.rarity_magic.to_owned()),
+                    (RarityFilter::Rare, c.rarity_rare.to_owned()),
+                ];
+                dropdown(ui, "rarity", 118.0, &mut f.rarity, &options);
+            }
+            ui.end_row();
         });
     ui.horizontal(|ui| {
         ui.label(RichText::new(t.filter_roll).size(12.5).color(skin().text_dim));

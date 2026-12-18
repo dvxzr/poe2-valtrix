@@ -74,12 +74,7 @@ fn build_inner(
     {
         type_filters.insert("category".into(), json!({ "option": c }));
     }
-    let rarity = match filters.rarity {
-        Some(Rarity::Unique) => Some("unique"),
-        Some(Rarity::Normal | Rarity::Magic | Rarity::Rare) => Some("nonunique"),
-        _ => None,
-    };
-    if let Some(r) = rarity {
+    if let Some(r) = filters.rarity.trade_id() {
         type_filters.insert("rarity".into(), json!({ "option": r }));
     }
     if let (true, Some(ilvl)) = (filters.use_item_level, filters.item_level_min) {

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.7]
+
+### Added
+
+- **Price Checker**: a rarity filter (any, normal, magic, rare). Unique items are still
+  searched by name.
+
+### Changed
+
+- **Price Checker**: a normal item is compared with normal ones and a magic item with magic
+  ones. A clean base no longer gets the prices of magic items.
+- **Price Checker**: an error of the trade site itself (HTTP 5xx) says so instead of "cannot
+  reach the trade site".
+
 ## [0.2.6]
 
 ### Added
@@ -310,7 +324,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.6...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.7...HEAD
+[0.2.7]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.6...v0.2.7
 [0.2.6]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.5...v0.2.6
 [0.2.5]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.3...v0.2.4

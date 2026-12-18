@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
-use valtrix_poe_data::Rarity;
 use valtrix_poe_data::modline::parse_mod_line;
 use valtrix_poe_data::trade_data;
 
@@ -230,6 +229,13 @@ impl TradeMarket {
                 tracing::warn!("trade API refused the request: HTTP {status}");
                 Err(MarketError::Blocked(format!("HTTP {status}")))
             }
+            500..=599 => {
+                tracing::warn!(
+                    "trade site server error: HTTP {status} {}",
+                    api_error(&text).unwrap_or_default()
+                );
+                Err(MarketError::ServerError(status))
+            }
             _ => Err(MarketError::Network(
                 api_error(&text).unwrap_or_else(|| format!("HTTP {status}")),
             )),
@@ -362,14 +368,8 @@ fn api_query(q: &SearchQuery) -> Value {
     {
         type_filters.insert("category".into(), json!({ "option": c }));
     }
-    match q.rarity {
-        Some(Rarity::Unique) => {
-            type_filters.insert("rarity".into(), json!({ "option": "unique" }));
-        }
-        Some(Rarity::Normal | Rarity::Magic | Rarity::Rare) => {
-            type_filters.insert("rarity".into(), json!({ "option": "nonunique" }));
-        }
-        _ => {}
+    if let Some(r) = q.rarity.trade_id() {
+        type_filters.insert("rarity".into(), json!({ "option": r }));
     }
     if let Some(ilvl) = q.item_level_min {
         type_filters.insert("ilvl".into(), json!({ "min": ilvl }));
@@ -692,7 +692,7 @@ mod tests {
             }],
             groups: Vec::new(),
             limit: 20,
-            rarity: Some(Rarity::Rare),
+            rarity: crate::filters::RarityFilter::NonUnique,
             name: None,
             item_stats: item_stats.iter().map(|(t, k)| ((*t).to_owned(), *k)).collect(),
         }
@@ -720,6 +720,25 @@ mod tests {
         assert!(is_maintenance_page("<html><title>Down For Maintenance</title></html>"));
         assert!(!is_maintenance_page(r#"{"error":{"message":"maintenance"}}"#));
         assert!(!is_maintenance_page("<html>Forbidden</html>"));
+    }
+
+    #[test]
+    fn a_base_is_searched_among_normal_items() {
+        use crate::filters::RarityFilter;
+        use valtrix_poe_data::Rarity;
+        for (item, option) in [
+            (Some(Rarity::Normal), Some("normal")),
+            (Some(Rarity::Magic), Some("magic")),
+            (Some(Rarity::Rare), Some("nonunique")),
+            (Some(Rarity::Unique), Some("unique")),
+            (None, None),
+        ] {
+            let mut q = query(&[]);
+            q.rarity = RarityFilter::for_item(item.as_ref());
+            let v = api_query(&q);
+            let sent = &v["query"]["filters"]["type_filters"]["filters"]["rarity"]["option"];
+            assert_eq!(sent.as_str(), option);
+        }
     }
 
     #[test]

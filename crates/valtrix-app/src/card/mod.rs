@@ -827,6 +827,7 @@ pub(crate) fn error_text(t: &Tr, e: &valtrix_pricecheck::market::MarketError) ->
         E::RateLimited { retry_after_secs } => fmt1(t.err_rate_limited_fmt, retry_after_secs),
         E::Blocked(_) => t.err_blocked.to_owned(),
         E::Maintenance => t.err_maintenance.to_owned(),
+        E::ServerError(status) => fmt1(t.err_server_fmt, status),
         E::NoRates => t.err_no_rates.to_owned(),
         E::Network(m) => fmt1(t.err_network_fmt, m),
         E::BadResponse(m) => fmt1(t.err_bad_response_fmt, m),

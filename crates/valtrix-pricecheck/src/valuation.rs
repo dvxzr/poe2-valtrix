@@ -419,7 +419,7 @@ fn to_query(filters: &SearchFilters, step: &PlannedStep, limit: usize) -> Search
             })
             .collect(),
         limit,
-        rarity: filters.rarity.clone(),
+        rarity: filters.rarity,
         name: filters.unique_name.clone(),
         item_stats: filters.stats.iter().map(|s| (s.template.clone(), s.kind)).collect(),
     }

@@ -16,7 +16,7 @@ mod goal;
 pub(crate) mod history;
 mod palette;
 mod picker;
-mod strings;
+pub(crate) mod strings;
 
 use std::sync::Arc;
 

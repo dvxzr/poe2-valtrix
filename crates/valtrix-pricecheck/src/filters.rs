@@ -62,13 +62,53 @@ pub struct StatFilter {
     pub user_added: bool,
 }
 
+/// Which rarities a search covers (the trade site's "Item Rarity" filter).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RarityFilter {
+    /// No filter at all.
+    #[default]
+    Any,
+    NonUnique,
+    Normal,
+    Magic,
+    Rare,
+    Unique,
+}
+
+impl RarityFilter {
+    /// A base is compared with bases and a magic item with magic ones: a magic ring says
+    /// nothing about the price of a clean one. A rare is compared with every non-unique:
+    /// its mods, not its colour, set the price.
+    pub fn for_item(rarity: Option<&Rarity>) -> Self {
+        match rarity {
+            Some(Rarity::Normal) => Self::Normal,
+            Some(Rarity::Magic) => Self::Magic,
+            Some(Rarity::Rare) => Self::NonUnique,
+            Some(Rarity::Unique) => Self::Unique,
+            _ => Self::Any,
+        }
+    }
+
+    /// Option id of the trade site; `None`: the filter is left out.
+    pub fn trade_id(self) -> Option<&'static str> {
+        match self {
+            Self::Any => None,
+            Self::NonUnique => Some("nonunique"),
+            Self::Normal => Some("normal"),
+            Self::Magic => Some("magic"),
+            Self::Rare => Some("rare"),
+            Self::Unique => Some("unique"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchFilters {
     pub base_type: Option<String>,
     pub item_class: Option<String>,
     /// Search by exact base (true) or by item class (false).
     pub use_base_type: bool,
-    pub rarity: Option<Rarity>,
+    pub rarity: RarityFilter,
     pub item_level_min: Option<u32>,
     pub use_item_level: bool,
     /// `Some(true)` = only corrupted, `Some(false)` = only uncorrupted, `None` = any.
@@ -136,7 +176,7 @@ impl SearchFilters {
             base_type: item.base_type.clone(),
             item_class: item.item_class.clone(),
             use_base_type: true,
-            rarity: item.rarity.clone(),
+            rarity: RarityFilter::for_item(item.rarity.as_ref()),
             item_level_min: item.item_level,
             use_item_level: false,
             corrupted: if item.flags.corrupted { Some(true) } else { None },
