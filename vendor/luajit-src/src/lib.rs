@@ -292,6 +292,12 @@ impl Build {
             msvcbuild.env(k, v);
         }
 
+        // Valtrix: the same C runtime as Rust's. A static msvcbuild names none, so cl took
+        // the static one (LIBCMT) beside Rust's dynamic one (linker warning LNK4098).
+        // cl reads the options in `CL` before its command line.
+        let crt_static = env::var("CARGO_CFG_TARGET_FEATURE").is_ok_and(|f| f.split(',').any(|f| f == "crt-static"));
+        msvcbuild.env("CL", if crt_static { "/MT" } else { "/MD" });
+
         self.run_command(&mut msvcbuild)
             .context(|| format!("Error running'{msvcbuild:?}'"))?;
 
