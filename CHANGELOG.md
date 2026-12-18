@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4]
+
+### Added
+
+- **Build library**: drag saved builds into any order. Esc puts the card back.
+
+### Changed
+
+- **Dashboard**: the build card shows the main skill's picture, effective HP, defences and
+  resistances.
+- **Build**: a build always opens on weapon set I.
+- **About**: credits the Path of Building engine, LuaJIT, RuneHelper and PoE2DB.
+
+### Fixed
+
+- The Path of Building engine is built with the same C runtime as the rest of the app.
+
 ## [0.2.3]
 
 ### Added
@@ -264,7 +281,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.0...v0.2.1

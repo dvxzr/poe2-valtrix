@@ -113,7 +113,8 @@ Everything you would see on a character screen is on one page:
 
 <img src="docs/screenshots/build-compare.png" alt="Build comparison" width="860">
 
-Save the builds you want to reach, with your own names and notes. Open a saved build
+Save the builds you want to reach, with your own names and notes, and drag them into any
+order. Open a saved build
 on its own page, or compare any two builds. A build saved with its poe.ninja link can be
 refreshed from that page. The comparison shows:
 

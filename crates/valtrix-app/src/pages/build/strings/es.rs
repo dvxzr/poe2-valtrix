@@ -201,6 +201,7 @@ pub static BT: Bt = Bt {
 
     // Build library
     lib_title: "Biblioteca de builds",
+    lib_drag_tip: "Arrastra para cambiar el orden",
     lib_hint: "Guarda los builds a los que quieres llegar y compáralos con el tuyo.",
     my_build: "Mi build",
     my_build_none: "Aún sin elegir",

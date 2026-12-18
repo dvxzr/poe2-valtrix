@@ -24,7 +24,7 @@ mod doll;
 mod engine;
 mod gear;
 mod gems;
-mod library;
+pub(crate) mod library;
 mod power;
 mod sheet;
 mod similar;
@@ -74,10 +74,10 @@ const SPIRIT: Color32 = Color32::from_rgb(0xe9, 0xd9, 0xa6);
 const ARMOUR: Color32 = Color32::from_rgb(0xd0, 0xa4, 0x7a);
 const EVASION: Color32 = Color32::from_rgb(0x7c, 0xe0, 0x9c);
 const PHYSICAL: Color32 = Color32::from_rgb(0xc9, 0xb8, 0x9e);
-const FIRE: Color32 = Color32::from_rgb(0xff, 0x7a, 0x48);
-const COLD: Color32 = Color32::from_rgb(0x6c, 0xc8, 0xff);
-const LIGHTNING: Color32 = Color32::from_rgb(0xff, 0xdf, 0x5a);
-const CHAOS: Color32 = Color32::from_rgb(0xc8, 0x78, 0xff);
+pub(crate) const FIRE: Color32 = Color32::from_rgb(0xff, 0x7a, 0x48);
+pub(crate) const COLD: Color32 = Color32::from_rgb(0x6c, 0xc8, 0xff);
+pub(crate) const LIGHTNING: Color32 = Color32::from_rgb(0xff, 0xdf, 0x5a);
+pub(crate) const CHAOS: Color32 = Color32::from_rgb(0xc8, 0x78, 0xff);
 const STR: Color32 = Color32::from_rgb(0xff, 0x6b, 0x6b);
 const DEX: Color32 = Color32::from_rgb(0x7c, 0xe0, 0x8a);
 const INT: Color32 = Color32::from_rgb(0x7a, 0xa8, 0xff);
@@ -198,6 +198,8 @@ pub struct BuildPage {
     swapped: bool,
     add: library::AddForm,
     edit: Option<library::EditForm>,
+    /// The library card being dragged to another place.
+    drag: Option<library::Drag>,
     undo: Option<library::Undo>,
     /// Fingerprint of the user's build (by the build's address).
     mine_fp: Option<(usize, String)>,
@@ -271,6 +273,7 @@ impl BuildPage {
             add: library::AddForm::default(),
             edit: None,
             undo: None,
+            drag: None,
             mine_fp: None,
             cmp: None,
             cmp_tree: tree::TreeView::default(),
@@ -1307,14 +1310,14 @@ impl BuildPage {
     // -----------------------------------------------------------------------
 
     fn character_view(&mut self, ui: &mut Ui, t: &Tr, s: &Bt, lang: Language, ch: &Character) {
-        // A newly shown character opens on the weapon set Path of Building has active.
+        // A newly shown character always opens on weapon set I.
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (&ch.name, &ch.class, ch.level, ch.weapon_set, ch.equipment.len()).hash(&mut h);
         ch.equipment.iter().for_each(|i| i.title().hash(&mut h));
         let key = h.finish();
         if key != self.weapon_set_for {
             self.weapon_set_for = key;
-            self.weapon_set = self.dev_weapon_set.unwrap_or(if ch.weapon_set == 2 { 2 } else { 1 });
+            self.weapon_set = self.dev_weapon_set.unwrap_or(1);
             self.supports_group = None;
             self.power.plan = None;
         }
@@ -1801,7 +1804,7 @@ fn truncated(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> A
 
 /// `8412` → `8,412` (en) / `8 412` (other languages: a space never reads as the
 /// decimal point, which stays `.` everywhere).
-fn group_int(v: f64, lang: Language) -> String {
+pub(crate) fn group_int(v: f64, lang: Language) -> String {
     let n = v.round() as i64;
     let digits = n.unsigned_abs().to_string();
     let sep = if lang == Language::En { ',' } else { ' ' };
@@ -1816,7 +1819,7 @@ fn group_int(v: f64, lang: Language) -> String {
 }
 
 /// `412880` → `412.9k`, `1234567` → `1.23M`.
-fn compact(v: f64) -> String {
+pub(crate) fn compact(v: f64) -> String {
     if v >= 1_000_000.0 {
         format!("{:.2}M", v / 1_000_000.0)
     } else if v >= 1000.0 {
@@ -2023,5 +2026,86 @@ mod tests {
         assert!(!pob.equipment.is_empty());
         assert_eq!(tree_version("PassiveTree-0_4"), "0.4");
         assert_eq!(tree_version("0_4"), "0.4");
+    }
+
+    /// Cards are 200 px wide here: "My build", then the four saved ones in the next places.
+    #[test]
+    fn library_cards_are_dragged_into_another_order() {
+        use egui::{Event, PointerButton, pos2};
+        let dir = std::env::temp_dir().join(format!("valtrix-drag-{}", std::process::id()));
+        let paths = AppPaths {
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+            log_dir: dir.clone(),
+            portable: true,
+        };
+        let cfg = AppConfig::default();
+        let ctx = egui::Context::default();
+        let mut page = BuildPage::new(&ctx, &paths, &cfg, crate::engine::EngineService::new(&ctx, false));
+        page.dev_library(None);
+        let st = BuildState::default();
+        let mut time = 0.0;
+        let mut frame = |page: &mut BuildPage, events: Vec<Event>| {
+            time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1200.0, 600.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                page.library_strip(ui, tr(Language::En), bt(Language::En), &st)
+            });
+            out.drop_without_applying_deltas();
+        };
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let order = |p: &BuildPage| p.library.builds.iter().map(|b| b.id).collect::<Vec<_>>();
+        let start = order(&page);
+        // Five cards and "Add build" in one row of five 232 px columns.
+        let (first, third) = (pos2(340.0, 55.0), pos2(820.0, 60.0));
+        for _ in 0..3 {
+            frame(&mut page, vec![Event::PointerMoved(first)]);
+        }
+
+        frame(&mut page, vec![button(first, true)]);
+        frame(&mut page, vec![Event::PointerMoved(pos2(400.0, 58.0))]);
+        frame(&mut page, vec![Event::PointerMoved(third)]);
+        frame(&mut page, vec![Event::PointerMoved(third)]);
+        assert_eq!(order(&page), [start[1], start[2], start[0], start[3]], "while dragging");
+        frame(&mut page, vec![button(third, false)]);
+        frame(&mut page, vec![]);
+        assert!(page.drag.is_none());
+        assert_eq!(order(&page), [start[1], start[2], start[0], start[3]]);
+        assert!(page.view == library::PageView::Single, "a drag is not a click");
+
+        // Esc puts the card back.
+        let now = order(&page);
+        frame(&mut page, vec![Event::PointerMoved(first)]);
+        frame(&mut page, vec![button(first, true)]);
+        frame(&mut page, vec![Event::PointerMoved(pos2(400.0, 58.0))]);
+        frame(&mut page, vec![Event::PointerMoved(third)]);
+        assert_ne!(order(&page), now);
+        let esc = Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        frame(&mut page, vec![esc]);
+        assert_eq!(order(&page), now);
+        frame(&mut page, vec![button(third, false)]);
+
+        // A plain click still opens the build.
+        frame(&mut page, vec![Event::PointerMoved(first)]);
+        frame(&mut page, vec![button(first, true)]);
+        frame(&mut page, vec![button(first, false)]);
+        assert!(page.view == library::PageView::Saved(now[0]));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

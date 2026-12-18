@@ -251,6 +251,7 @@ strings! {
     attr_chosen_fmt: "Выбрано: {}", "Chosen: {}";
     // Build library
     lib_title: "Библиотека билдов", "Build library";
+    lib_drag_tip: "Перетащите, чтобы поменять порядок", "Drag to change the order";
     lib_hint: "Сохраните билды, к которым хотите прийти, и сравнивайте их со своим.",
         "Save the builds you want to work toward and compare them with yours.";
     my_build: "Мой билд", "My build";

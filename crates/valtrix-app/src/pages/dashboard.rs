@@ -32,6 +32,8 @@ use valtrix_shop::TradeEntry;
 
 use crate::app::Page;
 use crate::i18n::{fmt1, tr};
+use crate::icons::Icons;
+use crate::pages::build;
 use crate::shared::HistoryEntry;
 use crate::theme::*;
 use crate::widgets::*;
@@ -76,6 +78,7 @@ pub struct DashboardPage {
     econ: Arc<EconomyService>,
     build: Arc<BuildService>,
     build_requested: bool,
+    icons: Icons,
     checks: ChecksLog,
     /// Shop history copy, refreshed when the shop's revision changes.
     trades: (u64, Vec<TradeEntry>),
@@ -100,6 +103,7 @@ impl DashboardPage {
             econ,
             build,
             build_requested: false,
+            icons: Icons::new(ctx),
             checks: ChecksLog::load(paths.data_dir.join("price-checks.tsv")),
             trades: (u64::MAX, Vec::new()),
             preview: None,
@@ -309,7 +313,7 @@ impl DashboardPage {
                 let a = match i {
                     0 => market_card(ui, d, cfg, overview.as_deref(), econ_loading),
                     1 => self.checks_card(ui, d, cfg, shell, &rates, now),
-                    _ => build_card(ui, d, cfg, build.as_deref()),
+                    _ => build_card(ui, d, cfg, &self.icons, build.as_deref()),
                 };
                 if a.is_some() {
                     action = a;
@@ -1583,7 +1587,7 @@ fn trades_card(
     action
 }
 
-fn build_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, build: Option<&Character>) -> Option<Action> {
+fn build_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, icons: &Icons, build: Option<&Character>) -> Option<Action> {
     let t = tr(cfg.general.language);
     let mut action = None;
     if card_title(ui, d.build_title, Some(t.feat_build_tracker)) {
@@ -1598,79 +1602,164 @@ fn build_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, build: Option<&Character>) -
         }
         return action;
     };
+    let lang = cfg.general.language;
+    let b = crate::pages::build::strings::bt(lang);
+    let skill = valtrix_build::compare::main_skill_name(c);
     ui.add_space(2.0);
-    ui.label(sb(&c.class, 18.0).color(skin().text));
-    let mut sub = fmt1(d.level_fmt, c.level);
-    if !c.name.is_empty() {
-        sub = format!("{}  ·  {sub}", c.name);
-    }
-    ui.add(egui::Label::new(RichText::new(sub).size(12.0).color(skin().text_faint)).truncate());
-    ui.add_space(8.0);
-    // Main skill and its DPS.
-    if let Some((gi, dps)) = c.top_dps() {
-        let skill = c
-            .skills
-            .get(gi)
-            .and_then(|g| g.gems.iter().find(|g| !g.support))
-            .map(|g| g.name.clone());
-        let name = crate::game_text::gem(&skill.unwrap_or_else(|| dps.name.clone())).to_owned();
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
-        let p = ui.painter();
-        p.rect_filled(r, CornerRadius::same(R_MD), skin().bg3.gamma_multiply(0.75));
-        p.text(
-            pos2(r.left() + 12.0, r.top() + 16.0),
-            Align2::LEFT_CENTER,
-            d.build_dps.to_uppercase(),
-            semibold(10.0),
+
+    // Who: the main skill's picture, class, name and level.
+    let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
+    let pic = Rect::from_min_size(head.min, vec2(42.0, 42.0));
+    let initial = c.class.chars().next().map(String::from).unwrap_or_default();
+    crate::pages::build::library::skill_tile(ui, pic, icons, skill, &initial);
+    let x = pic.right() + 12.0;
+    let sub = if c.name.is_empty() {
+        fmt1(d.level_fmt, c.level)
+    } else {
+        format!("{}  ·  {}", fmt1(d.level_fmt, c.level), c.name)
+    };
+    for (text, font, color, y) in [
+        (c.class.as_str(), semibold(16.0), skin().text, head.top() + 12.0),
+        (
+            sub.as_str(),
+            FontId::proportional(12.0),
             skin().text_faint,
-        );
-        p.text(
-            pos2(r.left() + 12.0, r.top() + 35.0),
-            Align2::LEFT_CENTER,
-            compact(dps.dps),
-            semibold(18.0),
-            accent_hi(),
-        );
-        let mut job = egui::text::LayoutJob::single_section(
-            name,
-            egui::TextFormat::simple(FontId::proportional(12.5), skin().text_dim),
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(r.width() * 0.55);
-        let g = ui.fonts_mut(|f| f.layout_job(job));
-        ui.painter().galley(
-            pos2(r.right() - 12.0 - g.size().x, r.center().y - g.size().y / 2.0),
-            g,
-            skin().text_dim,
-        );
+            head.top() + 32.0,
+        ),
+    ] {
+        clipped(ui, text, font, color, pos2(x, y), head.right() - x);
     }
-    ui.add_space(6.0);
-    let stats = [
-        (d.build_life, c.stats.life, Color32::from_rgb(0xe0, 0x5a, 0x5a)),
-        (d.build_es, c.stats.energy_shield, Color32::from_rgb(0x8c, 0xb4, 0xff)),
+
+    // Damage (with its skill) and effective HP.
+    ui.add_space(4.0);
+    let dps = c.stats.get("CombinedDPS").filter(|v| *v > 0.0);
+    let dps = dps.or(c.top_dps().map(|(_, e)| e.dps));
+    let ehp = c.stats.get("TotalEHP").filter(|v| *v > 0.0);
+    let skill = skill.map(crate::game_text::gem).unwrap_or_default();
+    let boxes: Vec<(&str, String, &str, Color32)> = [
+        dps.map(|v| (d.build_dps, build::compact(v), skill, accent_hi())),
+        ehp.map(|v| (b.ehp_short, build::group_int(v, lang), "", OK)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !boxes.is_empty() {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover());
+        let w = (r.width() - 8.0 * (boxes.len() as f32 - 1.0)) / boxes.len() as f32;
+        for (i, (label, v, note, color)) in boxes.into_iter().enumerate() {
+            let q = Rect::from_min_size(pos2(r.left() + i as f32 * (w + 8.0), r.top()), vec2(w, r.height()));
+            ui.painter().rect(
+                q,
+                CornerRadius::same(R_MD),
+                color.gamma_multiply(0.07),
+                Stroke::new(1.0, color.gamma_multiply(0.3)),
+                StrokeKind::Inside,
+            );
+            let (x, room) = (q.left() + 10.0, w - 20.0);
+            // Without a line under the number both lines sit in the middle.
+            let dy = if note.is_empty() { 7.0 } else { 0.0 };
+            let caption = label.to_uppercase();
+            clipped(
+                ui,
+                &caption,
+                semibold(9.5),
+                skin().text_faint,
+                pos2(x, q.top() + 12.0 + dy),
+                room,
+            );
+            clipped(ui, &v, semibold(19.0), color, pos2(x, q.top() + 30.0 + dy), room);
+            clipped(
+                ui,
+                note,
+                FontId::proportional(11.0),
+                skin().text_dim,
+                pos2(x, q.top() + 49.0),
+                room,
+            );
+        }
+    }
+
+    // Pools and defences, the first three that the build has.
+    let st = &c.stats;
+    let pools = [
+        (d.build_life, st.life, Color32::from_rgb(0xe0, 0x5a, 0x5a)),
+        (d.build_es, st.energy_shield, Color32::from_rgb(0x8c, 0xb4, 0xff)),
+        (b.evasion, st.evasion, Color32::from_rgb(0x6e, 0xd8, 0x8c)),
+        (b.armour, st.armour, Color32::from_rgb(0xd8, 0xa8, 0x78)),
+        (b.mana, st.mana, Color32::from_rgb(0x5a, 0x78, 0xe0)),
     ];
-    for (label, v, col) in stats {
-        let Some(v) = v.filter(|v| *v > 0.0) else {
-            continue;
-        };
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    let pools: Vec<_> = pools
+        .into_iter()
+        .filter_map(|(l, v, c)| Some((l, v.filter(|v| *v > 0.0)?, c)))
+        .take(3)
+        .collect();
+    for (label, v, color) in pools {
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 14.0), Sense::hover());
+        let y = r.center().y;
         let p = ui.painter();
-        p.circle_filled(pos2(r.left() + 4.0, r.center().y), 3.5, col.gamma_multiply(0.85));
-        p.text(
-            pos2(r.left() + 14.0, r.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(12.5),
-            skin().text_dim,
-        );
-        p.text(
-            pos2(r.right(), r.center().y),
+        p.circle_filled(pos2(r.left() + 4.0, y), 3.0, color);
+        let value = p.text(
+            pos2(r.right(), y),
             Align2::RIGHT_CENTER,
-            format!("{v:.0}"),
-            semibold(13.0),
+            build::group_int(v, lang),
+            semibold(12.5),
             skin().text,
         );
+        let room = value.left() - r.left() - 22.0;
+        clipped(
+            ui,
+            label,
+            FontId::proportional(12.0),
+            skin().text_dim,
+            pos2(r.left() + 14.0, y),
+            room,
+        );
+    }
+
+    // Resistances: the number and a bar up to the cap, red when it is short.
+    let res = [
+        (b.fire, st.fire_res, build::FIRE, true),
+        (b.cold, st.cold_res, build::COLD, true),
+        (b.lightning, st.lightning_res, build::LIGHTNING, true),
+        (b.chaos, st.chaos_res, build::CHAOS, false),
+    ];
+    if res.iter().any(|r| r.1.is_some()) {
+        ui.add_space(2.0);
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+        let w = (r.width() - 24.0) / 4.0;
+        for (i, (label, v, color, capped)) in res.into_iter().enumerate() {
+            let Some(v) = v else { continue };
+            let q = Rect::from_min_size(pos2(r.left() + i as f32 * (w + 8.0), r.top()), vec2(w, r.height()));
+            let short = if capped { v < 75.0 } else { v < 0.0 };
+            let p = ui.painter();
+            p.text(
+                pos2(q.left(), q.top() + 7.0),
+                Align2::LEFT_CENTER,
+                format!("{v:.0}%"),
+                semibold(12.0),
+                if short { DANGER } else { color },
+            );
+            let bar = Rect::from_min_max(pos2(q.left(), q.bottom() - 3.0), q.max);
+            p.rect_filled(bar, CornerRadius::same(1), skin().bg4);
+            let full = bar.width() * (v as f32 / 75.0).clamp(0.0, 1.0);
+            p.rect_filled(
+                Rect::from_min_size(bar.min, vec2(full, bar.height())),
+                CornerRadius::same(1),
+                color.gamma_multiply(0.85),
+            );
+            ui.interact(q, ui.scope_id().with(("res", i)), Sense::hover())
+                .on_hover_text(format!("{label}: {v:.0}%"));
+        }
     }
     action
+}
+
+/// One line of text cut with an ellipsis; `at` is its left edge and middle.
+fn clipped(ui: &Ui, text: &str, font: FontId, color: Color32, at: egui::Pos2, width: f32) {
+    let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat::simple(font, color));
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(10.0));
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    ui.painter().galley(pos2(at.x, at.y - g.size().y / 2.0), g, color);
 }
 
 fn check_row(ui: &mut Ui, c: &Check, rates: &Rates, forced: Option<Currency>, now: LogTime) {
@@ -1770,18 +1859,6 @@ fn levels_gained(c: &LogCharacter, day: i64) -> u32 {
         (Some(b), Some(_)) => c.level.saturating_sub(b),
         (None, Some(f)) => c.level.saturating_sub(f) + 1,
         _ => 0,
-    }
-}
-
-fn compact(v: f64) -> String {
-    if v >= 1_000_000.0 {
-        format!("{:.2}M", v / 1_000_000.0)
-    } else if v >= 10_000.0 {
-        format!("{:.0}k", v / 1000.0)
-    } else if v >= 1000.0 {
-        format!("{:.1}k", v / 1000.0)
-    } else {
-        format!("{v:.0}")
     }
 }
 

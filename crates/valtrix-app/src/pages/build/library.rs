@@ -2,7 +2,7 @@
 //! (main skill picture, class, level, date added), then "Add build". Clicking a saved
 //! build selects it: compared with the user's (or any other saved build), or viewed on
 //! its own page — the mode is remembered across cards. In a comparison the two builds
-//! carry A / B marks. The pencil opens the edit panel (name, note, "use as my build",
+//! carry A / B marks. Saved builds are dragged into any order. The pencil opens the edit panel (name, note, "use as my build",
 //! open on its own, delete), the cross removes it with an undo bar.
 //!
 //! Adding: a pasted PoB code / pobb.in / pastebin link is read right away (a link is
@@ -123,7 +123,17 @@ enum Action {
     Select(u64),
     Edit(u64),
     Delete(u64),
+    /// A card was picked up, this far from its top left corner.
+    Drag(u64, egui::Vec2),
     ToggleAdd,
+}
+
+/// A card on its way to another place; the others make room as it passes.
+pub(super) struct Drag {
+    id: u64,
+    /// Where it was: Esc puts it back.
+    from: usize,
+    grab: egui::Vec2,
 }
 
 /// What a card shows.
@@ -176,6 +186,10 @@ impl BuildPage {
         // Cells: my build, the saved builds, "Add build".
         let n = self.library.builds.len() + 2;
         let mut action = None;
+        let pointer = ui.ctx().pointer_latest_pos();
+        let dragged = self.drag.as_ref().map(|d| d.id);
+        // The place of another card the dragged one is over.
+        let mut over = None;
         for row in 0..n.div_ceil(cols) {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
@@ -184,7 +198,18 @@ impl BuildPage {
                         self.mine_card(ui, t, s, st, w)
                     } else if i == n - 1 {
                         add_card(ui, s, w, self.add.open).then_some(Action::ToggleAdd)
+                    } else if dragged == Some(self.library.builds[i - 1].id) {
+                        // Its place stays visible; the card itself follows the mouse.
+                        ui.scope(|ui| {
+                            ui.multiply_opacity(0.3);
+                            self.entry_card(ui, t, s, st, &mine_fp, i - 1, w);
+                        });
+                        None
                     } else {
+                        let r = Rect::from_min_size(ui.cursor().min, vec2(w, CARD_H));
+                        if pointer.is_some_and(|p| r.contains(p)) {
+                            over = Some(i - 1);
+                        }
                         self.entry_card(ui, t, s, st, &mine_fp, i - 1, w)
                     };
                     if a.is_some() {
@@ -194,6 +219,7 @@ impl BuildPage {
             });
             ui.add_space(gap - ui.spacing().item_spacing.y);
         }
+        self.drag_card(ui, t, s, st, &mine_fp, w, over);
         if self.library.builds.is_empty() && !self.add.open {
             ui.label(RichText::new(s.lib_empty).size(12.0).color(skin().text_faint));
         }
@@ -221,6 +247,10 @@ impl BuildPage {
                 };
             }
             Some(Action::Delete(id)) => self.delete(id),
+            Some(Action::Drag(id, grab)) => {
+                let from = self.library.builds.iter().position(|b| b.id == id);
+                self.drag = from.map(|from| Drag { id, from, grab });
+            }
             Some(Action::ToggleAdd) => {
                 self.add.open = !self.add.open;
                 self.edit = None;
@@ -246,6 +276,55 @@ impl BuildPage {
             ui.add_space(6.0);
         }
         self.undo_bar(ui, s);
+    }
+
+    /// The card being dragged: follows the mouse, takes the place of the card it is
+    /// over, and the order is saved when the button is released.
+    #[allow(clippy::too_many_arguments)]
+    fn drag_card(&mut self, ui: &mut Ui, t: &Tr, s: &Bt, st: &BuildState, mine_fp: &str, w: f32, over: Option<usize>) {
+        let Some(Drag { id, from, grab }) = self.drag else {
+            return;
+        };
+        let (down, esc, pointer) = ui.input(|i| {
+            (
+                i.pointer.primary_down(),
+                i.key_pressed(egui::Key::Escape),
+                i.pointer.latest_pos(),
+            )
+        });
+        if esc {
+            self.library.move_to(id, from);
+            self.drag = None;
+            return;
+        }
+        let at = self.library.builds.iter().position(|b| b.id == id);
+        let (true, Some(at)) = (down, at) else {
+            if at.is_some_and(|at| at != from) {
+                self.library.save_order();
+            }
+            self.drag = None;
+            return;
+        };
+        let Some(p) = pointer else {
+            return;
+        };
+        let at = match over {
+            Some(to) => {
+                self.library.move_to(id, to);
+                to
+            }
+            None => at,
+        };
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        egui::Area::new(egui::Id::unique("lib-drag"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(p - grab)
+            .constrain(false)
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                self.entry_card(ui, t, s, st, mine_fp, at, w);
+            });
+        ui.ctx().request_repaint();
     }
 
     /// Fingerprint of the user's build (cached per build).
@@ -372,6 +451,10 @@ impl BuildPage {
             return Some(Action::Delete(id));
         }
         let resp = r.resp;
+        if resp.drag_started_by(egui::PointerButton::Primary) {
+            let start = ui.input(|i| i.pointer.press_origin()).unwrap_or(resp.rect.min);
+            return Some(Action::Drag(id, start - resp.rect.min));
+        }
         let clicked = resp.clicked();
         let mut tip = vec![about];
         if let Some(l) = link {
@@ -383,7 +466,10 @@ impl BuildPage {
         if !note.is_empty() {
             tip.push(note);
         }
-        resp.on_hover_text(tip.join("\n"));
+        tip.push(s.lib_drag_tip.to_owned());
+        if self.drag.is_none() {
+            resp.on_hover_text(tip.join("\n"));
+        }
         clicked.then_some(Action::Select(id))
     }
 
@@ -896,7 +982,7 @@ fn initial(s: &str) -> String {
 }
 
 /// The main skill's gem picture in a rounded tile (or the class initial).
-pub(super) fn skill_tile(ui: &Ui, r: Rect, icons: &Icons, skill: Option<&str>, initial: &str) {
+pub(crate) fn skill_tile(ui: &Ui, r: Rect, icons: &Icons, skill: Option<&str>, initial: &str) {
     let p = ui.painter();
     p.rect(
         r,
@@ -934,7 +1020,13 @@ fn build_card(
     w: f32,
     id: impl std::hash::Hash + std::fmt::Debug,
 ) -> CardResp {
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, CARD_H), Sense::click());
+    // Saved builds (the cards with actions) can be dragged to another place.
+    let sense = if look.actions.is_some() {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, CARD_H), sense);
     let id = ui.scope_id().with(id);
     let over = ui.rect_contains_pointer(rect);
     let h = anim(ui.ctx(), id.with("h"), over, 0.14);

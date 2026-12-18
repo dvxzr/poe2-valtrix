@@ -195,7 +195,11 @@ impl Library {
             refreshed: 0,
         });
         if self.builds.len() > MAX_BUILDS {
-            self.builds.remove(0);
+            // The oldest one: the order of the list is the user's.
+            let oldest = self.builds.iter().enumerate().min_by_key(|(_, b)| b.added);
+            if let Some(i) = oldest.map(|(i, _)| i) {
+                self.builds.remove(i);
+            }
         }
         self.save();
         id
@@ -252,6 +256,19 @@ impl Library {
             self.builds.insert(index.min(self.builds.len()), build);
             self.save();
         }
+    }
+
+    /// Moves a build to position `to`. Not written to disk until [`Self::save_order`]:
+    /// cards move many times while one is dragged.
+    pub fn move_to(&mut self, id: u64, to: usize) {
+        if let Some(i) = self.builds.iter().position(|b| b.id == id) {
+            let b = self.builds.remove(i);
+            self.builds.insert(to.min(self.builds.len()), b);
+        }
+    }
+
+    pub fn save_order(&self) {
+        self.save();
     }
 
     /// Ticks a comparison step off (or back on).
@@ -357,6 +374,24 @@ mod tests {
         std::fs::write(&path, "{ not json").unwrap();
         assert!(Library::load(path.clone()).builds.is_empty());
         assert!(path.with_extension("json.bak").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn builds_keep_the_order_they_are_dragged_to() {
+        let dir = std::env::temp_dir().join(format!("valtrix-library-order-{}", std::process::id()));
+        let path = dir.join("build-library.json");
+        let mut lib = Library::load(path.clone());
+        let ids: Vec<u64> = (1..4).map(|l| lib.add(&ch("Lich", l), "eNx", None, "", "")).collect();
+        let order = |l: &Library| l.builds.iter().map(|b| b.id).collect::<Vec<_>>();
+        lib.move_to(ids[0], 2);
+        assert_eq!(order(&lib), [ids[1], ids[2], ids[0]]);
+        lib.move_to(ids[0], 0);
+        assert_eq!(order(&lib), ids);
+        lib.move_to(ids[2], 99);
+        lib.move_to(ids[1], 0);
+        lib.save_order();
+        assert_eq!(order(&Library::load(path)), [ids[1], ids[0], ids[2]]);
         let _ = std::fs::remove_dir_all(dir);
     }
 
