@@ -75,7 +75,8 @@ function Save-Crop([string]$Png, [string]$Out, [int]$Width, [int]$Height) {
 
 $pages = @(
     # readme: the file in docs/screenshots. Without site = $false the site gets the page too.
-    @{ name = "dashboard"; readme = "dashboard"; vars = @{ VALTRIX_DEV_PAGE = "dashboard" } },
+    # The whole dashboard, down to the build card.
+    @{ name = "dashboard"; readme = "dashboard"; height = 1118; vars = @{ VALTRIX_DEV_PAGE = "dashboard"; VALTRIX_DEV_TALL = "1" } },
     # The economy page needs a few seconds to load its data and icons.
     @{ name = "economy"; readme = "economy"; vars = @{ VALTRIX_DEV_PAGE = "economy"; VALTRIX_DEV_SHOT_AT = "7" } },
     @{ name = "build"; readme = "build"; vars = @{ VALTRIX_DEV_PAGE = "build" } },
@@ -88,8 +89,9 @@ $pages = @(
 foreach ($p in $pages) {
     $dir = Invoke-Shot $p.name $p.vars
     $hub = Join-Path $dir "hub.png"
-    if ($p.site -ne $false) { Save-Crop $hub (Join-Path $img "$($p.name).jpg") 1120 $PageHeight }
-    Save-Crop $hub (Join-Path $docs "$($p.readme).png") 1120 $PageHeight
+    $h = if ($p.height) { $p.height } else { $PageHeight }
+    if ($p.site -ne $false) { Save-Crop $hub (Join-Path $img "$($p.name).jpg") 1120 $h }
+    Save-Crop $hub (Join-Path $docs "$($p.readme).png") 1120 $h
 }
 
 $dir = Invoke-Shot "overlay" @{ VALTRIX_DEV_PAGE = "pricecheck"; VALTRIX_DEV_ITEM = "0"; VALTRIX_DEV_TALL = "1"; VALTRIX_DEV_STYLE = "detailed" }
