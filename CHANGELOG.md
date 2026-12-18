@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.5]
+
+### Added
+
+- **Updates**: an icon next to the window buttons when a new version is out. It opens the
+  update card in Settings.
+
+### Changed
+
+- **Updates**: checked after every start and then every 5 hours (was once a day).
+
+### Fixed
+
+- **Overlay**: Esc closes the price check (and the Expedition prices) over the game and no
+  longer closes the game's own windows with the same press. A pinned overlay leaves Esc to
+  the game.
+
 ## [0.2.4]
 
 ### Added
@@ -281,7 +298,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.4...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.5...HEAD
+[0.2.5]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.4...v0.2.5
 [0.2.4]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.1...v0.2.2

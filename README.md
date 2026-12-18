@@ -190,7 +190,7 @@ Valtrix is designed to stay within Grinding Gear Games'
 
 | | |
 |---|---|
-| **Game client** | No memory reading, no packet inspection, no injection, no input automation. One copy key combination per hotkey press, sent only while the PoE 2 window is in the foreground, and one clipboard read per press. |
+| **Game client** | No memory reading, no packet inspection, no injection, no input automation. One copy key combination per hotkey press, sent only while the PoE 2 window is in the foreground, and one clipboard read per press. While an overlay is open over the game, Esc closes it and is not passed on to the game (an ordinary Windows hotkey, no keyboard hook). |
 | **Screen** | Only for the Expedition reward prices, **off by default**. One ordinary Windows capture of the game window per hotkey press, read on your PC and dropped at once: never saved, never sent. No background capture. |
 | **Browser** | Refreshing a character from poe.ninja opens its page and reads the Path of Building code shown on it through Windows UI Automation (the interface screen readers use). It looks only at the browser window in front, for up to two minutes, and only at that page; nothing is clicked. If the browser does not allow it, copy the code there yourself. Then Valtrix closes that tab with one Ctrl+W, only if it is still the tab in front. |
 | **Game files** | Only the text log `Client.txt`, only when you turn it on (**Settings → Game log**, off by default). It is opened read-only with shared access, never written or locked. |
@@ -213,8 +213,9 @@ settings and data will be stored in that folder instead of your user profile.
 
 ### Updating
 
-Valtrix checks GitHub Releases at most once a day (**Check for updates on startup**,
-on by default) and marks **Settings** with a dot when an update is available.
+Valtrix checks GitHub Releases after it starts and then every 5 hours (**Check for
+updates automatically**, on by default). When an update is available, an icon appears next
+to the window buttons; it opens the update card in **Settings**.
 **Settings → Updates → Update** downloads the new version and verifies its size and
 SHA-256. **Restart and update** then swaps the executable and restarts. If anything
 fails, the previous version is restored. Nothing is downloaded or installed without

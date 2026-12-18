@@ -53,6 +53,8 @@ pub struct ValtrixApp {
     pub(crate) cfg: AppConfig,
     pub(crate) cfg_changed_at: Option<Instant>,
     pub(crate) hotkeys: Option<HotkeyService>,
+    /// What `sync_escape` asked for last (kept when Windows refused it, not to ask again).
+    esc_wanted: bool,
     pub(crate) hotkey_error: Option<String>,
     pub(crate) capturing_hotkey: bool,
     /// The league picker shows a free-text field.
@@ -119,7 +121,7 @@ impl ValtrixApp {
         // Expedition reward prices: nothing happens until the hotkey is pressed.
         let runes = crate::rune_overlay::RuneOverlay::new(economy.service());
         // GitHub Releases: a daily check (if enabled), installs only on a click.
-        let updates = crate::pages::updates::UpdatesUi::new(&ctx, &paths);
+        let updates = crate::pages::updates::UpdatesUi::new(&ctx);
         let trade = {
             let svc = economy.service();
             let rates: valtrix_pricecheck::trade::RatesProvider = Arc::new(move |league: &str| {
@@ -206,6 +208,7 @@ impl ValtrixApp {
             cfg: config,
             cfg_changed_at: None,
             hotkeys,
+            esc_wanted: false,
             hotkey_error,
             capturing_hotkey: false,
             league_custom: false,
@@ -407,6 +410,28 @@ impl ValtrixApp {
 }
 
 impl ValtrixApp {
+    /// Esc closes an overlay without reaching the game: taken while one is open over it,
+    /// given back after.
+    fn sync_escape(&mut self, ctx: &egui::Context) {
+        let want = overlay::wants_escape(&lock(&self.shared)) || self.runes.is_open();
+        let Some(svc) = self.hotkeys.as_mut() else {
+            return;
+        };
+        if want == self.esc_wanted {
+            return;
+        }
+        if !want && valtrix_platform::window::escape_down() {
+            // Still held after closing the overlay: its repeats would reach the game.
+            ctx.request_repaint_after(Duration::from_millis(15));
+            return;
+        }
+        self.esc_wanted = want;
+        lock(&self.shared).overlay.esc_taken = want;
+        if let Err(e) = svc.set_escape(want) {
+            tracing::info!("Esc stays with the game: {e}");
+        }
+    }
+
     /// Turns the Expedition reward prices on or off, or changes their hotkey.
     pub(crate) fn apply_expedition_hotkey(&mut self, on: bool, spec: &str) {
         let Some(svc) = self.hotkeys.as_mut() else {
@@ -589,7 +614,7 @@ impl eframe::App for ValtrixApp {
         self.tray_and_close(ctx);
         self.shop.sync(&self.cfg, self.page == Page::Shop);
         self.dashboard.tick(&self.cfg, &lock(&self.shared).history);
-        match self.updates.tick(&self.cfg) {
+        match self.updates.tick(ctx, &self.cfg) {
             Some(crate::pages::updates::Event::Toast(text)) => self.toast(text, OK),
             Some(crate::pages::updates::Event::Quit) => {
                 // The new version is already started and waits for the instance lock.
@@ -600,7 +625,15 @@ impl eframe::App for ValtrixApp {
         }
         let pc_id = self.hotkeys.as_ref().and_then(|h| h.price_check_id());
         let runes_id = self.hotkeys.as_ref().and_then(|h| h.expedition_id());
+        let esc_id = self.hotkeys.as_ref().and_then(|h| h.escape_id());
         while let Ok(id) = self.hotkey_rx.try_recv() {
+            if Some(id) == esc_id {
+                if lock(&self.shared).overlay.open {
+                    self.close_overlay(ctx);
+                }
+                self.runes.dismiss(ctx);
+                continue;
+            }
             // Pressed while a new combination is being recorded in this window: the user
             // chose the current one again. Elsewhere (in game) it works as always.
             let recording = std::mem::take(&mut self.capturing_hotkey)
@@ -663,6 +696,7 @@ impl eframe::App for ValtrixApp {
             sh.poll();
             sh.overlay.open
         };
+        self.sync_escape(ctx);
         // The hub may be minimized: make sure a root pass runs to open/close the overlay.
         if open != self.overlay_was_open {
             self.overlay_was_open = open;
@@ -812,6 +846,11 @@ impl eframe::App for ValtrixApp {
         );
 
         window_buttons(ui, bar, maximized, rad);
+        if let Some(version) = self.updates.new_version()
+            && update_button(ui, bar, &crate::i18n::fmt1(self.t().upd_available_fmt, version))
+        {
+            self.open_updates();
+        }
         if !maximized {
             ui.painter().rect_stroke(
                 full,
@@ -830,6 +869,26 @@ impl eframe::App for ValtrixApp {
 const NAV_W: f32 = 224.0;
 const TITLE_H: f32 = 40.0;
 
+/// Size of one title bar button.
+const WINBTN: egui::Vec2 = vec2(46.0, 34.0);
+
+/// "A new version is out", left of the window buttons. True when clicked.
+fn update_button(ui: &mut Ui, bar: egui::Rect, tip: &str) -> bool {
+    let rect = egui::Rect::from_min_size(pos2(bar.right() - WINBTN.x * 4.0, bar.top()), WINBTN);
+    let resp = ui.interact(rect, ui.scope_id().with("winbtn-update"), Sense::click());
+    let hov = anim(ui.ctx(), resp.id, resp.hovered(), 0.1);
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius::ZERO, skin().bg4.gamma_multiply(hov * 0.8));
+    let (c, color) = (rect.center(), lerp_color(accent(), accent_hi(), hov));
+    let s = Stroke::new(1.5, color);
+    p.circle_filled(c, 9.0, accent().gamma_multiply(0.16));
+    p.circle_stroke(c, 9.0, Stroke::new(1.1, color));
+    p.line_segment([c + vec2(0.0, -4.5), c + vec2(0.0, 4.0)], s);
+    p.line_segment([c + vec2(-3.5, 0.5), c + vec2(0.0, 4.0)], s);
+    p.line_segment([c + vec2(3.5, 0.5), c + vec2(0.0, 4.0)], s);
+    resp.on_hover_text(tip).clicked()
+}
+
 /// Minimise / maximise / close, Windows-style hit areas with our own drawing.
 fn window_buttons(ui: &mut Ui, bar: egui::Rect, maximized: bool, rad: u8) {
     #[derive(Clone, Copy, PartialEq)]
@@ -838,7 +897,7 @@ fn window_buttons(ui: &mut Ui, bar: egui::Rect, maximized: bool, rad: u8) {
         Max,
         Close,
     }
-    let (w, h) = (46.0, 34.0);
+    let (w, h) = (WINBTN.x, WINBTN.y);
     for (i, b) in [B::Close, B::Max, B::Min].into_iter().enumerate() {
         let rect = egui::Rect::from_min_size(pos2(bar.right() - w * (i as f32 + 1.0), bar.top()), vec2(w, h));
         let resp = ui.interact(rect, ui.scope_id().with(("winbtn", i)), Sense::click());
@@ -1035,7 +1094,7 @@ impl ValtrixApp {
                 (Icon::Gear, t.nav_settings, Page::Settings),
             ] {
                 let resp = nav_item(ui, icon, name, self.page == page, None);
-                if page == Page::Settings && self.updates.has_update() {
+                if page == Page::Settings && self.updates.new_version().is_some() {
                     crate::pages::updates::nav_badge(ui, &resp, t.upd_badge);
                 }
                 if resp.clicked() {

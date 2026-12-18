@@ -47,6 +47,8 @@ pub struct OverlayState {
     /// A newly created overlay window is drawn off-screen first (`Some(frames drawn)`):
     /// until its first frame is painted Windows shows it as a blank white rectangle.
     pub staged: Option<u8>,
+    /// Esc is taken from the game right now (set by the hub, see `sync_escape`).
+    pub esc_taken: bool,
 }
 
 impl Default for OverlayState {
@@ -62,6 +64,7 @@ impl Default for OverlayState {
             fit_pending: false,
             mouse_was_down: false,
             staged: None,
+            esc_taken: false,
         }
     }
 }

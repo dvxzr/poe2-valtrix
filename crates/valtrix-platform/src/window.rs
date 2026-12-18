@@ -145,7 +145,8 @@ pub fn mouse_button_down() -> bool {
     false
 }
 
-/// True while Esc is physically held (a read-only query: the key still reaches the game).
+/// True while Esc is physically held (a read-only query; keeping Esc from the game
+/// is [`crate::hotkey::HotkeyService::set_escape`]).
 #[cfg(windows)]
 pub fn escape_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};

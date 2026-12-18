@@ -7,7 +7,6 @@ use std::time::{Duration, Instant};
 
 use egui::{RichText, Ui};
 use valtrix_core::config::AppConfig;
-use valtrix_core::paths::AppPaths;
 use valtrix_update::{Status, Update, UpdateError, Updater};
 
 use super::settings::{hint, row, settings_card};
@@ -34,14 +33,15 @@ pub struct UpdatesUi {
     offline: bool,
     updated_from: Option<String>,
     quit: bool,
+    /// Scroll the settings to the update card (its title bar icon was clicked).
+    reveal: bool,
 }
 
 impl UpdatesUi {
-    pub fn new(ctx: &egui::Context, paths: &AppPaths) -> Self {
+    pub fn new(ctx: &egui::Context) -> Self {
         let waker_ctx = ctx.clone();
         let updater = Updater::new(
             valtrix_core::APP_VERSION,
-            paths.data_dir.join("cache").join("update.json"),
             std::sync::Arc::new(move || waker_ctx.request_repaint()),
         );
         let offline = std::env::var_os("VALTRIX_DEV_SHOT").is_some();
@@ -65,32 +65,40 @@ impl UpdatesUi {
             offline,
             updated_from,
             quit: false,
+            reveal: false,
         }
     }
 
-    /// Runs every frame: the daily automatic check and pending shell events.
-    pub fn tick(&mut self, cfg: &AppConfig) -> Option<Event> {
+    /// Runs every frame: the automatic check and pending shell events.
+    pub fn tick(&mut self, ctx: &egui::Context, cfg: &AppConfig) -> Option<Event> {
         if std::mem::take(&mut self.quit) {
             return Some(Event::Quit);
         }
         if !self.offline
             && cfg.updates.check_on_startup
-            && self.started.elapsed() > STARTUP_DELAY
-            && self.updater.check_due()
+            && let Some(next) = self.updater.next_check()
         {
-            self.updater.check(&cfg.user_agent(), cfg.updates.beta);
+            let wait = next.max(STARTUP_DELAY.saturating_sub(self.started.elapsed()));
+            if wait.is_zero() {
+                self.updater.check(&cfg.user_agent(), cfg.updates.beta);
+            } else {
+                // An idle or hidden window does not repaint by itself.
+                ctx.request_repaint_after(wait);
+            }
         }
         let from = self.updated_from.take()?;
         let t = crate::i18n::tr(cfg.general.language);
         Some(Event::Toast(fmt1(t.upd_updated_fmt, from)))
     }
 
-    /// A newer version is known (quiet badge in the navigation).
-    pub fn has_update(&self) -> bool {
-        matches!(
-            self.updater.status(),
-            Status::Available(_) | Status::Ready(_) | Status::Downloading { .. }
-        )
+    /// The newer version, once known (title bar icon, badge in the navigation).
+    pub fn new_version(&self) -> Option<String> {
+        match self.updater.status() {
+            Status::Available(u) | Status::Ready(u) | Status::Downloading { update: u, .. } => {
+                Some(u.version.to_string())
+            }
+            _ => None,
+        }
     }
 }
 
@@ -109,6 +117,10 @@ impl ValtrixApp {
     /// Settings → Updates.
     pub(crate) fn updates_settings(&mut self, ui: &mut Ui) {
         let t = self.t();
+        if std::mem::take(&mut self.updates.reveal) {
+            let top = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(1.0, 1.0));
+            ui.scroll_to_rect(top, Some(egui::Align::TOP));
+        }
         settings_card(ui, t.upd_title, |ui| {
             let status = self.updates.updater.status();
             row(ui, t.upd_installed, |ui| {
@@ -242,6 +254,12 @@ impl ValtrixApp {
         }
     }
 
+    /// Opens Settings at the update card.
+    pub(crate) fn open_updates(&mut self) {
+        self.page = crate::app::Page::Settings;
+        self.updates.reveal = true;
+    }
+
     /// About page: one line with the update state.
     pub(crate) fn updates_about(&mut self, ui: &mut Ui) {
         let t = self.t();
@@ -256,7 +274,7 @@ impl ValtrixApp {
         ui.horizontal(|ui| {
             status_pill(ui, &text, color);
             if status.update().is_some() && ghost_button(ui, t.upd_title).clicked() {
-                self.page = crate::app::Page::Settings;
+                self.open_updates();
             }
         });
     }

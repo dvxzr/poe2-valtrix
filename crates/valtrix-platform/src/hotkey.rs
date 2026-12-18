@@ -5,7 +5,7 @@
 
 use std::str::FromStr;
 
-use global_hotkey::hotkey::HotKey;
+use global_hotkey::hotkey::{Code, HotKey};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 #[derive(Debug, thiserror::Error)]
@@ -63,6 +63,7 @@ pub struct HotkeyService {
     manager: GlobalHotKeyManager,
     price_check: Option<HotKey>,
     expedition: Option<HotKey>,
+    escape: Option<HotKey>,
 }
 
 impl HotkeyService {
@@ -72,6 +73,7 @@ impl HotkeyService {
             manager,
             price_check: None,
             expedition: None,
+            escape: None,
         })
     }
 
@@ -111,6 +113,28 @@ impl HotkeyService {
         self.expedition.map(|h| h.id())
     }
 
+    /// Takes Esc while an overlay is open over the game, so that it closes the overlay and
+    /// does not reach the game as well; `false` gives it back.
+    pub fn set_escape(&mut self, on: bool) -> Result<(), HotkeyError> {
+        if on == self.escape.is_some() {
+            return Ok(());
+        }
+        if let Some(old) = self.escape.take() {
+            let _ = self.manager.unregister(old);
+        } else {
+            let hotkey = HotKey::new(None, Code::Escape);
+            self.manager
+                .register(hotkey)
+                .map_err(|e| HotkeyError::Register(e.to_string()))?;
+            self.escape = Some(hotkey);
+        }
+        Ok(())
+    }
+
+    pub fn escape_id(&self) -> Option<u32> {
+        self.escape.map(|h| h.id())
+    }
+
     /// Installs a handler called (on the message-loop thread) for every key press.
     /// The handler must be cheap: forward to a channel and wake the UI.
     pub fn set_handler(handler: impl Fn(u32) + Send + Sync + 'static) {
@@ -124,7 +148,8 @@ impl HotkeyService {
 
 impl Drop for HotkeyService {
     fn drop(&mut self) {
-        for h in [self.price_check.take(), self.expedition.take()].into_iter().flatten() {
+        let all = [self.price_check.take(), self.expedition.take(), self.escape.take()];
+        for h in all.into_iter().flatten() {
             let _ = self.manager.unregister(h);
         }
     }

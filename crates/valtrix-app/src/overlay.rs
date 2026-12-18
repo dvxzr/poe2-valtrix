@@ -75,6 +75,11 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
         return;
     }
 
+    // The hub holds the hotkeys: wake it when the game comes to the front or leaves it.
+    if wants_escape(&sh) != sh.overlay.esc_taken {
+        ctx.request_repaint_of(ViewportId::ROOT);
+    }
+
     if clicked_outside(&ctx, &mut sh) {
         close(&ctx, &mut sh);
         return;
@@ -241,6 +246,12 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
             }
         }
     }
+}
+
+/// Esc belongs to the overlay while it is over the game. A pinned one stays open during
+/// play, so the game keeps its Esc; a focused one gets the key as any window does.
+pub fn wants_escape(sh: &Shared) -> bool {
+    sh.overlay.open && !sh.overlay.pinned && valtrix_platform::window::game_is_foreground()
 }
 
 /// A mouse press anywhere outside the overlay (in the game, on the desktop) closes it,

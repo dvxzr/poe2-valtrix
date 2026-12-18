@@ -109,6 +109,17 @@ impl RuneOverlay {
         }
     }
 
+    pub fn is_open(&self) -> bool {
+        lock(&self.state).view.is_some()
+    }
+
+    /// Esc, taken from the game while the prices are shown.
+    pub fn dismiss(&mut self, ctx: &Context) {
+        if lock(&self.state).view.take().is_some() {
+            close(ctx);
+        }
+    }
+
     /// The hotkey: shows the prices, or hides them when they are on screen.
     pub fn press(&mut self, ctx: &Context) {
         let now = Instant::now();

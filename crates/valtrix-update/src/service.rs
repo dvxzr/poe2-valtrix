@@ -1,20 +1,17 @@
 //! Background updater: check → (click) download, verify, extract → (click) install and
 //! restart. Network work runs on its own thread; the UI polls [`Updater::status`].
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant};
 
 use crate::install::Staging;
 use crate::release::{Update, parse_checksum, select_update};
 use crate::version::Version;
 use crate::{UpdateError, net};
 
-/// Automatic checks run at most this often.
-pub const CHECK_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+/// Pause between automatic checks while the app runs (the first one follows the start).
+pub const CHECK_INTERVAL: Duration = Duration::from_secs(5 * 60 * 60);
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
@@ -54,22 +51,15 @@ impl Status {
     }
 }
 
-/// Persisted between runs (`update.json`): when GitHub was last asked.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct Saved {
-    #[serde(default)]
-    last_check: u64,
-}
-
 struct Inner {
     status: Status,
-    last_check: u64,
+    /// When GitHub was last asked since the start.
+    last_check: Option<Instant>,
 }
 
 pub struct Updater {
     inner: Arc<Mutex<Inner>>,
     cancel: Arc<AtomicBool>,
-    state_file: PathBuf,
     current: Version,
     waker: Waker,
 }
@@ -78,25 +68,24 @@ fn lock(m: &Mutex<Inner>) -> MutexGuard<'_, Inner> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn now_secs() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+/// A check that failed (no connection, rate limit) does not hide a release already found.
+fn after_failed_check(error: UpdateError, known: Option<Box<Update>>) -> Status {
+    match known {
+        Some(u) => Status::Available(u),
+        None => Status::Failed { error, update: None },
+    }
 }
 
 impl Updater {
-    /// `current`: the running version (`CARGO_PKG_VERSION`); `state_file`: where the
-    /// time of the last check is kept; `waker`: asks the UI to repaint.
-    pub fn new(current: &str, state_file: PathBuf, waker: Waker) -> Self {
-        let saved: Saved = std::fs::read_to_string(&state_file)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok())
-            .unwrap_or_default();
+    /// `current`: the running version (`CARGO_PKG_VERSION`); `waker`: asks the UI
+    /// to repaint.
+    pub fn new(current: &str, waker: Waker) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner {
                 status: Status::Idle,
-                last_check: saved.last_check,
+                last_check: None,
             })),
             cancel: Arc::new(AtomicBool::new(false)),
-            state_file,
             current: Version::parse(current).unwrap_or(Version::new(0, 0, 0)),
             waker,
         }
@@ -110,17 +99,18 @@ impl Updater {
         lock(&self.inner).status.clone()
     }
 
-    /// Unix seconds of the last completed check (0 = never).
-    pub fn last_check(&self) -> u64 {
-        lock(&self.inner).last_check
-    }
-
-    /// An automatic check is due (the last one is a day old or more).
-    pub fn check_due(&self) -> bool {
+    /// Time left until the next automatic check (zero: now); `None` while one runs, a
+    /// download runs or an update is ready to install.
+    pub fn next_check(&self) -> Option<Duration> {
         let inner = lock(&self.inner);
-        !inner.status.busy()
-            && !matches!(inner.status, Status::Ready(_))
-            && now_secs().saturating_sub(inner.last_check) >= CHECK_INTERVAL.as_secs()
+        if inner.status.busy() || matches!(inner.status, Status::Ready(_)) {
+            return None;
+        }
+        Some(
+            inner
+                .last_check
+                .map_or(Duration::ZERO, |at| CHECK_INTERVAL.saturating_sub(at.elapsed())),
+        )
     }
 
     /// Replaces the status (developer screenshots show a fake release this way).
@@ -132,13 +122,16 @@ impl Updater {
     /// Asks GitHub for the newest release on a background thread. Ignored while a
     /// check or download runs, or when an update is ready to install.
     pub fn check(&self, user_agent: &str, beta: bool) {
-        {
+        let known = {
             let mut inner = lock(&self.inner);
             if inner.status.busy() || matches!(inner.status, Status::Ready(_)) {
                 return;
             }
-            inner.status = Status::Checking;
-        }
+            match std::mem::replace(&mut inner.status, Status::Checking) {
+                Status::Available(u) => Some(u),
+                _ => None,
+            }
+        };
         (self.waker)();
         let (inner, waker, current, ua) = (
             self.inner.clone(),
@@ -146,7 +139,6 @@ impl Updater {
             self.current.clone(),
             user_agent.to_owned(),
         );
-        let state_file = self.state_file.clone();
         let spawned = std::thread::Builder::new().name("update-check".into()).spawn(move || {
             let result = net::fetch_releases(&ua, beta);
             let mut g = lock(&inner);
@@ -167,22 +159,13 @@ impl Updater {
                 }
                 Err(e) => {
                     tracing::warn!("update check failed: {e}");
-                    Status::Failed { error: e, update: None }
+                    after_failed_check(e, known)
                 }
             };
-            // A rate-limited or failed check still counts: the daily check does not retry
+            // A rate-limited or failed check still counts: the automatic one does not retry
             // in a loop. A manual check is always possible.
-            g.last_check = now_secs();
-            let saved = Saved {
-                last_check: g.last_check,
-            };
+            g.last_check = Some(Instant::now());
             drop(g);
-            if let Some(dir) = state_file.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            if let Ok(text) = serde_json::to_string(&saved) {
-                let _ = std::fs::write(&state_file, text);
-            }
             waker();
         });
         if spawned.is_err() {
@@ -328,38 +311,46 @@ fn fetch_and_stage(
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     fn updater(tag: &str) -> (Updater, PathBuf) {
         let dir = std::env::temp_dir().join(format!("valtrix-updater-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        (Updater::new("0.1.0", dir.join("update.json"), Arc::new(|| {})), dir)
+        (Updater::new("0.1.0", Arc::new(|| {})), dir)
     }
 
     #[test]
-    fn daily_check_is_remembered() {
+    fn checks_after_start_and_then_every_five_hours() {
         let (u, dir) = updater("due");
         assert_eq!(u.current(), &Version::new(0, 1, 0));
-        assert!(u.check_due(), "never checked");
-        std::fs::write(
-            dir.join("update.json"),
-            format!("{{\"last_check\":{}}}", now_secs() - 60),
-        )
-        .unwrap();
-        let u2 = Updater::new("0.1.0", dir.join("update.json"), Arc::new(|| {}));
-        assert!(!u2.check_due(), "checked a minute ago");
-        std::fs::write(
-            dir.join("update.json"),
-            format!("{{\"last_check\":{}}}", now_secs() - 90_000),
-        )
-        .unwrap();
-        let u3 = Updater::new("0.1.0", dir.join("update.json"), Arc::new(|| {}));
-        assert!(u3.check_due(), "checked yesterday");
+        assert_eq!(u.next_check(), Some(Duration::ZERO), "not checked since the start");
+        lock(&u.inner).last_check = Some(Instant::now());
+        let wait = u.next_check().unwrap();
+        assert!(wait > CHECK_INTERVAL - Duration::from_secs(60) && wait <= CHECK_INTERVAL);
         // A ready update is never replaced by a new automatic check.
-        u3.set_status(Status::Ready(Box::new(fake_update(None))));
-        assert!(!u3.check_due());
+        lock(&u.inner).last_check = None;
+        u.set_status(Status::Ready(Box::new(fake_update(None))));
+        assert_eq!(u.next_check(), None);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn failed_check_keeps_the_known_update() {
+        let known = Box::new(fake_update(None));
+        assert_eq!(
+            after_failed_check(UpdateError::RateLimited, Some(known.clone())),
+            Status::Available(known)
+        );
+        assert_eq!(
+            after_failed_check(UpdateError::RateLimited, None),
+            Status::Failed {
+                error: UpdateError::RateLimited,
+                update: None
+            }
+        );
     }
 
     fn fake_update(package: Option<crate::release::Asset>) -> Update {

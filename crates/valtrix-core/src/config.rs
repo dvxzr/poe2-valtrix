@@ -455,7 +455,7 @@ pub struct BuildConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UpdatesConfig {
-    /// Ask GitHub for a newer release after start (at most once a day).
+    /// Ask GitHub for a newer release after start and then every 5 hours.
     pub check_on_startup: bool,
     /// Offer pre-releases too.
     pub beta: bool,
