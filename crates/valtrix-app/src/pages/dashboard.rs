@@ -28,7 +28,6 @@ use valtrix_core::paths::AppPaths;
 use valtrix_economy::{Category, EconomyService, Overview};
 use valtrix_poe_data::trade_data::resolve_league;
 use valtrix_pricecheck::currency::{Currency, Rates};
-use valtrix_shop::TradeEntry;
 
 use crate::app::Page;
 use crate::i18n::{fmt1, tr};
@@ -56,12 +55,10 @@ pub enum Action {
     EnableLog,
 }
 
-/// Shell state the page shows (hotkey, trade history).
+/// Shell state the page shows (hotkey).
 pub struct Shell<'a> {
     pub hotkey: &'a str,
     pub hotkey_ok: bool,
-    /// The Shop module's trade history (read from the same log).
-    pub shop: &'a valtrix_shop::ShopService,
 }
 
 /// Screenshot data (`VALTRIX_DEV_PAGE=dashboard`): synthetic, clearly marked as demo.
@@ -70,7 +67,6 @@ struct Demo {
     log_on: bool,
     overview: Option<Arc<Overview>>,
     build: Option<Arc<Character>>,
-    trades: Vec<TradeEntry>,
 }
 
 pub struct DashboardPage {
@@ -80,8 +76,6 @@ pub struct DashboardPage {
     build_requested: bool,
     icons: Icons,
     checks: ChecksLog,
-    /// Shop history copy, refreshed when the shop's revision changes.
-    trades: (u64, Vec<TradeEntry>),
     /// Synthetic two weeks for the faded preview on the "enable log" card (made once).
     preview: Option<Arc<Activity>>,
     demo: Option<Demo>,
@@ -91,6 +85,11 @@ impl DashboardPage {
     /// Settings → Data: forget the price-check history.
     pub fn clear_checks(&mut self) {
         self.checks.clear();
+    }
+
+    /// What the log reader is doing (for the Settings card).
+    pub(crate) fn log_snapshot(&self) -> valtrix_activity::Snapshot {
+        self.watcher.snapshot()
     }
 
     pub fn new(ctx: &egui::Context, paths: &AppPaths, econ: Arc<EconomyService>, build: Arc<BuildService>) -> Self {
@@ -105,7 +104,6 @@ impl DashboardPage {
             build_requested: false,
             icons: Icons::new(ctx),
             checks: ChecksLog::load(paths.data_dir.join("price-checks.tsv")),
-            trades: (u64::MAX, Vec::new()),
             preview: None,
             demo: None,
         }
@@ -176,7 +174,6 @@ impl DashboardPage {
             log_on,
             overview,
             build,
-            trades: valtrix_shop::demo::entries(now, ""),
         });
     }
 
@@ -220,17 +217,6 @@ impl DashboardPage {
                 (s.status, s.activity, cfg.general.client_log.enabled)
             }
         };
-        if self.demo.is_none() && self.trades.0 != shell.shop.revision() {
-            // The current league's trades only.
-            let since = crate::league::since(cfg);
-            let mut entries = shell.shop.entries();
-            entries.retain(|e| crate::league::has_trade(cfg, since, e));
-            self.trades = (shell.shop.revision(), entries);
-        }
-        let trades: &[TradeEntry] = match &self.demo {
-            Some(demo) => &demo.trades,
-            None => &self.trades.1,
-        };
         let rates = overview
             .as_ref()
             .and_then(|o| {
@@ -272,23 +258,11 @@ impl DashboardPage {
                 cells(ui, &[1.0], 1, CHART_H, |ui, _, r| charts_row(ui, 0, r));
                 cells(ui, &[1.0], 1, 190.0, |ui, _, r| charts_row(ui, 1, r));
             }
-            let with_trades = trades.iter().any(|e| e.time.day() > now.day() - 7);
-            let (weights, per_row): (&[f32], usize) = match (with_trades, w >= 780.0, side) {
-                (true, true, _) => (&[1.0, 1.0, 1.0], 3),
-                (true, false, true) => (&[1.0, 1.0, 1.0], 2),
-                (false, _, true) => (&[1.0, 1.0], 2),
-                (true, _, false) => (&[1.0, 1.0, 1.0], 1),
-                (false, _, false) => (&[1.0, 1.0], 1),
-            };
-            cells(ui, weights, per_row, LIST_H, |ui, i, rect| {
+            let per_row = if side { 2 } else { 1 };
+            cells(ui, &[1.0, 1.0], per_row, LIST_H, |ui, i, rect| {
                 tile(ui, rect, |ui| match i {
                     0 => character_card(ui, d, &activity, now),
-                    1 => areas_card(ui, d, &activity, now),
-                    _ => {
-                        if let Some(a) = trades_card(ui, d, cfg, trades, overview.as_deref(), &rates, now) {
-                            action = Some(a);
-                        }
-                    }
+                    _ => areas_card(ui, d, &activity, now),
                 });
             });
         } else if log_on {
@@ -1444,145 +1418,6 @@ fn market_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, data: Option<&Overview>, lo
                 });
             }
         });
-    }
-    action
-}
-
-/// The Shop's trade history, summed over the last 7 days (completed trades only).
-fn trades_card(
-    ui: &mut Ui,
-    d: &Dt,
-    cfg: &AppConfig,
-    trades: &[TradeEntry],
-    data: Option<&Overview>,
-    rates: &Rates,
-    now: LogTime,
-) -> Option<Action> {
-    use valtrix_shop::{Direction, Status as TradeStatus};
-    let t = tr(cfg.general.language);
-    let mut action = None;
-    if card_title(ui, d.trades_title, Some(t.feat_shop)) {
-        action = Some(Action::Open(Page::Shop));
-    }
-    let since = now.day() - 6;
-    let week: Vec<&TradeEntry> = trades
-        .iter()
-        .filter(|e| e.time.day() >= since && e.status == TradeStatus::Completed)
-        .collect();
-    let value_ex = |e: &TradeEntry| -> Option<f64> {
-        let p = e.price.as_ref()?;
-        let id = valtrix_shop::currency::currency_id(&p.currency);
-        let unit = match (id, data) {
-            (Some("exalted"), _) => 1.0,
-            (Some("divine"), Some(o)) => o.ex_per_div,
-            (Some(id), Some(o)) => o.items.iter().find(|i| i.id == id)?.value_div * o.ex_per_div,
-            (None, Some(o)) => {
-                let name = p.currency.to_lowercase();
-                o.items.iter().find(|i| i.name.to_lowercase() == name)?.value_div * o.ex_per_div
-            }
-            _ => return None,
-        };
-        Some(unit * p.amount)
-    };
-    let sum = |dir: Direction| -> (usize, f64) {
-        let list: Vec<_> = week.iter().filter(|e| e.direction == dir).collect();
-        (list.len(), list.iter().filter_map(|e| value_ex(e)).sum())
-    };
-    let (sold_n, sold) = sum(Direction::Sold);
-    let (bought_n, bought) = sum(Direction::Bought);
-    let net = sold - bought;
-    let forced = crate::card::forced_currency(cfg.price_check.display_currency);
-    // Wide card (stacked layout): summary left, latest trades right.
-    let full = ui.available_rect_before_wrap();
-    let wide = full.width() >= 520.0;
-    let left_w = if wide {
-        (full.width() * 0.42).floor()
-    } else {
-        full.width()
-    };
-    let mut left = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_size(full.min, vec2(left_w, full.height()))));
-    let ui = &mut left;
-    ui.add_space(2.0);
-    caption(ui, d.trades_net);
-    ui.horizontal(|ui| {
-        let (a, cur) = price_parts(rates, net.abs(), forced);
-        let sign = if net < 0.0 { "−" } else { "+" };
-        money(
-            ui,
-            &format!("{sign}{a}"),
-            cur,
-            24.0,
-            if net < 0.0 { DANGER } else { OK },
-            None,
-        );
-    });
-    ui.add_space(6.0);
-    for (label, n, v) in [(d.trades_sold, sold_n, sold), (d.trades_bought, bought_n, bought)] {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-        let mut child = ui.new_child(
-            UiBuilder::new()
-                .max_rect(r)
-                .layout(Layout::right_to_left(Align::Center)),
-        );
-        let (a, cur) = price_parts(rates, v, forced);
-        money(&mut child, &a, cur, 13.0, skin().text, None);
-        ui.painter().text(
-            pos2(r.left(), r.center().y),
-            Align2::LEFT_CENTER,
-            format!("{label}  ·  {n}"),
-            FontId::proportional(12.5),
-            skin().text_dim,
-        );
-    }
-    ui.add_space(4.0);
-    let mut right = wide.then(|| {
-        ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(
-            pos2(full.left() + left_w + 32.0, full.top() + 4.0),
-            full.right_bottom(),
-        )))
-    });
-    let ui = match right.as_mut() {
-        Some(r) => r,
-        None => ui,
-    };
-    // Latest completed trades (items only; who traded stays on the Shop page).
-    for e in trades
-        .iter()
-        .rev()
-        .filter(|e| e.status == TradeStatus::Completed && !e.item.is_empty())
-        .take(if wide { 6 } else { 3 })
-    {
-        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
-        let mut child = ui.new_child(
-            UiBuilder::new()
-                .max_rect(r)
-                .layout(Layout::right_to_left(Align::Center)),
-        );
-        if let Some(v) = value_ex(e) {
-            let (a, cur) = price_parts(rates, v, forced);
-            money(&mut child, &a, cur, 12.0, skin().text_dim, None);
-        }
-        let right = child.min_rect().left() - 8.0;
-        let sold = e.direction == Direction::Sold;
-        let p = ui.painter();
-        p.text(
-            pos2(r.left() + 4.0, r.center().y),
-            Align2::CENTER_CENTER,
-            if sold { "↑" } else { "↓" },
-            FontId::proportional(12.0),
-            if sold { OK } else { skin().text_faint },
-        );
-        let mut job = egui::text::LayoutJob::single_section(
-            e.item.clone(),
-            egui::TextFormat::simple(FontId::proportional(12.0), skin().text_dim),
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width((right - (r.left() + 16.0)).max(20.0));
-        let g = ui.fonts_mut(|f| f.layout_job(job));
-        ui.painter().galley(
-            pos2(r.left() + 16.0, r.center().y - g.size().y / 2.0),
-            g,
-            skin().text_dim,
-        );
     }
     action
 }

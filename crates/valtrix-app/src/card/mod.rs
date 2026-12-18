@@ -28,6 +28,8 @@ pub enum CardAction {
     Close,
     TogglePin,
     StartDrag,
+    /// Open the item in the crafting assistant (the hub window).
+    Craft,
 }
 
 pub fn confidence_text(t: &Tr, c: Confidence) -> &'static str {
@@ -500,25 +502,41 @@ fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
     }
 }
 
-/// Fixed title bar: item name, pin / close, drag handle.
+/// Fixed title bar: item name, pin / close, drag handle. With the crafting assistant's
+/// item the title is that item's.
 pub fn header(ui: &mut Ui, sh: &mut Shared, t: &Tr, actions: &mut Vec<CardAction>) {
+    use crate::pages::craft::assist;
     let item = sh.session.item.as_ref();
-    let rarity = rarity_color(item.and_then(|i| i.rarity.as_ref()));
+    let peek = sh.craft_peek.as_ref();
+    let rarity = match peek {
+        Some(p) => assist::peek_color(p),
+        None => rarity_color(item.and_then(|i| i.rarity.as_ref())),
+    };
+    // The hammer opens a craftable item in the assistant.
+    let craft = peek.is_none() && sh.craftable;
+    let buttons_w = if craft { 92.0 } else { 64.0 };
 
     let top = ui.cursor().min;
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
-            ui.set_max_width(ui.available_width() - 64.0);
+            ui.set_max_width(ui.available_width() - buttons_w);
             ui.spacing_mut().item_spacing.y = 2.0;
-            match item {
-                Some(i) => {
+            match (peek, item) {
+                (Some(p), _) => {
+                    let (title, base) = assist::peek_title(p);
+                    ui.label(sb(title, 18.0).color(rarity));
+                    if let Some(base) = base {
+                        ui.label(RichText::new(base).size(12.5).color(skin().text_dim));
+                    }
+                }
+                (None, Some(i)) => {
                     let (title, base) = crate::game_text::item_title(i);
                     ui.label(sb(title, 18.0).color(rarity));
                     if let Some(base) = base {
                         ui.label(RichText::new(base).size(12.5).color(skin().text_dim));
                     }
                 }
-                None => {
+                (None, None) => {
                     ui.label(sb("Valtrix", 18.0).color(accent()));
                 }
             }
@@ -537,10 +555,16 @@ pub fn header(ui: &mut Ui, sh: &mut Shared, t: &Tr, actions: &mut Vec<CardAction
             {
                 actions.push(CardAction::TogglePin);
             }
+            if craft {
+                let tip = crate::pages::craft::strings::ct(sh.config.general.language).peek_craft_tip;
+                if icon_button(ui, Icon::Hammer, false).on_hover_text(tip).clicked() {
+                    actions.push(CardAction::Craft);
+                }
+            }
         });
     });
     // Drag handle covering the title area.
-    let title_rect = egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right() - 64.0, ui.cursor().min.y));
+    let title_rect = egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right() - buttons_w, ui.cursor().min.y));
     if ui
         .interact(title_rect, ui.scope_id().with("drag"), Sense::drag())
         .drag_started()

@@ -356,6 +356,8 @@ pub struct HotkeyConfig {
     pub craft_redo: String,
     /// Prices of the Expedition rewards (registered only while the feature is on).
     pub expedition: String,
+    /// Crafting assistant over the game (registered only while the feature is on).
+    pub craft_assist: String,
 }
 
 impl Default for HotkeyConfig {
@@ -365,8 +367,18 @@ impl Default for HotkeyConfig {
             craft_undo: "Ctrl+Z".into(),
             craft_redo: "Ctrl+Y".into(),
             expedition: "Alt+R".into(),
+            craft_assist: "Alt+C".into(),
         }
     }
+}
+
+/// Crafting module.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CraftConfig {
+    /// The hotkey copies the item under the cursor once and shows the crafting assistant
+    /// over the game. Off until the user turns it on.
+    pub assist_hotkey: bool,
 }
 
 /// Expedition module.
@@ -491,6 +503,7 @@ pub struct AppConfig {
     pub build: BuildConfig,
     pub updates: UpdatesConfig,
     pub expedition: ExpeditionConfig,
+    pub craft: CraftConfig,
 }
 
 impl Default for AppConfig {
@@ -506,6 +519,7 @@ impl Default for AppConfig {
             build: BuildConfig::default(),
             updates: UpdatesConfig::default(),
             expedition: ExpeditionConfig::default(),
+            craft: CraftConfig::default(),
         }
     }
 }

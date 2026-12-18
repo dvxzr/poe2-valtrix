@@ -92,6 +92,12 @@ pub struct Shared {
     pub my_build: Option<Arc<str>>,
     /// Check whose search was opened in the browser after hitting the trade limit.
     limit_opened: Option<u64>,
+    /// The crafting assistant's item: the overlay shows it instead of a price check.
+    pub craft_peek: Option<valtrix_craft::CraftItem>,
+    /// The checked item can be opened in the crafting assistant.
+    pub craftable: bool,
+    /// Item text the overlay asks the hub to open in the crafting assistant.
+    pub craft_request: Option<String>,
 }
 
 impl Shared {
@@ -118,6 +124,9 @@ impl Shared {
             economy,
             my_build: None,
             limit_opened: None,
+            craft_peek: None,
+            craftable: false,
+            craft_request: None,
         }
     }
 

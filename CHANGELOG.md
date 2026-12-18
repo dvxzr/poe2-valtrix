@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.10]
+
+### Added
+
+- **Crafting assistant** (Crafting → Assistant): paste an item from the game and pick the
+  modifiers you want. It shows every modifier's tier and where the item level caps it, each
+  way to a wanted modifier (orbs, essences, omens) with the chance per use, the expected cost
+  and the risk of losing another wanted modifier, and what can roll on the item now. The whole
+  craft can be played 300 times for the success rate and the typical and bad-run cost, with an
+  optional budget. One click continues with the same item in the simulator.
+- **Assistant over the game**: a hotkey (Alt+C, off by default) copies the hovered item once,
+  as the price check does, and shows its tiers, the usable currency and what can roll. The
+  price check overlay has a button that opens its item in the assistant.
+
+### Removed
+
+- **Shop**: the trade history page and the dashboard's trades card are gone. Reading
+  `Client.txt` stays opt-in and now only feeds the play statistics. The saved
+  `shop\history.json` is left on disk.
+
 ## [0.2.9]
 
 ### Changed
@@ -377,7 +397,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.9...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.10...HEAD
+[0.2.10]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.9...v0.2.10
 [0.2.9]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.8...v0.2.9
 [0.2.8]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.7...v0.2.8
 [0.2.7]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.6...v0.2.7

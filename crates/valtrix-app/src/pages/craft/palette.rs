@@ -203,7 +203,7 @@ fn conflicts(a: OmenEffect, b: OmenEffect) -> bool {
     a == b || (side(a) && side(b))
 }
 
-fn kind_currency(kind: CurrencyKind) -> Option<Currency> {
+pub(super) fn kind_currency(kind: CurrencyKind) -> Option<Currency> {
     Some(match kind {
         CurrencyKind::Transmute => Currency::Transmutation,
         CurrencyKind::Augment => Currency::Augmentation,
@@ -276,7 +276,7 @@ fn dim(ui: &Ui, r: Rect, enabled: bool) {
     }
 }
 
-fn kind_key(kind: CurrencyKind) -> &'static str {
+pub(super) fn kind_key(kind: CurrencyKind) -> &'static str {
     match kind {
         CurrencyKind::Transmute => "transmute",
         CurrencyKind::Augment => "augment",
@@ -346,7 +346,7 @@ fn paint_fracture(p: &egui::Painter, r: Rect) {
 }
 
 /// Essence colour by family.
-fn essence_color(family: &str) -> Color32 {
+pub(super) fn essence_color(family: &str) -> Color32 {
     match family {
         "Life" => Color32::from_rgb(0xff, 0x5e, 0x72),
         "Mana" => Color32::from_rgb(0x6a, 0x8e, 0xff),
@@ -484,7 +484,7 @@ pub fn blocked_text(s: &Ct, b: Blocked) -> String {
     }
 }
 
-fn kind_desc(s: &Ct, kind: CurrencyKind) -> &'static str {
+pub(super) fn kind_desc(s: &Ct, kind: CurrencyKind) -> &'static str {
     match kind {
         CurrencyKind::Transmute => s.desc_transmute,
         CurrencyKind::Augment => s.desc_augment,

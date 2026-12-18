@@ -77,10 +77,6 @@ pub static DT: Dt = Dt {
     checks_today_fmt: "{} dziś",
 
     // Trades.
-    trades_title: "Transakcje",
-    trades_net: "Bilans · 7 dni",
-    trades_sold: "Sprzedane",
-    trades_bought: "Kupione",
 
     // Build.
     build_title: "Build",

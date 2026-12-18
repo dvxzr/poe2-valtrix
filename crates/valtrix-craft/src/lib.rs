@@ -2,7 +2,8 @@
 //! and omen rules (`rules`), the item model (`item`), eligible pools and equal-weight
 //! odds (`pool`), currency application (`craft`), a seeded simulator with undo / redo
 //! (`sim`), the item's damage and defences (`stats`), wanted modifiers and likely
-//! outcomes (`plan`) and import of in-game item text (`import`).
+//! outcomes (`plan`), what to do next for the wanted modifiers (`advice`) and import of
+//! in-game item text (`import`).
 //!
 //! Pure logic: no I/O at run time. The data is generated offline by
 //! `tools/craft_data.py` from the RePoE fork export and Path of Building (PoE 2), plus
@@ -12,6 +13,7 @@
 //! flags), so every probability here assumes **equal weights** among the eligible
 //! modifiers. Callers must present odds as estimates.
 
+pub mod advice;
 pub mod craft;
 pub mod data;
 pub mod import;

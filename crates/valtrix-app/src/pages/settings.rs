@@ -159,11 +159,10 @@ impl ValtrixApp {
         tracing::info!("cache cleared");
     }
 
-    /// Settings → Data → Clear history: price checks and Shop trades.
+    /// Settings → Data → Clear history: price checks.
     fn clear_history(&mut self) {
         lock(&self.shared).history.clear();
         self.dashboard.clear_checks();
-        self.shop.service().clear();
         tracing::info!("history cleared");
     }
 

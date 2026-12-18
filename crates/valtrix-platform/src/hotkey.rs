@@ -63,6 +63,7 @@ pub struct HotkeyService {
     manager: GlobalHotKeyManager,
     price_check: Option<HotKey>,
     expedition: Option<HotKey>,
+    craft: Option<HotKey>,
     escape: Option<HotKey>,
 }
 
@@ -73,6 +74,7 @@ impl HotkeyService {
             manager,
             price_check: None,
             expedition: None,
+            craft: None,
             escape: None,
         })
     }
@@ -113,6 +115,25 @@ impl HotkeyService {
         self.expedition.map(|h| h.id())
     }
 
+    /// Registers the crafting assistant hotkey; `None` gives the combination back.
+    pub fn set_craft(&mut self, spec: Option<&str>) -> Result<(), HotkeyError> {
+        let hotkey = spec.map(parse_hotkey).transpose()?;
+        if let Some(old) = self.craft.take() {
+            let _ = self.manager.unregister(old);
+        }
+        if let Some(hotkey) = hotkey {
+            self.manager
+                .register(hotkey)
+                .map_err(|e| HotkeyError::Register(e.to_string()))?;
+            self.craft = Some(hotkey);
+        }
+        Ok(())
+    }
+
+    pub fn craft_id(&self) -> Option<u32> {
+        self.craft.map(|h| h.id())
+    }
+
     /// Takes Esc while an overlay is open over the game, so that it closes the overlay and
     /// does not reach the game as well; `false` gives it back.
     pub fn set_escape(&mut self, on: bool) -> Result<(), HotkeyError> {
@@ -148,7 +169,12 @@ impl HotkeyService {
 
 impl Drop for HotkeyService {
     fn drop(&mut self) {
-        let all = [self.price_check.take(), self.expedition.take(), self.escape.take()];
+        let all = [
+            self.price_check.take(),
+            self.expedition.take(),
+            self.craft.take(),
+            self.escape.take(),
+        ];
         for h in all.into_iter().flatten() {
             let _ = self.manager.unregister(h);
         }

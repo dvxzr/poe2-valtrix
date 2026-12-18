@@ -47,7 +47,8 @@ impl GoalState {
     }
 }
 
-pub fn goal_card(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, st: &mut GoalState) {
+/// `repeat`: with the "Chaos until goal" switch (the simulator's).
+pub fn goal_card(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, st: &mut GoalState, repeat: bool) {
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
@@ -74,7 +75,7 @@ pub fn goal_card(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, st: &mut
         if let Some(i) = remove {
             st.goals.remove(i);
         }
-        if !st.goals.is_empty() {
+        if repeat && !st.goals.is_empty() {
             ui.add_space(4.0);
             toggle(ui, &mut st.repeat, s.goal_repeat).on_hover_text(fmt1(s.goal_repeat_tip_fmt, MAX_REPEAT));
             if let Some(r) = &st.last {

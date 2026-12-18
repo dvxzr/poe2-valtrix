@@ -9,7 +9,6 @@ members = [
     "crates/valtrix-build",
     "crates/valtrix-craft",
     "crates/valtrix-clientlog",
-    "crates/valtrix-shop",
     "crates/valtrix-activity",
     "crates/valtrix-update",
     "crates/valtrix-pobcalc",
@@ -20,7 +19,7 @@ members = [
 exclude = ["vendor/luajit-src"]
 
 [workspace.package]
-version = "0.2.9"
+version = "0.2.10"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -37,7 +36,6 @@ valtrix-economy = { path = "crates/valtrix-economy" }
 valtrix-build = { path = "crates/valtrix-build" }
 valtrix-craft = { path = "crates/valtrix-craft" }
 valtrix-clientlog = { path = "crates/valtrix-clientlog" }
-valtrix-shop = { path = "crates/valtrix-shop" }
 valtrix-activity = { path = "crates/valtrix-activity" }
 valtrix-update = { path = "crates/valtrix-update" }
 valtrix-pobcalc = { path = "crates/valtrix-pobcalc" }

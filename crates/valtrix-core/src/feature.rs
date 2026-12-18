@@ -17,8 +17,6 @@ pub enum FeatureId {
     Economy,
     BuildTracker,
     Crafting,
-    /// Trade history: what was bought and sold.
-    Shop,
     /// League mechanics, a section each. Expedition: prices of the rewards on screen, where to go.
     Mechanics,
 }
@@ -48,10 +46,6 @@ pub const FEATURES: &[FeatureInfo] = &[
     },
     FeatureInfo {
         id: FeatureId::Crafting,
-        status: FeatureStatus::Available,
-    },
-    FeatureInfo {
-        id: FeatureId::Shop,
         status: FeatureStatus::Available,
     },
     FeatureInfo {

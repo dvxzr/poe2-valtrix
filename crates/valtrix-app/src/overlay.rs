@@ -111,7 +111,10 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
         .map(|w| egui::Rect::from_min_max((w.min.to_vec2() * z).to_pos2(), (w.max.to_vec2() * z).to_pos2()))
         .unwrap_or_else(|| egui::Rect::from_min_size(egui::Pos2::ZERO, monitor))
         .shrink(8.0);
-    let accent = rarity_color(sh.session.item.as_ref().and_then(|i| i.rarity.as_ref()));
+    let accent = match &sh.craft_peek {
+        Some(item) => crate::pages::craft::assist::peek_color(item),
+        None => rarity_color(sh.session.item.as_ref().and_then(|i| i.rarity.as_ref())),
+    };
 
     // Fade + settle each time the overlay opens (eased, ~0.22 s).
     let open_t = (sh.overlay.shown_at.elapsed().as_secs_f32() / 0.22).min(1.0);
@@ -159,7 +162,16 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     ui.set_max_width(width - 34.0);
-                    actions.extend(card::show(ui, &mut sh, t));
+                    // The crafting assistant's item, or the price check.
+                    if let Some(item) = sh.craft_peek.clone() {
+                        let lang = sh.config.general.language;
+                        let s = crate::pages::craft::strings::ct(lang);
+                        if crate::pages::craft::assist::peek_card(ui, s, lang, &item) {
+                            actions.push(CardAction::Craft);
+                        }
+                    } else {
+                        actions.extend(card::show(ui, &mut sh, t));
+                    }
                 });
             // The window clips the scroll area, so measure the content, not the area.
             content_h = out.content_size.y;
@@ -255,6 +267,11 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
                 sh.overlay.fit_pending = false; // the user places it now
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
+            CardAction::Craft => {
+                // The hub picks the request up and comes to the front.
+                sh.craft_request = sh.last_text.clone();
+                close(&ctx, &mut sh);
+            }
         }
     }
 }
@@ -290,6 +307,7 @@ fn clicked_outside(ctx: &Context, sh: &mut Shared) -> bool {
 fn settled(sh: &Shared) -> bool {
     use valtrix_pricecheck::session::Phase;
     sh.overlay.error.is_some()
+        || sh.craft_peek.is_some()
         || match sh.session.phase {
             Phase::Ready | Phase::Failed(_) => true,
             Phase::Unsupported => !matches!(card::exchange::quote(sh), card::exchange::Quote::Loading),

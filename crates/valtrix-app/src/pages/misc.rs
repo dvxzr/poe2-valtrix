@@ -98,7 +98,6 @@ impl ValtrixApp {
         let (icon, name, desc) = match id {
             FeatureId::BuildTracker => (Icon::Shield, t.feat_build_tracker, t.feat_build_tracker_desc),
             FeatureId::Crafting => (Icon::Hammer, t.feat_crafting, t.feat_crafting_desc),
-            FeatureId::Shop => (Icon::Bag, t.feat_shop, t.feat_shop_desc),
             FeatureId::PriceCheck => (Icon::Coin, t.feat_price_check, ""),
             FeatureId::Economy => (Icon::Chart, t.feat_economy, ""),
             FeatureId::Mechanics => (Icon::Compass, "", ""),

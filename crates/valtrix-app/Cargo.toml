@@ -18,7 +18,6 @@ valtrix-economy.workspace = true
 valtrix-build.workspace = true
 valtrix-craft.workspace = true
 valtrix-clientlog.workspace = true
-valtrix-shop.workspace = true
 valtrix-activity.workspace = true
 valtrix-poe-data.workspace = true
 valtrix-pricecheck.workspace = true

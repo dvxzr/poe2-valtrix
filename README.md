@@ -5,7 +5,7 @@
 **A fast, modular desktop companion for Path of Exile 2**
 
 Price checks in one keystroke · live economy · build library and comparison ·
-crafting simulator · Expedition reward prices · trade history · play statistics
+crafting simulator · Expedition reward prices · play statistics
 
 **[Website](https://dvxzr.github.io/poe2-valtrix/)** · **[Download](https://github.com/dvxzr/poe2-valtrix/releases/latest)** · **[Changelog](CHANGELOG.md)**
 
@@ -75,7 +75,7 @@ The page Valtrix opens on gives you a calm overview:
   breakdown of where your time went;
 - your character's levels over time, recent areas and the current zone;
 - the Divine ↔ Exalted rate and the week's biggest movers;
-- recent price checks and the week's trades.
+- recent price checks.
 
 Play statistics come from the game's text log and are **opt-in**. The dashboard
 counts only the current league (since its start date). With the log off,
@@ -131,7 +131,8 @@ refreshed from that page. The comparison shows:
 
 <img src="docs/screenshots/crafting.png" alt="Crafting simulator" width="860">
 
-An offline crafting simulator and modifier database.
+An offline crafting simulator, an assistant for an item from the game and a modifier
+database.
 
 - Start from a clean base or paste an item from the game.
 - Apply orbs, greater and perfect orbs, essences and omens, with full history,
@@ -145,22 +146,21 @@ An offline crafting simulator and modifier database.
   repeat until one appears.
 - **For your build**: what the item at the current step changes on your saved build.
 
+**Assistant.** Paste an item from the game and pick the modifiers you want:
+
+- every modifier's tier and roll, and where the item level caps the tier;
+- what to do next: each way to a wanted modifier (orbs, essences, omens) with the chance
+  per use, the expected number of uses and cost, and the risk of losing another wanted
+  modifier, best first;
+- the whole craft played 300 times: how often it succeeds, the typical and the bad-run
+  cost, with an optional budget;
+- what can roll on the item now, by modifier group; a click adds one to the goal;
+- **over the game** (off by default): hover an item and press **Alt+C** for a compact
+  card with its tiers, the usable currency and what can roll. The price check overlay
+  has a hammer button that opens the same item in the assistant.
+
 > Mod weights are not public, so every chance shown assumes equal weights and is
 > labelled as an estimate.
-
-### Shop
-
-<img src="docs/screenshots/shop.png" alt="Shop: trade history" width="860">
-
-A trade history of what you sold and bought, with whom, for how much and when. It is
-read from the game's text log (opt-in):
-
-- trade-site whispers become entries;
-- a completed or cancelled trade window settles them;
-- merchant sales are recorded too.
-
-Totals are converted at today's poe.ninja rate. Every entry can be corrected or
-deleted, and **Start from scratch** clears the history.
 
 ### Mechanics
 
@@ -237,8 +237,9 @@ Self-update needs a folder you can write to, so keep Valtrix out of `Program Fil
 | Close the overlay | Click outside it, press **Esc** or press **Alt+E** again |
 | Prices of Expedition rewards | Turn them on in **Mechanics**, open the rewards panel and press **Alt+R**, or let them appear by themselves |
 | Pin the overlay | Use the pin button in its header |
+| Crafting assistant over the game | Turn it on in **Crafting → Assistant**, hover an item and press **Alt+C** |
 | Import a build | **Build → Add build**, or paste a code with **Ctrl+V** |
-| Enable play statistics and trade history | **Settings → Game log → Read the game log** |
+| Enable play statistics | **Settings → Game log → Read the game log** |
 | Change league, hotkey or overlay | **Price Checker → Settings** |
 | Clear cache or history | **Settings → Data** (game files and your build library are never touched) |
 
@@ -271,7 +272,6 @@ stays on your PC:
 | Settings | `%APPDATA%\Valtrix\config\config.toml` |
 | Build library | `build-library.json` |
 | Price-check history (last 2000) | `price-checks.tsv` |
-| Trade history and log position | `shop\history.json` |
 | Play statistics (daily totals, recent areas) | `cache\activity.json` |
 | poe.ninja data and icons | `cache\ninja`, `cache\ninja-icons` |
 | Valtrix's own log | `logs\` |
@@ -304,7 +304,6 @@ cargo test --workspace
 | `valtrix-craft` | Crafting data, eligibility, equal-weight odds, seeded simulation, item import |
 | `valtrix-clientlog` | Read-only `Client.txt` access: path detection, incremental tailing, line parsing |
 | `valtrix-activity` | Play statistics from the log: areas, levels, deaths, sessions |
-| `valtrix-shop` | Trade history: whisper parsing, trade matching, store |
 | `valtrix-update` | GitHub Releases check, download, verified self-update |
 
 </details>
@@ -320,7 +319,7 @@ VALTRIX_DEV_SHOT=shots VALTRIX_DEV_PAGE=dashboard cargo run -p valtrix-app
 
 Options:
 
-- `VALTRIX_DEV_PAGE=dashboard|economy|build|craft|shop|mechanics|settings|pc-settings|about|logs`
+- `VALTRIX_DEV_PAGE=dashboard|economy|build|craft|mechanics|settings|pc-settings|about|logs`
 - `VALTRIX_DEV_BUILD=pob|compare|view|pair|library|…`
 - `VALTRIX_DEV_TAB=…` (section or sub-tab)
 - `VALTRIX_DEV_THEME=valtrix|abyss|forge|venom|graphite|midnight|nord|exile`
@@ -361,12 +360,8 @@ before pushing: `python tools/pages_build.py --live https://dvxzr.github.io/poe2
 
 - **Valuation** is hand-tuned and not yet calibrated on recorded market data. Treat
   estimates as guidance.
-- **Shop**:
-  - instant buyouts ("Travel to Hideout") and merchant sales leave no item or price in
-    the log, so you can fill them in by hand;
-  - only English and Russian whisper formats are parsed.
 - **Log formats**: level-ups are read in all ten client languages, deaths and AFK in
-  English and Russian; deaths and trade lines of the other clients are unverified.
+  English and Russian; deaths of the other clients are unverified.
 - **Crafting** odds assume equal modifier weights. Desecration, socketing runes
   and soul cores, and some omens are not simulated yet.
 - **Build**:

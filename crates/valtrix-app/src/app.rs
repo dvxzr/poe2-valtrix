@@ -29,7 +29,6 @@ pub enum Page {
     Economy,
     Build,
     Craft,
-    Shop,
     Mechanics,
     Planned(FeatureId),
     Settings,
@@ -43,7 +42,15 @@ pub struct Toast {
     pub until: Instant,
 }
 
-type CaptureMsg = (Result<CaptureOutcome, CaptureError>, Option<(i32, i32)>);
+/// What a captured item is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CaptureFor {
+    PriceCheck,
+    /// The crafting assistant over the game.
+    Craft,
+}
+
+type CaptureMsg = (CaptureFor, Result<CaptureOutcome, CaptureError>, Option<(i32, i32)>);
 
 pub struct ValtrixApp {
     pub(crate) shared: SharedRef,
@@ -55,6 +62,8 @@ pub struct ValtrixApp {
     pub(crate) hotkeys: Option<HotkeyService>,
     /// What `sync_escape` asked for last (kept when Windows refused it, not to ask again).
     esc_wanted: bool,
+    /// The crafting assistant hotkey as it is registered now: on / off and the combination.
+    craft_hotkey: Option<(bool, String)>,
     pub(crate) hotkey_error: Option<String>,
     pub(crate) capturing_hotkey: bool,
     /// The league picker shows a free-text field.
@@ -67,7 +76,6 @@ pub struct ValtrixApp {
     pub(crate) economy: crate::pages::economy::EconomyPage,
     pub(crate) build: crate::pages::build::BuildPage,
     pub(crate) craft: crate::pages::craft::CraftPage,
-    pub(crate) shop: crate::pages::shop::ShopPage,
     pub(crate) dashboard: crate::pages::dashboard::DashboardPage,
     pub(crate) expedition: crate::pages::expedition::ExpeditionPage,
     /// Prices of the Expedition rewards over the game.
@@ -113,8 +121,6 @@ impl ValtrixApp {
         }
         // Crafting simulator (offline data; currency costs from the Economy prices).
         let craft = crate::pages::craft::CraftPage::new(&ctx, economy.service(), engine.clone(), build.service());
-        // Trade history from Client.txt (reading is opt-in; today's values from the Economy prices).
-        let shop = crate::pages::shop::ShopPage::new(&ctx, &paths, economy.service());
         // Start page: summaries of the other modules, play statistics from Client.txt (opt-in).
         let dashboard = crate::pages::dashboard::DashboardPage::new(&ctx, &paths, economy.service(), build.service());
         let expedition = crate::pages::expedition::ExpeditionPage::default();
@@ -215,6 +221,7 @@ impl ValtrixApp {
             cfg_changed_at: None,
             hotkeys,
             esc_wanted: false,
+            craft_hotkey: None,
             hotkey_error,
             capturing_hotkey: false,
             league_custom: false,
@@ -225,7 +232,6 @@ impl ValtrixApp {
             economy,
             build,
             craft,
-            shop,
             dashboard,
             expedition,
             runes,
@@ -259,7 +265,7 @@ impl ValtrixApp {
     }
 
     /// Hotkey pressed: capture the item on a worker thread (never block the UI).
-    fn on_price_check_hotkey(&mut self, ctx: &egui::Context) {
+    fn on_capture_hotkey(&mut self, ctx: &egui::Context, target: CaptureFor) {
         let now = Instant::now();
         // Double-press protection: ignore presses while a capture runs or within 250 ms.
         if self.capture_busy || self.last_press.is_some_and(|t| now - t < Duration::from_millis(250)) {
@@ -278,7 +284,7 @@ impl ValtrixApp {
         let spawned = std::thread::Builder::new().name("capture".into()).spawn(move || {
             let cursor = valtrix_platform::window::cursor_pos();
             let result = capture_item_text(keys, Duration::from_millis(600), restore);
-            let _ = tx.send((result, cursor));
+            let _ = tx.send((target, result, cursor));
             ctx.request_repaint();
         });
         if spawned.is_err() {
@@ -295,6 +301,8 @@ impl ValtrixApp {
         let mut sh = lock(&self.shared);
         sh.my_build = my_build;
         sh.last_text = Some(text.to_owned());
+        sh.craft_peek = None;
+        sh.craftable = valtrix_craft::import::import_text(text).is_ok();
         sh.overlay.error = None;
         sh.overlay.currency = None;
         sh.roll_multiplier = 1.0;
@@ -308,20 +316,32 @@ impl ValtrixApp {
                 });
             }
         }
-        // A new check replaces the card: unless pinned, the overlay re-opens (fade) next
-        // to the new item.
-        if !sh.overlay.open {
-            sh.overlay.staged = Some(0);
+        present(&mut sh, pos, work);
+        drop(sh);
+        ctx.request_repaint_of(overlay_id());
+        ctx.request_repaint();
+    }
+
+    /// Shows the crafting assistant's card for copied item text in the overlay.
+    pub(crate) fn peek_text(&mut self, ctx: &egui::Context, text: &str, cursor: Option<(i32, i32)>) {
+        let s = crate::pages::craft::strings::ct(self.cfg.general.language);
+        let (pos, work) = self.overlay_position(ctx, cursor);
+        let mut sh = lock(&self.shared);
+        sh.session.clear();
+        sh.last_text = Some(text.to_owned());
+        sh.overlay.currency = None;
+        sh.craftable = false;
+        match valtrix_craft::import::import_text(text) {
+            Ok(imp) => {
+                sh.overlay.error = None;
+                sh.craft_peek = Some(imp.item);
+            }
+            Err(e) => {
+                sh.craft_peek = None;
+                sh.overlay.error = Some(crate::pages::craft::import_error_text(s, &e));
+            }
         }
-        if !(sh.overlay.open && sh.overlay.pinned) {
-            sh.overlay.pos = pos;
-            sh.overlay.work = Some(work);
-            sh.overlay.fit_pending = true;
-            sh.overlay.shown_at = Instant::now();
-        } else if !sh.overlay.open {
-            sh.overlay.shown_at = Instant::now();
-        }
-        sh.overlay.open = true;
+        present(&mut sh, pos, work);
         drop(sh);
         ctx.request_repaint_of(overlay_id());
         ctx.request_repaint();
@@ -439,6 +459,31 @@ impl ValtrixApp {
         }
     }
 
+    /// Follows the crafting assistant's hotkey setting: registers the combination while
+    /// the feature is on and gives it back when it is off.
+    fn sync_craft_hotkey(&mut self) {
+        let want = (self.cfg.craft.assist_hotkey, self.cfg.hotkeys.craft_assist.clone());
+        if self.craft_hotkey.as_ref() == Some(&want) {
+            return;
+        }
+        let Some(svc) = self.hotkeys.as_mut() else {
+            return;
+        };
+        let spec = want.0.then_some(want.1.as_str());
+        if let Err(e) = svc.set_craft(spec) {
+            // Taken by another program or by another Valtrix hotkey: the feature goes off.
+            tracing::warn!("crafting assistant hotkey registration failed: {e}");
+            let _ = svc.set_craft(None);
+            self.cfg.craft.assist_hotkey = false;
+            self.craft_hotkey = Some((false, want.1));
+            self.mark_config_changed();
+            let msg = fmt1(self.t().toast_hotkey_failed_fmt, &e);
+            self.toast(msg, DANGER);
+            return;
+        }
+        self.craft_hotkey = Some(want);
+    }
+
     /// Turns the Expedition reward prices on or off, or changes their hotkey.
     pub(crate) fn apply_expedition_hotkey(&mut self, on: bool, spec: &str) {
         let Some(svc) = self.hotkeys.as_mut() else {
@@ -459,6 +504,23 @@ impl ValtrixApp {
             }
         }
     }
+}
+
+/// A new card replaces the old one: unless pinned, the overlay re-opens (fade) next to
+/// the new item.
+fn present(sh: &mut Shared, pos: egui::Pos2, work: egui::Rect) {
+    if !sh.overlay.open {
+        sh.overlay.staged = Some(0);
+    }
+    if !(sh.overlay.open && sh.overlay.pinned) {
+        sh.overlay.pos = pos;
+        sh.overlay.work = Some(work);
+        sh.overlay.fit_pending = true;
+        sh.overlay.shown_at = Instant::now();
+    } else if !sh.overlay.open {
+        sh.overlay.shown_at = Instant::now();
+    }
+    sh.overlay.open = true;
 }
 
 /// Versions up to 0.2.0 could save a bare modifier ("Ctrl+ControlLeft") as a crafting
@@ -545,11 +607,10 @@ impl eframe::App for ValtrixApp {
                     "settings" => Page::Settings,
                     "about" => Page::About,
                     "logs" => Page::Logs,
-                    "planned" => Page::Planned(FeatureId::Shop),
+                    "planned" => Page::Planned(FeatureId::Crafting),
                     "economy" => Page::Economy,
                     "build" => Page::Build,
                     "craft" => Page::Craft,
-                    "shop" => Page::Shop,
                     "dashboard" => Page::Dashboard,
                     "mechanics" => Page::Mechanics,
                     _ => Page::PriceCheck,
@@ -559,10 +620,6 @@ impl eframe::App for ValtrixApp {
                     // Offline: the bundled synthetic character (or `VALTRIX_DEV_BUILD=refused|notfound|empty`).
                     self.build
                         .dev_fixture(std::env::var("VALTRIX_DEV_BUILD").ok().as_deref());
-                }
-                if page == "shop" || page == "settings" {
-                    // Offline: a synthetic demo history (`VALTRIX_DEV_TAB=off|ask|import|notfound|empty|edit`).
-                    self.shop.dev_fixture(&mut self.cfg);
                 }
                 if page == "dashboard" {
                     // Offline: synthetic play statistics, fixture prices (`VALTRIX_DEV_LOG=off`).
@@ -613,13 +670,25 @@ impl eframe::App for ValtrixApp {
                 if let Some(path) = &runes {
                     self.runes.dev_fixture(ctx, path);
                 } else if let Some(&text) = self.demo_items.get(shot.item) {
-                    self.check_text(ctx, text, Some((140, 120)));
+                    // `VALTRIX_DEV_TAB=peek`: the crafting assistant's card instead of the price check.
+                    if std::env::var("VALTRIX_DEV_TAB").is_ok_and(|v| v == "peek") {
+                        self.peek_text(ctx, text, Some((140, 120)));
+                    } else {
+                        self.check_text(ctx, text, Some((140, 120)));
+                    }
                 }
             }
             self.devshot = Some(shot);
         }
         self.tray_and_close(ctx);
-        self.shop.sync(&self.cfg, self.page == Page::Shop);
+        self.sync_craft_hotkey();
+        // "Open in Valtrix" on the overlay: the item goes to the crafting assistant.
+        let request = lock(&self.shared).craft_request.take();
+        if let Some(text) = request {
+            self.craft.open_in_assistant(&text);
+            self.page = Page::Craft;
+            show_main_window(ctx);
+        }
         self.dashboard.tick(&self.cfg, &lock(&self.shared).history);
         match self.updates.tick(ctx, &self.cfg) {
             Some(crate::pages::updates::Event::Toast(text)) => self.toast(text, OK),
@@ -632,6 +701,7 @@ impl eframe::App for ValtrixApp {
         }
         let pc_id = self.hotkeys.as_ref().and_then(|h| h.price_check_id());
         let runes_id = self.hotkeys.as_ref().and_then(|h| h.expedition_id());
+        let craft_id = self.hotkeys.as_ref().and_then(|h| h.craft_id());
         let esc_id = self.hotkeys.as_ref().and_then(|h| h.escape_id());
         while let Ok(id) = self.hotkey_rx.try_recv() {
             if Some(id) == esc_id {
@@ -646,7 +716,10 @@ impl eframe::App for ValtrixApp {
             let recording = std::mem::take(&mut self.capturing_hotkey)
                 && ctx.input(|i| i.raw.viewports.get(&ViewportId::ROOT).and_then(|v| v.focused)) == Some(true);
             if Some(id) == pc_id && !recording && self.cfg.price_check.enabled {
-                self.on_price_check_hotkey(ctx);
+                self.on_capture_hotkey(ctx, CaptureFor::PriceCheck);
+            }
+            if Some(id) == craft_id && !self.craft.recording_hotkey() {
+                self.on_capture_hotkey(ctx, CaptureFor::Craft);
             }
             if Some(id) == runes_id && !self.expedition.recording() {
                 self.runes.press(ctx);
@@ -657,14 +730,17 @@ impl eframe::App for ValtrixApp {
             self.mark_config_changed();
         }
         self.runes.poll(ctx, &self.cfg);
-        while let Ok((result, cursor)) = self.capture_rx.try_recv() {
+        while let Ok((target, result, cursor)) = self.capture_rx.try_recv() {
             self.capture_busy = false;
             // The hotkey toggles: pressed again while the overlay is open, it closes the
             // overlay — on the same item, on empty space or on something that is not an
             // item. On a different item the card switches to that item.
             let (open, same_item) = {
                 let sh = lock(&self.shared);
-                let same = matches!((&result, sh.last_text.as_deref()), (Ok(o), Some(last)) if o.text == last);
+                // The same item in the other card (price check ↔ assistant) switches the card.
+                let same_card = sh.craft_peek.is_some() == (target == CaptureFor::Craft) || sh.overlay.error.is_some();
+                let same =
+                    same_card && matches!((&result, sh.last_text.as_deref()), (Ok(o), Some(last)) if o.text == last);
                 (sh.overlay.open, same)
             };
             let not_item = match &result {
@@ -676,6 +752,7 @@ impl eframe::App for ValtrixApp {
                 continue;
             }
             match result {
+                Ok(outcome) if target == CaptureFor::Craft => self.peek_text(ctx, &outcome.text, cursor),
                 Ok(outcome) => self.check_text(ctx, &outcome.text, cursor),
                 Err(e) => {
                     tracing::info!("capture failed: {e}");
@@ -689,6 +766,7 @@ impl eframe::App for ValtrixApp {
                     let (pos, work) = self.overlay_position(ctx, cursor);
                     let mut sh = lock(&self.shared);
                     sh.session.clear();
+                    sh.craft_peek = None;
                     sh.overlay.error = Some(msg);
                     sh.overlay.pos = pos;
                     sh.overlay.work = Some(work);
@@ -806,7 +884,6 @@ impl eframe::App for ValtrixApp {
                             let shell = Shell {
                                 hotkey: &self.cfg.hotkeys.price_check,
                                 hotkey_ok: self.hotkey_error.is_none() && self.hotkeys.is_some(),
-                                shop: self.shop.service(),
                             };
                             match self.dashboard.show(ui, &self.cfg, &shell) {
                                 Some(Action::Open(page)) => self.page = page,
@@ -830,14 +907,6 @@ impl eframe::App for ValtrixApp {
                         Page::Craft => {
                             if self.craft.show(ui, &mut self.cfg) {
                                 self.mark_config_changed();
-                            }
-                        }
-                        Page::Shop => {
-                            if self.shop.show(ui, &mut self.cfg) {
-                                self.mark_config_changed();
-                            }
-                            if self.shop.take_go_settings() {
-                                self.page = Page::Settings;
                             }
                         }
                         Page::Mechanics => self.page_mechanics(ui),
@@ -1076,7 +1145,6 @@ impl ValtrixApp {
                 FeatureId::Economy => t.feat_economy,
                 FeatureId::BuildTracker => t.feat_build_tracker,
                 FeatureId::Crafting => t.feat_crafting,
-                FeatureId::Shop => t.feat_shop,
                 FeatureId::Mechanics => crate::pages::expedition::strings::et(self.cfg.general.language).mechanics,
             };
             let page = match f.id {
@@ -1085,7 +1153,6 @@ impl ValtrixApp {
                 FeatureId::Economy => Page::Economy,
                 FeatureId::BuildTracker => Page::Build,
                 FeatureId::Crafting => Page::Craft,
-                FeatureId::Shop => Page::Shop,
                 FeatureId::Mechanics => Page::Mechanics,
                 #[allow(unreachable_patterns)]
                 other => Page::Planned(other),
@@ -1226,7 +1293,6 @@ fn feature_icon(id: FeatureId) -> Icon {
         FeatureId::Economy => Icon::Chart,
         FeatureId::BuildTracker => Icon::Shield,
         FeatureId::Crafting => Icon::Hammer,
-        FeatureId::Shop => Icon::Bag,
         FeatureId::Mechanics => Icon::Compass,
     }
 }

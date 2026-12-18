@@ -110,10 +110,6 @@ strings! {
     checks_today_fmt: "{} сегодня", "{} today";
 
     // Trades.
-    trades_title: "Сделки", "Trades";
-    trades_net: "Итог за 7 дней", "Net · 7 days";
-    trades_sold: "Продано", "Sold";
-    trades_bought: "Куплено", "Bought";
 
     // Build.
     build_title: "Билд", "Build";

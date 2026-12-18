@@ -82,7 +82,6 @@ $pages = @(
     @{ name = "build"; readme = "build"; vars = @{ VALTRIX_DEV_PAGE = "build" } },
     @{ name = "compare"; readme = "build-compare"; site = $false; vars = @{ VALTRIX_DEV_PAGE = "build"; VALTRIX_DEV_BUILD = "compare" } },
     @{ name = "craft"; readme = "crafting"; vars = @{ VALTRIX_DEV_PAGE = "craft" } },
-    @{ name = "shop"; readme = "shop"; vars = @{ VALTRIX_DEV_PAGE = "shop" } },
     @{ name = "mechanics"; readme = "mechanics"; vars = @{ VALTRIX_DEV_PAGE = "mechanics" } },
     @{ name = "nord"; readme = "theme-nord"; site = $false; vars = @{ VALTRIX_DEV_PAGE = "dashboard"; VALTRIX_DEV_THEME = "nord" } }
 )

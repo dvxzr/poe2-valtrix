@@ -1,7 +1,7 @@
 //! Read-only access to Path of Exile 2's text log, `Client.txt`.
 //!
 //! This crate is the one place in Valtrix that knows where the log lives and how to
-//! read it; feature crates (the Shop's trade history, a future dashboard) build their
+//! read it; feature crates (the dashboard's play statistics) build their
 //! own parsing on top of it:
 //!
 //! - [`detect`]: finds `…\Path of Exile 2\logs\Client.txt` (Steam libraries from

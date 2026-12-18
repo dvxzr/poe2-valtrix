@@ -310,6 +310,114 @@ strings! {
     goal_repeat_tip_fmt: "Клик по сфере хаоса повторяет её, пока не выпадет ещё один мод из цели (не больше {} раз). Все сферы считаются в расходах.", "A click on a Chaos Orb repeats it until one more wanted modifier appears (at most {} times). Every orb is counted in the cost.";
     goal_reached_fmt: "Выпал с {}-й сферы.", "Got it on orb {}.";
     goal_stopped_fmt: "{} сфер, мод из цели не выпал.", "{} orbs, no wanted modifier.";
+
+    // Assistant
+    tab_assist: "Ассистент",
+        "Assistant";
+    as_empty_title: "Вставьте предмет из игры",
+        "Paste an item from the game";
+    as_empty_text: "Наведите на предмет в игре, нажмите Ctrl+Alt+C и вставьте его здесь (Ctrl+V). Ассистент покажет тиры модов, что можно применить и как получить нужные моды.",
+        "Hover an item in game, press Ctrl+Alt+C and paste it here (Ctrl+V). The assistant shows the modifier tiers, what can be used and how to get the modifiers you want.";
+    as_paste: "Вставить предмет",
+        "Paste item";
+    as_to_sim: "В симулятор",
+        "To the simulator";
+    as_notes: "Заметки",
+        "Notes";
+    as_cap_fmt: "лучший тир на этом уровне предмета — T{}; следующий с уровня {}",
+        "the best tier at this item level is T{}; the next one needs level {}";
+    as_gap_desecrated: "Моды Бездны: осквернение не моделируется.",
+        "Desecrated modifiers: desecration is not modelled.";
+    as_gap_sockets: "Руны и гнёзда не моделируются.",
+        "Runes and sockets are not modelled.";
+    as_gap_unknown: "Есть нераспознанные моды: они занимают слот, шансы считаются без них.",
+        "Some modifiers were not recognised: they keep their slot and are left out of the odds.";
+    as_next_title: "Что делать дальше",
+        "What to do next";
+    as_next_no_item: "Сначала вставьте предмет.",
+        "Paste an item first.";
+    as_next_no_goals: "Выберите нужные моды: в «Цели» слева или кликом по моду справа. Ассистент покажет, чем их получить, с каким шансом и за сколько.",
+        "Pick the modifiers you want: in Goal on the left or by clicking one on the right. The assistant then shows how to get them, the chance and the cost.";
+    as_all_met: "Все нужные моды уже на предмете.",
+        "Every wanted modifier is on the item.";
+    as_best: "Лучший шаг",
+        "Best step";
+    as_for_fmt: "ради: {}",
+        "for: {}";
+    as_chance_tip: "Шанс за одно применение",
+        "Chance per use";
+    as_uses_fmt: "≈ {} шт. до мода",
+        "≈ {} uses to get it";
+    as_tries_fmt: "попыток подряд: до {}",
+        "up to {} tries in a row";
+    as_cost_fmt: "≈ {} ex",
+        "≈ {} ex";
+    as_unit_fmt: "{} ex за попытку",
+        "{} ex per try";
+    as_risk_fmt: "риск потерять мод из цели: {}",
+        "risk of losing a wanted modifier: {}";
+    as_approx: "приближённо",
+        "approximate";
+    as_more_fmt: "ещё способов: {}",
+        "{} more ways";
+    as_st_met: "уже на предмете",
+        "on the item";
+    as_st_worse_fmt: "на предмете T{} — нужен тир лучше: его придётся заменить",
+        "the item has T{} and a better tier is wanted: it has to be replaced";
+    as_st_full_prefix: "нет свободного префикса: сначала нужно освободить слот",
+        "no open prefix: a slot has to be freed first";
+    as_st_full_suffix: "нет свободного суффикса: сначала нужно освободить слот",
+        "no open suffix: a slot has to be freed first";
+    as_st_ilvl_fmt: "нужен уровень предмета {} — на этом предмете не выпадет",
+        "needs item level {}: it cannot roll on this item";
+    as_st_no_way: "сейчас нет способа",
+        "no way right now";
+    as_usable: "Можно применить сейчас",
+        "Usable now";
+    as_strategy_title: "Весь крафт",
+        "The whole craft";
+    as_strategy_hint: "Проигрывает крафт до всех целей много раз, каждый раз выбирая лучший шаг.",
+        "Plays the craft to every wanted modifier many times, always taking the best step.";
+    as_strategy_btn_fmt: "Проиграть {} раз",
+        "Play it {} times";
+    as_strategy_running: "Считаю…",
+        "Calculating…";
+    as_budget: "Бюджет, ex (0 — без лимита)",
+        "Budget, ex (0 = no limit)";
+    as_success_fmt: "Успех: {}",
+        "Success: {}";
+    as_uses_stat_fmt: "Применений: обычно {}, в плохом случае {}",
+        "Uses: typically {}, on a bad run {}";
+    as_cost_stat_fmt: "Цена: обычно {} ex, в плохом случае {} ex",
+        "Cost: typically {} ex, on a bad run {} ex";
+    as_stat_tip: "Обычно — медиана; плохой случай — хуже 90% попыток.",
+        "Typically: the median. A bad run: worse than 90% of runs.";
+    as_spent_avg: "В среднем уходит",
+        "An average run uses";
+    as_pool_title: "Что может выпасть",
+        "What can roll";
+    as_pool_via_fmt: "за одно применение: {}",
+        "per use of: {}";
+    as_pool_all: "Все",
+        "All";
+    as_pool_add_tip: "Клик — добавить в цель",
+        "Click to add to the goal";
+    as_pool_cap_fmt: "Здесь максимум T{}; тир лучше — с уровня предмета {}",
+        "T{} at most here; a better tier needs item level {}";
+    as_pool_none: "Сейчас ничего добавить нельзя",
+        "Nothing can be added right now";
+    as_prices_none: "Цен нет — способы упорядочены по числу применений.",
+        "No prices: the ways are ordered by the number of uses.";
+    as_hotkey_title: "Хоткей в игре",
+        "In-game hotkey";
+    as_hotkey_on: "Ассистент поверх игры",
+        "Assistant over the game";
+    as_hotkey_hint: "Наведите на предмет и нажмите сочетание: Valtrix один раз скопирует предмет (как прайс-чек) и покажет тиры, доступную валюту и что может выпасть. По умолчанию выключено.",
+        "Hover an item and press the keys: Valtrix copies the item once (as the price check does) and shows its tiers, the usable currency and what can roll. Off by default.";
+    peek_open: "Открыть в Valtrix",
+        "Open in Valtrix";
+    peek_craft_tip: "Открыть в крафт-ассистенте",
+        "Open in the crafting assistant";
 }
 
 /// Item class labels (RePoE class id → en, ru), in picker order.

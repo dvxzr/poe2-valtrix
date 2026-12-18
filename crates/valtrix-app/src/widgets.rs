@@ -316,7 +316,6 @@ pub enum Icon {
     Coin,
     Shield,
     Hammer,
-    Bag,
     Gear,
     Doc,
     Info,
@@ -392,18 +391,6 @@ pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
                 vec![pt(-0.05, -0.55), pt(0.35, -0.85), pt(0.85, -0.35), pt(0.55, 0.05)],
                 st,
             ));
-        }
-        Icon::Bag => {
-            // Shopping bag: body with a handle arc on top.
-            let body = vec![pt(-0.7, -0.3), pt(0.7, -0.3), pt(0.6, 0.85), pt(-0.6, 0.85)];
-            p.add(egui::Shape::closed_line(body, st));
-            let handle: Vec<_> = (0..=12)
-                .map(|i| {
-                    let a = std::f32::consts::PI * (1.0 + i as f32 / 12.0);
-                    pt(0.32 * a.cos(), -0.3 + 0.5 * a.sin())
-                })
-                .collect();
-            p.add(egui::Shape::line(handle, st));
         }
         Icon::Gear => {
             p.circle_stroke(c, s * 0.45, st);

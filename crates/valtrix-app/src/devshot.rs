@@ -7,7 +7,8 @@
 //! (Build page state; default `pob`: the synthetic PoB code; `last`: the build saved on this PC, for local review
 //! only; `compare` / `edit` / `nomine`: the demo build library comparing with a synthetic target; `view`: that
 //! target on its own page; `pair`: two saved builds compared; `library`: adding a build),
-//! `VALTRIX_DEV_TAB=skills|tree|steps|gear` (Build page: scroll to that section; Crafting page: `db|paste|empty`),
+//! `VALTRIX_DEV_TAB=skills|tree|steps|gear` (Build page: scroll to that section; Crafting page: `db|paste|empty|assist`,
+//! or `peek`: the crafting assistant's card in the overlay; `VALTRIX_DEV_RUN=1` with `assist`: the whole craft played),
 //! `VALTRIX_DEV_WEAPON_SET=2` (Build page: the paper doll on weapon set II), `VALTRIX_DEV_ZOOM=<k>`
 //! (passive tree zoom after fitting),
 //! `VALTRIX_DEV_OPEN=1` (expand every overlay section), `VALTRIX_DEV_LANG=ru|en`,

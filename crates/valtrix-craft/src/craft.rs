@@ -363,6 +363,46 @@ fn plan_essence(item: &CraftItem, e: usize, p: &mut Plan) -> Result<(), Blocked>
     Ok(())
 }
 
+/// What an action draws from, for exact odds (see [`crate::advice`]).
+pub(crate) struct Stages {
+    /// The item right before a new modifier is drawn: one per equally likely removal,
+    /// or the single staged item.
+    pub scenarios: Vec<CraftItem>,
+    pub draw: Draw,
+    pub adds: usize,
+    pub removes: usize,
+    pub guaranteed: Option<ModIdx>,
+    /// Alchemy omens fill one side first: the draw changes between additions.
+    pub side_fill: bool,
+    /// Every current modifier is dropped first (Alchemy).
+    pub clear: bool,
+}
+
+pub(crate) fn stages(item: &CraftItem, action: Action, omens: &[usize]) -> Result<Stages, Blocked> {
+    let p = plan(item, action, omens)?;
+    let scenarios = if p.removes == 1 {
+        p.remove_from
+            .iter()
+            .map(|&i| {
+                let mut it = p.staged.clone();
+                it.affixes.remove(i);
+                it
+            })
+            .collect()
+    } else {
+        vec![p.staged.clone()]
+    };
+    Ok(Stages {
+        scenarios,
+        draw: p.draw,
+        adds: p.adds,
+        removes: p.removes,
+        guaranteed: p.guaranteed,
+        side_fill: has(&p.effects, OmenEffect::MaxPrefixes) || has(&p.effects, OmenEffect::MaxSuffixes),
+        clear: p.clear,
+    })
+}
+
 /// Whether `action` can be used on `item` with these active omens.
 pub fn check(item: &CraftItem, action: Action, omens: &[usize]) -> Result<(), Blocked> {
     plan(item, action, omens).map(|_| ())
