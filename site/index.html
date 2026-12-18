@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
 <title>Valtrix — a desktop companion for Path of Exile 2</title>
-<meta name="description" content="Free, open-source Windows companion for Path of Exile 2: one-key price checks, economy, builds, crafting simulator and trade history. No game login.">
+<meta name="description" content="Free, open-source Windows companion for Path of Exile 2: one-key price checks, economy, builds, crafting simulator, Expedition reward prices and trade history. No game login.">
 <meta name="theme-color" content="#08070b">
 <meta name="color-scheme" content="dark">
 <link rel="canonical" href="https://dvxzr.github.io/poe2-valtrix/">
@@ -57,7 +57,7 @@
         <li class="chip"><i aria-hidden="true"></i>No game login</li>
       </ul>
       <h1>A desktop companion for <em>Path of Exile&nbsp;2</em></h1>
-      <p class="lead">Price-check an item with one key press, follow the economy, compare builds, simulate crafts and keep a trade history. <b>One window, and it never asks for your Path of Exile account.</b></p>
+      <p class="lead">Price-check an item with one key press, follow the economy, compare builds, simulate crafts, see what Expedition rewards are worth and keep a trade history. <b>One window, and it never asks for your Path of Exile account.</b></p>
       <div class="cta">
         <a class="btn btn--primary" href="https://github.com/dvxzr/poe2-valtrix/releases/latest" rel="noopener">
           <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 9 10 13.5 14.5 9M4 17h12"/></svg>
@@ -71,7 +71,7 @@
       <div class="shot hero-shot">
         <img src="assets/img/overlay.jpg" width="420" height="900" decoding="async" alt="The Valtrix price-check overlay for a rare bow: item stats, an estimate of 142 Exalted Orbs with medium confidence and a range from 117 to 150, then the search filters and modifiers.">
       </div>
-      <figcaption><span class="demo-tag">Demo data</span>The price-check overlay in Valtrix 0.2.2. The item and prices come from the app's built-in demo data, not from the live market.</figcaption>
+      <figcaption><span class="demo-tag">Demo data</span>The price-check overlay in Valtrix 0.2.3. The item and prices come from the app's built-in demo data, not from the live market.</figcaption>
     </figure>
   </div>
 </div>
@@ -80,8 +80,8 @@
   <div class="wrap">
     <div class="head">
       <p class="label">Features</p>
-      <h2 id="features-h">Six modules in one window</h2>
-      <p>Use the ones you need. All screenshots on this page are from Valtrix 0.2.2 and show the app's built-in demo data.</p>
+      <h2 id="features-h">Seven modules in one window</h2>
+      <p>Use the ones you need. All screenshots on this page are from Valtrix 0.2.3 and show the app's built-in demo data.</p>
     </div>
 
     <div class="card pc">
@@ -133,11 +133,12 @@
         <p>Import a Path of Building (PoE&nbsp;2) code, a pobb.in or pastebin link, a build from your local Path of Building folder, a passive tree link or an in-game <code>.build</code> file.</p>
         <ul class="ticks">
           <li>Equipment, character sheet, skills and the passive tree on one page.</li>
+          <li><b>Find similar:</b> click an item, choose the base, DPS or defences and mods, and open the trade search.</li>
           <li><b>Calculations by the embedded Path of Building engine:</b> defence, the best next passive points, what each support gives a skill, and boss or enemy conditions.</li>
           <li><b>Build library:</b> save the builds you want to reach and compare any two: overall match, prioritised next steps, gear slot by slot, skills gem by gem and the passives to take or refund.</li>
         </ul>
       </div>
-      <div class="shot"><a href="assets/img/build.jpg"><img src="assets/img/build.jpg" width="1120" height="688" loading="lazy" decoding="async" alt="Valtrix Build page: a build library with five saved builds, the active character imported from Path of Building, tabs for Character, Defence, Passives, Supports and Conditions, equipment and a character sheet."></a></div>
+      <div class="shot"><a href="assets/img/build.jpg"><img src="assets/img/build.jpg" width="1120" height="688" loading="lazy" decoding="async" alt="Valtrix Build page: a build library with saved builds, the active character imported from Path of Building, tabs for Character, Defence, Passives, Supports and Conditions, equipment and a character sheet."></a></div>
     </div>
 
     <div class="feature feature--flip">
@@ -147,6 +148,8 @@
         <ul class="ticks">
           <li>Start from a clean base or paste an item from the game.</li>
           <li>Orbs, essences and omens with full history, undo / redo and a seeded random generator.</li>
+          <li><b>DPS or defences at every step</b>, and what each modifier adds.</li>
+          <li><b>Set a goal:</b> the chance for the modifiers you want and the rough cost.</li>
           <li>A modifier database by item level and tier.</li>
           <li><b>Odds are estimates:</b> the game's modifier weights are not public, so every chance assumes equal weights and is labelled as an estimate.</li>
         </ul>
@@ -165,6 +168,20 @@
         </ul>
       </div>
       <div class="shot"><a href="assets/img/shop.jpg"><img src="assets/img/shop.jpg" width="1120" height="688" loading="lazy" decoding="async" alt="Valtrix Shop page with demo data: totals for sold, bought and net, and a list of sales and purchases with prices, times and a status such as Completed, Requested or Cancelled."></a></div>
+    </div>
+
+    <div class="feature feature--flip">
+      <div class="feature-text">
+        <h3 class="bar">Mechanics</h3>
+        <p>Help with league mechanics, a tab for each. The first one is Expedition.</p>
+        <ul class="ticks">
+          <li><b>Reward prices over the game:</b> open the runeshape rewards panel and press <kbd>Alt</kbd>&nbsp;+&nbsp;<kbd>R</kbd>. Every reward gets its price, and the most expensive one is outlined.</li>
+          <li><b>Nine game client languages</b>, detected automatically. Traditional Chinese also needs the Windows language pack.</li>
+          <li><b>Off by default.</b> One picture of the game window per key press, read on your PC and dropped at once.</li>
+          <li>Which islands are worth going to by their rumours, and short farming advice with its sources.</li>
+        </ul>
+      </div>
+      <div class="shot"><a href="assets/img/mechanics.jpg"><img src="assets/img/mechanics.jpg" width="1120" height="688" loading="lazy" decoding="async" alt="Valtrix Mechanics page, Expedition tab: the switch and hotkey of the reward prices, supported game languages, and farming advice."></a></div>
     </div>
 
     <ul class="extras">
@@ -193,7 +210,7 @@
         <ul class="marks">
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Reads game memory</b> or inspects network packets.</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Injects anything</b> into the game client.</li>
-          <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Automates input.</b> No macros, no chained actions.</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Automates input in the game.</b> No macros, no chained actions.</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Asks for a login.</b> No Path of Exile account, no <code>POESESSID</code>, no cookies.</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Writes to game files.</b> The one file it can read is opened read-only.</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Works around a refusal.</b> A request the trade site refuses is reported to you, not retried in a loop.</li>
@@ -209,6 +226,8 @@
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#45f0a6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg><b>Anonymous trade searches</b> on the official trade site, with a User-Agent that names Valtrix and its version.</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#45f0a6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg><b>Respects rate limits.</b> It keeps GGG's announced search limits with one request to spare, counts each window 2 seconds longer, and counts searches from elsewhere on your IP against the budget.</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#45f0a6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg><b>Reuses results.</b> The same search within 5 minutes comes from the cache.</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="#45f0a6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg><b>Looks at the game window only when you ask.</b> Expedition reward prices are off by default. When on, each press of their hotkey takes one ordinary Windows picture of the game window. It is read on your PC, never saved and never sent.</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="#45f0a6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg><b>Reads a build from your browser on “Refresh”.</b> For a build with a poe.ninja link, Valtrix opens the page, reads the Path of Building code shown on it and closes that tab. It looks only at the browser window in front, for up to two minutes.</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#45f0a6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.5"/></svg><b>Reads the game's text log only if you turn it on.</b> <code>Client.txt</code> is off by default and powers play statistics and trade history.</li>
         </ul>
       </div>
@@ -287,7 +306,7 @@
       <details open>
         <summary>Can using Valtrix get my account banned?</summary>
         <div class="answer">
-          <p>Only Grinding Gear Games can answer that, and this site will not promise an outcome. What it can tell you is how the app behaves: Valtrix does not read game memory, inject code, automate input or ask for your login, and it sends one copy key combination per hotkey press.</p>
+          <p>Only Grinding Gear Games can answer that, and this site will not promise an outcome. What it can tell you is how the app behaves: Valtrix does not read game memory, inject code, automate input in the game or ask for your login, and it sends one copy key combination per hotkey press.</p>
           <p>The full list is under <a href="#safety">Safety</a>, and GGG's rules are in its <a href="https://www.pathofexile.com/developer/docs#policy" rel="noopener">third-party tool policy</a>.</p>
         </div>
       </details>
@@ -314,6 +333,7 @@
         <summary>Which game languages work?</summary>
         <div class="answer">
           <p>The Price Checker reads items copied from all ten game client languages. The interface is available in English, Russian, Ukrainian, German, French, Spanish, Portuguese (Brazil) and Polish.</p>
+          <p>Expedition reward prices read nine client languages; Traditional Chinese also needs the Windows language pack.</p>
           <p>Play statistics read level-ups from the log in every client language; deaths are read in the English and Russian clients.</p>
         </div>
       </details>
@@ -359,7 +379,7 @@
       <div>
         <h2>Data and credits</h2>
         <p>Economy data: <a href="https://poe.ninja" rel="noopener">poe.ninja</a>.</p>
-        <p>Build calculations: <a href="https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2" rel="noopener">Path of Building Community (PoE&nbsp;2)</a>. Typeface: Inter (SIL Open Font License).</p>
+        <p>Build calculations: <a href="https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2" rel="noopener">Path of Building Community (PoE&nbsp;2)</a>. Expedition text models: <a href="https://github.com/Denzeriko/RuneHelper" rel="noopener">RuneHelper</a>. Typeface: Inter (SIL Open Font License).</p>
         <p><a href="https://github.com/dvxzr/poe2-valtrix#credits-and-third-party-data" rel="noopener">All credits and third-party data</a></p>
       </div>
     </div>

@@ -5,7 +5,7 @@
 **A fast, modular desktop companion for Path of Exile 2**
 
 Price checks in one keystroke · live economy · build library and comparison ·
-crafting simulator · trade history · play statistics
+crafting simulator · Expedition reward prices · trade history · play statistics
 
 **[Website](https://dvxzr.github.io/poe2-valtrix/)** · **[Download](https://github.com/dvxzr/poe2-valtrix/releases/latest)** · **[Changelog](CHANGELOG.md)**
 
@@ -20,7 +20,7 @@ crafting simulator · trade history · play statistics
 
 </div>
 
-> **Status: early access (0.1).** Everything below works, but valuation constants are
+> **Status: early access.** Everything below works, but valuation constants are
 > still hand-tuned and some log formats are only verified for the English client.
 > Screenshots show the built-in demo data.
 
@@ -84,7 +84,7 @@ the dashboard still shows everything else.
 
 <img src="docs/screenshots/economy.png" alt="Economy" width="860">
 
-Currency Exchange prices from poe.ninja for 17 categories: currency, fragments, runes,
+Currency Exchange prices from poe.ninja for 15 categories: currency, fragments, runes,
 omens, essences, soul cores and more. You get 7-day sparklines and volume, can filter
 by name, and can show values in divines, exalts, chaos or an adaptive unit. Data is
 cached and refreshed at most every 15 minutes.
@@ -97,8 +97,8 @@ Import a **Path of Building (PoE 2)** code, a pobb.in or pastebin link, a build 
 your local Path of Building folder, a passive tree link or an in-game `.build` file.
 Everything you would see on a character screen is on one page:
 
-- **Paper doll** with weapon sets I / II and real item art. Click any item to open a
-  trade search for it.
+- **Paper doll** with weapon sets I / II and real item art. Click any item to find
+  similar ones: pick the base, DPS or defences and mods, then open the trade search.
 - **Character sheet**: life, ES, mana, spirit, defences, maximum hit taken and
   resistances.
 - **Skills** with gem art, DPS, damage split and damage types, and the weapon set each
@@ -114,7 +114,8 @@ Everything you would see on a character screen is on one page:
 <img src="docs/screenshots/build-compare.png" alt="Build comparison" width="860">
 
 Save the builds you want to reach, with your own names and notes. Open a saved build
-on its own page, or compare any two builds:
+on its own page, or compare any two builds. A build saved with its poe.ninja link can be
+refreshed from that page. The comparison shows:
 
 - an overall match score;
 - a prioritised checklist of next steps (missing supports, keystones, resistances,
@@ -161,6 +162,8 @@ deleted, and **Start from scratch** clears the history.
 
 ### Mechanics
 
+<img src="docs/screenshots/mechanics.png" alt="Mechanics page: Expedition reward prices and farming advice" width="860">
+
 A tab per league mechanic. The first one is **Expedition**:
 
 - **Reward prices over the game.** Open the runeshape rewards panel and press **Alt+R**
@@ -191,7 +194,7 @@ Valtrix is designed to stay within Grinding Gear Games'
 | **Browser** | Refreshing a character from poe.ninja opens its page and reads the Path of Building code shown on it through Windows UI Automation (the interface screen readers use). It looks only at the browser window in front, for up to two minutes, and only at that page; nothing is clicked. If the browser does not allow it, copy the code there yourself. Then Valtrix closes that tab with one Ctrl+W, only if it is still the tab in front. |
 | **Game files** | Only the text log `Client.txt`, only when you turn it on (**Settings → Game log**, off by default). It is opened read-only with shared access, never written or locked. |
 | **Account** | No login, no `POESESSID`, no cookies. Nothing to steal, nothing to leak. |
-| **Trade site** | Anonymous searches with an identifiable User-Agent. Valtrix follows GGG's `X-Rate-Limit-*` headers with headroom and waits out a 429 instead of retrying in a loop. Identical searches are reused for 3 minutes, and refused requests are reported, never bypassed. |
+| **Trade site** | Anonymous searches with an identifiable User-Agent. Valtrix follows GGG's `X-Rate-Limit-*` headers with headroom and waits out a 429 instead of retrying in a loop. Identical searches are reused for 5 minutes, and refused requests are reported, never bypassed. |
 | **Other services** | poe.ninja's public economy API (cached for 15 minutes), pobb.in and pastebin only when you import a link, and GitHub Releases for update checks. Valtrix never calls poe.ninja's character or build endpoints. |
 
 ## Installation
@@ -310,7 +313,7 @@ VALTRIX_DEV_SHOT=shots VALTRIX_DEV_PAGE=dashboard cargo run -p valtrix-app
 
 Options:
 
-- `VALTRIX_DEV_PAGE=dashboard|economy|build|craft|shop|settings|pc-settings|about|logs`
+- `VALTRIX_DEV_PAGE=dashboard|economy|build|craft|shop|mechanics|settings|pc-settings|about|logs`
 - `VALTRIX_DEV_BUILD=pob|compare|view|pair|library|…`
 - `VALTRIX_DEV_TAB=…` (section or sub-tab)
 - `VALTRIX_DEV_THEME=valtrix|abyss|forge|venom|graphite|midnight|nord|exile`
