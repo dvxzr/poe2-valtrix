@@ -22,8 +22,6 @@ pub struct CategoryState {
     pub loading: bool,
     pub error: Option<String>,
     last_request: Option<Instant>,
-    /// The disk cache was already read for a cache-only request.
-    cache_read: bool,
 }
 
 impl CategoryState {
@@ -36,6 +34,14 @@ impl CategoryState {
     /// Manual refresh allowed (not loading, last request older than [`MIN_REFETCH`]).
     pub fn can_refresh(&self) -> bool {
         !self.loading && self.last_request.is_none_or(|t| t.elapsed() >= MIN_REFETCH)
+    }
+
+    /// How long until [`EconomyService::ensure`] would ask for new data again. A page that
+    /// stays open repaints itself then; after a failed request that is [`MIN_REFETCH`].
+    pub fn refetch_in(&self) -> Duration {
+        let left = |limit: Duration, age: Option<Duration>| age.map_or(Duration::ZERO, |a| limit.saturating_sub(a));
+        left(FRESH_FOR, self.fetched_at.and_then(|t| t.elapsed().ok()))
+            .max(left(MIN_REFETCH, self.last_request.map(|t| t.elapsed())))
     }
 }
 
@@ -55,8 +61,6 @@ enum Mode {
     Normal,
     /// Network now (manual refresh).
     Force,
-    /// Disk cache only, never the network.
-    CacheOnly,
 }
 type Waker = Arc<dyn Fn() + Send + Sync>;
 
@@ -119,18 +123,6 @@ impl EconomyService {
     /// Loads the category if there is no fresh data (disk cache first, then network).
     pub fn ensure(&self, league: &str, cat: Category) {
         self.request(league, cat, false);
-    }
-
-    /// Shows whatever is in the disk cache (any age) without touching the network.
-    /// For passive views such as the dashboard; the Economy page uses [`Self::ensure`].
-    pub fn ensure_cached(&self, league: &str, cat: Category) {
-        let key = (league.to_owned(), cat);
-        let mut inner = lock(&self.inner);
-        let st = inner.categories.entry(key.clone()).or_default();
-        if st.data.is_none() && !st.loading && !st.cache_read {
-            st.cache_read = true;
-            let _ = self.data_tx.send((key, Mode::CacheOnly));
-        }
     }
 
     /// Re-downloads now, if [`CategoryState::can_refresh`].
@@ -208,9 +200,6 @@ fn data_worker(rx: Receiver<(Key, Mode)>, inner: &Mutex<Inner>, agent: &ureq::Ag
             waker();
         }
         if fresh_on_disk && !force {
-            continue;
-        }
-        if mode == Mode::CacheOnly {
             continue;
         }
 
@@ -308,5 +297,31 @@ fn icon_worker(rx: Receiver<String>, inner: &Mutex<Inner>, agent: &ureq::Agent, 
         };
         lock(inner).icons_ready.insert(url, icon);
         waker();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refetch_waits_for_the_data_to_age_or_for_the_retry_limit() {
+        let near = |a: Duration, b: Duration| a <= b && b - a < Duration::from_secs(5);
+        assert_eq!(CategoryState::default().refetch_in(), Duration::ZERO);
+
+        let fresh = CategoryState {
+            fetched_at: Some(SystemTime::now()),
+            last_request: Some(Instant::now()),
+            ..Default::default()
+        };
+        assert!(near(fresh.refetch_in(), FRESH_FOR));
+
+        // Old data, the request just failed: not before the retry limit.
+        let failed = CategoryState {
+            fetched_at: Some(SystemTime::now() - FRESH_FOR * 2),
+            last_request: Some(Instant::now()),
+            ..Default::default()
+        };
+        assert!(near(failed.refetch_in(), MIN_REFETCH));
     }
 }

@@ -1,10 +1,11 @@
 //! Economy module: poe.ninja-style price table for exchange categories.
 //!
-//! Data is fetched only while this page is open (see `valtrix-economy`), cached on
-//! disk, and never sent anywhere.
+//! While this page is open the shown category is fetched again every 15 minutes (see
+//! `valtrix-economy`); data is cached on disk and never sent anywhere.
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use egui::{Align2, ColorImage, CornerRadius, FontId, Rect, RichText, Sense, Stroke, TextureHandle, Ui, pos2, vec2};
 use valtrix_core::config::AppConfig;
@@ -36,6 +37,14 @@ enum SortBy {
     Value,
     Change,
     Volume,
+}
+
+/// Wakes a page that stays open when its prices are due again, without any mouse movement:
+/// the frame drawn then calls [`EconomyService::ensure`].
+pub fn repaint_for_refetch(ui: &Ui, st: &CategoryState) {
+    if !st.loading {
+        ui.ctx().request_repaint_after(st.refetch_in() + Duration::from_secs(1));
+    }
 }
 
 pub struct EconomyPage {
@@ -76,6 +85,7 @@ impl EconomyPage {
         let league = resolve_league(&cfg.price_check.league).to_owned();
         self.svc.ensure(&league, self.cat);
         let st = self.svc.state(&league, self.cat);
+        repaint_for_refetch(ui, &st);
 
         self.header(ui, t, &league, &st);
         ui.add_space(14.0);

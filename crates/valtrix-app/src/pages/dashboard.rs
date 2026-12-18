@@ -4,12 +4,12 @@
 //! - From `Client.txt` (opt-in, read-only, via `valtrix-activity` on top of the shared
 //!   `valtrix-clientlog` layer): play time per day by kind of area, the time split,
 //!   maps, deaths, level-ups and the current / recent areas.
-//! - From Valtrix itself: poe.ninja currency data already cached by the Economy
+//! - From Valtrix itself: poe.ninja currency data from the Economy
 //!   service (the Divine ↔ Exalted rate and the week's biggest moves), recent price
 //!   checks (kept in a small local file), and the imported build.
 //!
-//! No network requests: the Market card reads only the Economy service's disk cache
-//! (filled when the Economy page is opened), whatever its age.
+//! The only network request is the Market card's: the Currency category, through the
+//! Economy service, again every 15 minutes while the page is open.
 
 mod charts;
 mod checks;
@@ -191,9 +191,9 @@ impl DashboardPage {
         let (overview, econ_loading) = match &self.demo {
             Some(demo) => (demo.overview.clone(), false),
             None => {
-                // Cache only: the dashboard never triggers a poe.ninja request itself.
-                self.econ.ensure_cached(&league, Category::Currency);
+                self.econ.ensure(&league, Category::Currency);
                 let st = self.econ.state(&league, Category::Currency);
+                super::economy::repaint_for_refetch(ui, &st);
                 (st.data, st.loading)
             }
         };

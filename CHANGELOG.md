@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Economy** and **Dashboard**: prices refresh by themselves every 15 minutes while the page
+  is open. The dashboard's market card used to show the rate saved by the last visit to Economy.
+
 ## [0.2.8]
 
 ### Added
