@@ -155,7 +155,7 @@ impl Art {
         let tex = ctx.load_texture(
             format!("ninja:{url}"),
             ColorImage::from_rgba_unmultiplied(img.size, &img.rgba),
-            egui::TextureOptions::LINEAR,
+            crate::icons::PICTURE,
         );
         let id = tex.id();
         self.ninja.insert(url.to_owned(), tex);

@@ -135,7 +135,8 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, compact: bool
         .min(width * 0.26);
     let cols = Cols::new(width, right_w, compact);
     header(ui, t, &cols, width);
-    let band = r.estimate.map(|e| (e.low_ex, e.high_ex));
+    let estimate = r.estimate.filter(|_| sh.config.price_check.show_estimate);
+    let band = estimate.map(|e| (e.low_ex, e.high_ex));
     for (i, s) in rows.iter().take(MAX_ROWS).enumerate() {
         ui.push_id(i, |ui| row(ui, sh, t, r, s, unit, &cols, band));
     }

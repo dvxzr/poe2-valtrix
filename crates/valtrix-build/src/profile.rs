@@ -166,6 +166,17 @@ pub fn parse_link(input: &str) -> Option<ParsedLink> {
     }
 }
 
+/// A poe.ninja character page as pasted: its address (same path, no query) and the
+/// character's name. `None` for anything else, also for a page without a character.
+pub fn character_page(input: &str) -> Option<(String, String)> {
+    let s = input.trim();
+    let character = parse_link(s)?.character?;
+    let path = &s[s.find("poe.ninja/")? + "poe.ninja/".len()..];
+    let path = path.split(['?', '#']).next()?;
+    let odd = |c: char| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '<' | '>');
+    (!path.contains(odd)).then(|| (format!("{NINJA}/{path}"), character))
+}
+
 /// Minimal percent-decoding for URL path segments (UTF-8 aware).
 fn decode(s: &str) -> String {
     let b = s.as_bytes();
@@ -268,5 +279,18 @@ mod tests {
 
         assert_eq!(parse_link("https://poe.ninja/poe2/economy"), None);
         assert_eq!(parse_link("Exile#0001"), None);
+    }
+
+    #[test]
+    fn character_pages() {
+        let (url, name) = character_page("poe.ninja/poe2/builds/wraeclast/character/Some-1234/My%C3%A9?i=2#x").unwrap();
+        assert_eq!(
+            url,
+            "https://poe.ninja/poe2/builds/wraeclast/character/Some-1234/My%C3%A9"
+        );
+        assert_eq!(name, "Myé");
+        assert!(character_page("https://poe.ninja/poe2/profile/Some-1234").is_none());
+        assert!(character_page("https://poe.ninja/poe2/builds").is_none());
+        assert!(character_page("pobb.in/abc").is_none());
     }
 }

@@ -169,7 +169,8 @@ strings! {
     // Items
     weapon_set: "Комплект оружия", "Weapon set";
     slot_empty: "Пустой слот", "Empty slot";
-    trade_hint: "Нажмите, чтобы найти на трейде", "Click to search on trade";
+    trade_hint: "Нажмите, чтобы найти похожий",
+        "Click to find a similar one";
     trade_league_fmt: "Официальный трейд, лига {}", "Official trade site, {} league";
     weapon_set_only_fmt: "Только комплект {}", "Weapon set {} only";
     flasks_charms: "Флаконы и обереги", "Flasks & charms";
@@ -261,8 +262,8 @@ strings! {
     add_build: "Добавить билд", "Add build";
     add_build_hint: "Код PoB, pobb.in или pastebin", "PoB code, pobb.in or pastebin";
     add_title: "Добавить билд в библиотеку", "Add a build to the library";
-    add_code_hint: "Вставьте код Path of Building или ссылку pobb.in / pastebin (Ctrl+V)",
-        "Paste a Path of Building code or a pobb.in / pastebin link (Ctrl+V)";
+    add_code_hint: "Код Path of Building, ссылка poe.ninja, pobb.in или pastebin (Ctrl+V)",
+        "Path of Building code, or a poe.ninja, pobb.in or pastebin link (Ctrl+V)";
     name_label: "Название", "Name";
     note_label: "Заметка", "Note";
     note_hint: "Необязательно: откуда билд, на что смотреть", "Optional: where it's from, what to watch";
@@ -284,7 +285,6 @@ strings! {
     undo: "Вернуть", "Undo";
     edit_tip: "Переименовать, заметка, действия", "Rename, note, actions";
     delete_tip: "Удалить из библиотеки", "Remove from the library";
-    compare_tip: "Сравнить с моим билдом", "Compare with my build";
     lib_empty: "Здесь появятся сохранённые билды. Добавьте код билда, к которому хотите прийти.",
         "Saved builds appear here. Add the code of a build you want to work toward.";
     parse_failed_fmt: "Билд не читается: {}", "Can't read this build: {}";
@@ -400,7 +400,8 @@ strings! {
     refresh_running: "Обновляю…", "Refreshing…";
     refresh_tip_fmt: "Загрузить билд заново по ссылке {}. Название, заметка и отмеченные шаги сохранятся.", "Download the build again from {}. The name, note and ticked steps stay.";
     refresh_last_fmt: "Обновлён: {}", "Last refreshed: {}";
-    refresh_no_link_tip: "Билд добавлен кодом, без ссылки — обновить нечего. Чтобы обновлять, добавь его ссылкой pobb.in или pastebin.", "This build was added as a code, without a link, so there is nothing to refresh from. Add it as a pobb.in or pastebin link to refresh it.";
+    refresh_no_link_tip: "В коде билда нет имени персонажа и ссылки. Нажмите и вставьте ссылку на страницу poe.ninja, pobb.in или pastebin — после этого обновление заработает.",
+        "A build code holds no character name or link. Click and paste the build's poe.ninja page, pobb.in or pastebin link to make Refresh work.";
     refresh_done: "Обновлено", "Refreshed";
     refresh_failed: "Не удалось обновить", "Refresh failed";
     tab_character: "Персонаж", "Character";
@@ -484,6 +485,8 @@ strings! {
     cond_main_dps: "Урон главного умения", "Main skill damage";
     cond_running: "Пересчитываю…", "Recalculating…";
     cond_common: "Основные условия", "Main conditions";
+    cond_you: "Персонаж", "Character";
+    cond_enemy: "Враг", "Enemy";
     cond_none: "Path of Building не показывает основных условий для этого билда.", "Path of Building shows none of the main conditions for this build.";
     cond_others: "Остальные условия Path of Building", "Other Path of Building conditions";
     cond_others_hint: "Названия как в Path of Building (на английском). Показаны только условия, важные для этого билда.", "Labels as in Path of Building. Only the conditions that matter for this build are listed.";
@@ -529,6 +532,34 @@ strings! {
     steps_pair_tip: "Отметьте шаг, когда сделаете его. Отметки сохраняются для этой пары билдов.",
         "Tick a step off once it's done. Ticks are kept for this pair of builds.";
     saved_kicker: "Билд из библиотеки", "Saved build";
+
+    // Find similar, refresh links
+    sim_title: "Найти похожий",
+        "Find similar";
+    sim_by: "Искать среди",
+        "Search by";
+    sim_props: "Показатели",
+        "Properties";
+    sim_min: "Не ниже",
+        "At least";
+    sim_min_tip: "Минимумы всех строк: доля от значений этого предмета.",
+        "Minimums of every row, as a share of this item's values.";
+    sim_search: "Искать на трейде",
+        "Search on trade";
+    sim_no_stat: "Трейд не умеет искать по этой строке.",
+        "The trade site can't search by this line.";
+    link_label: "Ссылка для обновления",
+        "Link to refresh from";
+    link_hint: "Страница персонажа на poe.ninja, pobb.in или pastebin",
+        "Character page on poe.ninja, pobb.in or pastebin";
+    link_bad: "Нужна ссылка на страницу персонажа poe.ninja, pobb.in или pastebin.",
+        "That's not a poe.ninja character page, pobb.in or pastebin link.";
+    refresh_page_tip_fmt: "Откроет страницу {} на poe.ninja, возьмёт оттуда код и закроет вкладку. Название, заметка и отмеченные шаги сохранятся.",
+        "Opens the poe.ninja page of {}, takes the code from it and closes the tab. The name, note and ticked steps stay.";
+    add_page_open: "Открыть страницу",
+        "Open the page";
+    add_page_fmt: "{} на poe.ninja: Valtrix возьмёт код со страницы и запомнит ссылку.",
+        "{} on poe.ninja: Valtrix takes the code from the page and keeps the link.";
 }
 
 #[cfg(test)]

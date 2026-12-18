@@ -282,6 +282,34 @@ strings! {
     r_str: "Сил", "Str";
     r_dex: "Лов", "Dex";
     r_int: "Инт", "Int";
+
+    // Numbers, outcomes and the goal
+    st_quality: "Качество", "Quality";
+    st_quality_tip: "Качество предмета. Влияет на физический урон и защиту; действует на всю историю.", "Quality of the item. It raises physical damage and defences and applies to the whole history.";
+    st_delta_tip: "Цвет и знак: изменение против прошлого шага.", "Green and red: the change since the previous step.";
+    st_defence: "Защита", "Defence";
+    mod_gives_fmt: "Даёт предмету: {}", "Gives the item: {}";
+    mod_build_fmt: "В вашем билде этот мод: DPS {}, EHP {}", "On your build this modifier: DPS {}, EHP {}";
+    mod_build_wait: "Считаю для вашего билда…", "Calculating for your build…";
+    out_title: "Что получится", "Likely result";
+    out_better_fmt: "Шанс улучшить: {}", "Chance to improve: {}";
+    out_avg: "в среднем", "on average";
+    out_best: "Сильнее всего поднимут", "Would raise it most";
+    out_goal_fmt: "Мод из цели: {}", "A wanted modifier: {}";
+    out_goal_uses_fmt: "≈ {} шт.", "≈ {} uses";
+    out_goal_none: "Мод из цели отсюда почти не выпадает (меньше 0.1%).", "A wanted modifier hardly ever comes from this (under 0.1%).";
+    out_goal_lose_fmt: "Риск потерять мод из цели: {}", "Risk of losing a wanted modifier: {}";
+    out_repeat: "Клик: повторять до мода из цели", "Click: repeat until a wanted modifier";
+    goal_title: "Цель", "Goal";
+    goal_hint: "Выберите моды, которые хотите получить: у валюты появится шанс на них и примерная цена.", "Pick the modifiers you want: every currency then shows its chance for them and the rough cost.";
+    goal_search: "Найти мод…", "Find a modifier…";
+    goal_tier_fmt: "T{} и лучше", "T{} or better";
+    goal_remove: "Убрать из цели", "Remove from the goal";
+    goal_add_tip_fmt: "{}\nT1: {}", "{}\nT1: {}";
+    goal_repeat: "Хаос до цели", "Chaos until goal";
+    goal_repeat_tip_fmt: "Клик по сфере хаоса повторяет её, пока не выпадет ещё один мод из цели (не больше {} раз). Все сферы считаются в расходах.", "A click on a Chaos Orb repeats it until one more wanted modifier appears (at most {} times). Every orb is counted in the cost.";
+    goal_reached_fmt: "Выпал с {}-й сферы.", "Got it on orb {}.";
+    goal_stopped_fmt: "{} сфер, мод из цели не выпал.", "{} orbs, no wanted modifier.";
 }
 
 /// Item class labels (RePoE class id → en, ru), in picker order.

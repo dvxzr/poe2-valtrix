@@ -14,23 +14,23 @@ use crate::icons::Icons;
 
 /// Inventory slots: id, x, y, width, height (grid units).
 const DOLL: [(&str, f32, f32, f32, f32); 10] = [
-    ("Weapon", 0.0, 0.0, 2.0, 4.0),
+    ("Weapon", 0.0, 0.0, 2.0, 4.15),
     ("Helm", 3.5, 0.0, 2.0, 2.0),
-    ("Amulet", 5.85, 1.0, 1.0, 1.0),
-    ("Offhand", 7.0, 0.0, 2.0, 4.0),
-    ("Ring", 2.15, 2.6, 1.0, 1.0),
-    ("BodyArmour", 3.5, 2.3, 2.0, 3.0),
-    ("Ring2", 5.85, 2.6, 1.0, 1.0),
-    ("Gloves", 0.0, 4.4, 2.0, 2.0),
-    ("Boots", 7.0, 4.4, 2.0, 2.0),
-    ("Belt", 3.5, 5.6, 2.0, 1.0),
+    ("Amulet", 5.65, 0.95, 1.2, 1.2),
+    ("Offhand", 7.0, 0.0, 2.0, 4.15),
+    ("Ring", 2.15, 2.55, 1.2, 1.2),
+    ("BodyArmour", 3.5, 2.15, 2.0, 3.0),
+    ("Ring2", 5.65, 2.55, 1.2, 1.2),
+    ("Gloves", 0.0, 4.3, 2.0, 2.2),
+    ("Boots", 7.0, 4.3, 2.0, 2.2),
+    ("Belt", 3.5, 5.3, 2.0, 1.2),
 ];
 const GRID_W: f32 = 9.0;
-const GRID_H: f32 = 6.6;
+const GRID_H: f32 = 6.5;
 /// Weapon set tabs (I / II) above the weapon (grid units), as in the game.
-const TABS_H: f32 = 0.6;
-/// Caption under a one-cell slot (grid units).
-const CAPTION: f32 = 0.42;
+const TABS_H: f32 = 0.55;
+/// Side of a one-cell slot: rings, charms, jewels (grid units).
+const CELL: f32 = 1.2;
 
 /// `trade`: items open their trade search when clicked (`None` = not clickable).
 #[allow(clippy::too_many_arguments)]
@@ -63,7 +63,7 @@ pub(super) fn doll_card(
         ui.add_space(10.0);
 
         let avail = ui.available_width();
-        let u = (avail / GRID_W).min(50.0).floor();
+        let u = (avail / GRID_W).min(60.0).floor();
         let (area, _) = ui.allocate_exact_size(vec2(avail, (GRID_H + TABS_H) * u), Sense::hover());
         let origin = pos2(area.center().x - GRID_W * u / 2.0, area.top() + TABS_H * u);
         // Weapon set tabs over the weapon, like the game's I / II.
@@ -102,18 +102,19 @@ pub(super) fn doll_card(
         ui.add_space(u * 0.35);
         row_caption(ui, s.flasks_charms);
         let cells = flask_n as f32 + charms.len() as f32 + if charms.is_empty() { 0.0 } else { 0.5 };
-        let step = u * 1.15;
-        let (area, _) = ui.allocate_exact_size(vec2(avail, 2.0 * u + CAPTION * u), Sense::hover());
-        let mut x = area.center().x - (cells * step - (step - u)) / 2.0;
+        let cell = u * CELL;
+        let step = cell + 6.0;
+        let (area, _) = ui.allocate_exact_size(vec2(avail, 2.0 * cell), Sense::hover());
+        let mut x = area.center().x - (cells * step - 6.0) / 2.0;
         for i in 0..flask_n {
-            let rect = Rect::from_min_size(pos2(x, area.top()), vec2(u, 2.0 * u));
+            let rect = Rect::from_min_size(pos2(x, area.top()), vec2(cell, 2.0 * cell));
             slot(ui, rect, "Flask", flasks.get(i).copied(), ("flask", i));
             x += step;
         }
         x += step * 0.5;
         for (i, item) in charms.iter().enumerate() {
             // Charms sit on the flasks' baseline.
-            let rect = Rect::from_min_size(pos2(x, area.top() + u), vec2(u, u));
+            let rect = Rect::from_min_size(pos2(x, area.top() + cell), vec2(cell, cell));
             slot(ui, rect, "Charm", Some(item), ("charm", i));
             x += step;
         }
@@ -126,7 +127,7 @@ pub(super) fn doll_card(
             .chain(ch.jewels.iter())
             .collect();
         if !extra.is_empty() {
-            ui.add_space(u * 0.15);
+            ui.add_space(u * 0.2);
             row_caption(
                 ui,
                 if ch.jewels.is_empty() {
@@ -135,13 +136,13 @@ pub(super) fn doll_card(
                     t.build_jewels
                 },
             );
-            let per_row = ((avail + step - u) / step).floor().max(1.0) as usize;
+            let per_row = ((avail + 6.0) / step).floor().max(1.0) as usize;
             for (r, chunk) in extra.chunks(per_row).enumerate() {
-                let (area, _) = ui.allocate_exact_size(vec2(avail, u + CAPTION * u), Sense::hover());
-                let w = chunk.len() as f32 * step - (step - u);
+                let (area, _) = ui.allocate_exact_size(vec2(avail, cell), Sense::hover());
+                let w = chunk.len() as f32 * step - 6.0;
                 let mut x = area.center().x - w / 2.0;
                 for (i, item) in chunk.iter().enumerate() {
-                    let rect = Rect::from_min_size(pos2(x, area.top()), vec2(u, u));
+                    let rect = Rect::from_min_size(pos2(x, area.top()), vec2(cell, cell));
                     slot(ui, rect, &item.slot, Some(item), ("extra", r * per_row + i));
                     x += step;
                 }
@@ -187,7 +188,8 @@ fn set_tab(ui: &mut Ui, rect: Rect, set: u8, on: bool, filled: bool) -> egui::Re
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// One inventory slot. Wide slots carry the name inside, one-cell slots under them.
+/// One inventory slot. Two-cell-wide slots carry the name inside; one-cell slots show
+/// only the picture (the name would not fit; it is in the tooltip).
 #[allow(clippy::too_many_arguments)]
 fn slot_view(
     ui: &mut Ui,
@@ -235,11 +237,12 @@ fn slot_view(
             Stroke::new(1.0, stroke),
             StrokeKind::Inside,
         );
-        // Two-cell-wide slots carry the name inside, one-cell slots under them.
-        let wide = rect.width() >= 60.0;
+        let wide = DOLL
+            .iter()
+            .any(|(id, .., w, _)| *w >= 2.0 && kind.trim_end_matches('2') == *id);
         let name_h = if wide && item.is_some() { 18.0 } else { 0.0 };
         let art = Rect::from_min_max(rect.min, pos2(rect.max.x, rect.max.y - name_h))
-            .shrink(rect.width().min(rect.height()) * 0.12);
+            .shrink(rect.width().min(rect.height()) * 0.06);
         let tex = item.and_then(|i| icons.first(ui.ctx(), &gear::item_keys(i)));
         match (item, tex) {
             (Some(_), Some(tex)) => {
@@ -254,19 +257,12 @@ fn slot_view(
             (Some(_), None) => silhouette(p, art, kind, color.gamma_multiply(0.9), true),
             (None, _) => silhouette(p, art, kind, skin().text_faint.gamma_multiply(0.35), false),
         }
-        if let Some(item) = item {
-            let font = semibold(if wide { 11.0 } else { 10.0 });
+        if let Some(item) = item.filter(|_| wide) {
+            let font = semibold(11.0);
             let title = crate::game_text::item_line(item.title());
-            if wide {
-                let g = truncated(ui, &title, font, color, rect.width() - 12.0);
-                let pos = pos2(rect.center().x - g.size().x / 2.0, rect.bottom() - 6.0 - g.size().y);
-                ui.painter().galley(pos, g, color);
-            } else {
-                let w = rect.width() + 6.0;
-                let g = truncated(ui, &title, font, color, w);
-                let pos = pos2(rect.center().x - g.size().x / 2.0, rect.bottom() + 3.0);
-                ui.painter().galley(pos, g, color);
-            }
+            let g = truncated(ui, &title, font, color, rect.width() - 10.0);
+            let pos = pos2(rect.center().x - g.size().x / 2.0, rect.bottom() - 5.0 - g.size().y);
+            ui.painter().galley(pos, g, color);
         }
     }
     match item {

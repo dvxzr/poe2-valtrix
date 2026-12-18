@@ -88,8 +88,9 @@ if ($stats) {
 Write-Host "Result: $summary"
 
 # Release notes: one "### VirusTotal" section, replaced on a re-scan.
-$body = gh release view $Tag --repo $Repo --json body --jq .body
-$body = "$body"
+# gh prints UTF-8, one array item per line: keep both the characters and the line breaks.
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$body = (gh release view $Tag --repo $Repo --json body --jq .body) -join "`n"
 if ($body -match "### VirusTotal") { $body = ($body -split "`n### VirusTotal")[0] }
 $section = @(
     "", "### VirusTotal", "",

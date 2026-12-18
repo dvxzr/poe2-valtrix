@@ -22,8 +22,10 @@ use crate::icons::{Icons, gem_keys};
 
 /// How long the "removed — Undo" bar stays.
 const UNDO_FOR: Duration = Duration::from_secs(10);
-const CARD_H: f32 = 74.0;
-const CARD_MIN_W: f32 = 228.0;
+const CARD_H: f32 = 52.0;
+const CARD_MIN_W: f32 = 196.0;
+/// The main skill picture on a card.
+const CARD_PIC: f32 = 32.0;
 
 /// What the page shows below the library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,9 +40,9 @@ pub(super) enum PageView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum SavedMode {
     /// Compared: A (the user's build by default) toward B.
-    #[default]
     Compare,
     /// Its own one-page view: doll, sheet, skills, tree.
+    #[default]
     View,
 }
 
@@ -65,6 +67,8 @@ pub(super) struct AddForm {
     pending: Option<(u64, String)>,
     /// The last read build and the text it was read from.
     preview: Option<(String, ResolvedBuild)>,
+    /// The poe.ninja page the code is copied from: the saved build's link.
+    page: Option<String>,
     /// Save as soon as the pending build is read.
     add_when_ready: bool,
     error: Option<&'static str>,
@@ -75,16 +79,36 @@ pub(super) struct EditForm {
     pub(super) id: u64,
     name: String,
     note: String,
+    link: String,
+    /// The link field asks for the keyboard (Refresh without a link).
+    focus_link: bool,
+    /// The link was not understood.
+    bad_link: bool,
 }
 
 impl EditForm {
-    pub(super) fn new(id: u64, name: &str, note: &str) -> Self {
+    pub(super) fn new(b: &SavedBuild) -> Self {
         Self {
-            id,
-            name: name.to_owned(),
-            note: note.to_owned(),
+            id: b.id,
+            name: b.name.clone(),
+            note: b.note.clone(),
+            link: b.link.clone().unwrap_or_default(),
+            focus_link: false,
+            bad_link: false,
         }
     }
+}
+
+/// A typed link as it is stored: a build-site link or a poe.ninja character page.
+fn stored_link(text: &str) -> Option<String> {
+    valtrix_build::pob::detect_link(text)
+        .map(|l| l.display())
+        .or_else(|| character_page(text).map(|(url, _)| url))
+}
+
+/// A stored link for display (`pobb.in/abc`, `poe.ninja · Name`).
+pub(super) fn link_text(link: &str) -> String {
+    character_page(link).map_or_else(|| link.to_owned(), |(_, name)| format!("poe.ninja · {name}"))
 }
 
 /// A removed build, kept for "Undo".
@@ -107,7 +131,6 @@ struct Look<'a> {
     kicker: Option<&'a str>,
     title: &'a str,
     line2: String,
-    line3: String,
     skill: Option<&'a str>,
     initial: String,
     badge: Option<&'a str>,
@@ -194,7 +217,7 @@ impl BuildPage {
                 self.add.open = false;
                 self.edit = match &self.edit {
                     Some(e) if e.id == id => None,
-                    _ => self.library.get(id).map(|b| EditForm::new(id, &b.name, &b.note)),
+                    _ => self.library.get(id).map(EditForm::new),
                 };
             }
             Some(Action::Delete(id)) => self.delete(id),
@@ -240,6 +263,7 @@ impl BuildPage {
     fn mine_card(&mut self, ui: &mut Ui, t: &Tr, s: &Bt, st: &BuildState, w: f32) -> Option<Action> {
         let selected = self.view == PageView::Single && !st.viewing_other;
         let mark = self.pair_mark(st, Side::Mine);
+        let mut tip = s.my_build_tip.to_owned();
         let r = match &st.mine {
             Some(m) => {
                 let ch = &m.data;
@@ -255,11 +279,11 @@ impl BuildPage {
                     Source::PoeNinja => "poe.ninja",
                     Source::PathOfBuilding => s.src_code,
                 };
+                tip = format!("{tip}\n{src}");
                 let look = Look {
                     kicker: Some(s.my_build),
                     title: &title,
                     line2: class_level(&ch.class, ch.level, t.build_gem_level_fmt),
-                    line3: src.to_owned(),
                     skill: valtrix_build::compare::main_skill_name(ch),
                     initial: initial(if ch.base_class.is_empty() {
                         &ch.class
@@ -279,7 +303,6 @@ impl BuildPage {
                     kicker: Some(s.my_build),
                     title: s.my_build_none,
                     line2: s.my_build_pick.to_owned(),
-                    line3: String::new(),
                     skill: None,
                     initial: "?".into(),
                     badge: None,
@@ -291,7 +314,7 @@ impl BuildPage {
                 build_card(ui, &self.icons, &look, w, "lib-mine")
             }
         };
-        r.resp.on_hover_text(s.my_build_tip).clicked().then_some(Action::Mine)
+        r.resp.on_hover_text(tip).clicked().then_some(Action::Mine)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -320,20 +343,16 @@ impl BuildPage {
                 }
             })
             .unwrap_or_default();
-        let mut line2 = class_level(&b.class, b.level, t.build_gem_level_fmt);
+        let line2 = class_level(&b.class, b.level, t.build_gem_level_fmt);
+        // The picture stands for the main skill; its name is in the tooltip.
+        let mut about = b.name.clone();
         if !b.main_skill.is_empty() {
-            let skill = crate::game_text::gem(&b.main_skill);
-            line2 = if line2.is_empty() {
-                skill.to_owned()
-            } else {
-                format!("{line2}  ·  {skill}")
-            };
+            about = format!("{about}\n{}", crate::game_text::gem(&b.main_skill));
         }
         let look = Look {
             kicker: None,
             title: &b.name,
             line2,
-            line3: added,
             skill: (!b.main_skill.is_empty()).then_some(b.main_skill.as_str()),
             initial: initial(&b.class),
             badge: (!mine_fp.is_empty() && b.fingerprint == mine_fp).then_some(s.mine_badge),
@@ -354,12 +373,12 @@ impl BuildPage {
         }
         let resp = r.resp;
         let clicked = resp.clicked();
-        let mut tip = vec![match self.saved_mode {
-            SavedMode::Compare => s.compare_tip.to_owned(),
-            SavedMode::View => s.saved_view.to_owned(),
-        }];
+        let mut tip = vec![about];
         if let Some(l) = link {
             tip.push(l);
+        }
+        if !added.is_empty() {
+            tip.push(added);
         }
         if !note.is_empty() {
             tip.push(note);
@@ -384,6 +403,15 @@ impl BuildPage {
         } else {
             None
         }
+    }
+
+    /// Opens the edit panel with the keyboard in the link field.
+    pub(super) fn edit_link(&mut self, id: u64) {
+        self.add.open = false;
+        self.edit = self.library.get(id).map(|b| EditForm {
+            focus_link: true,
+            ..EditForm::new(b)
+        });
     }
 
     fn delete(&mut self, id: u64) {
@@ -472,6 +500,7 @@ impl BuildPage {
             None => {
                 self.add.preview = None;
                 self.add.pending = None;
+                self.add.page = character_page(&code).map(|(url, _)| url);
             }
         }
     }
@@ -485,6 +514,7 @@ impl BuildPage {
         }
         match self.add.preview.take() {
             Some((text, Ok((stored, link, ch)))) => {
+                let link = link.or(self.add.page.take());
                 let id = self.library.add(&ch, &stored, link, &self.add.name, &self.add.note);
                 self.parsed.insert(id, Ok(ch));
                 tracing::info!("build added to the library ({} saved)", self.library.builds.len());
@@ -593,7 +623,25 @@ impl BuildPage {
     }
 
     /// "Reading…", the build that was read, or why it was not.
-    fn preview_line(&self, ui: &mut Ui, t: &Tr, s: &Bt) {
+    fn preview_line(&mut self, ui: &mut Ui, t: &Tr, s: &Bt) {
+        if self.watching(WatchFor::Add) {
+            self.watch_panel(ui, t);
+            return;
+        }
+        // A poe.ninja page: the code is copied there, the page stays the build's link.
+        if let Some((url, name)) = character_page(&self.add.code) {
+            ui.horizontal(|ui| {
+                if icon_text_button(ui, Icon::External, s.add_page_open, true).clicked() {
+                    self.watch_page(&url, name.clone(), WatchFor::Add);
+                }
+                ui.label(
+                    RichText::new(fmt1(s.add_page_fmt, &name))
+                        .size(12.0)
+                        .color(skin().text_dim),
+                );
+            });
+            return;
+        }
         if let Some((_, text)) = &self.add.pending {
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(13.0).color(accent()));
@@ -633,8 +681,8 @@ impl BuildPage {
                         parts.push(fmt1(t.build_level_fmt, ch.level));
                     }
                     ui.label(sb(parts.join("  ·  "), 13.0).color(accent_hi()));
-                    if let Some(l) = link {
-                        ui.label(RichText::new(l).size(11.5).color(skin().text_faint));
+                    if let Some(l) = link.as_ref().or(self.add.page.as_ref()) {
+                        ui.label(RichText::new(link_text(l)).size(11.5).color(skin().text_faint));
                     }
                 });
             }
@@ -668,9 +716,6 @@ impl BuildPage {
                     if icon_button(ui, Icon::Close, false).on_hover_text(s.cancel).clicked() {
                         close = true;
                     }
-                    if let Some(l) = &b.link {
-                        ui.label(RichText::new(l).size(11.5).color(skin().text_faint));
-                    }
                 });
             });
             ui.add_space(6.0);
@@ -703,6 +748,25 @@ impl BuildPage {
                     save |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 });
             });
+            ui.add_space(6.0);
+            ui.label(RichText::new(s.link_label).size(11.5).color(skin().text_faint));
+            let r = ui.add(
+                egui::TextEdit::singleline(&mut form.link)
+                    .hint_text(s.link_hint)
+                    .desired_width(ui.available_width())
+                    .margin(vec2(10.0, 6.0)),
+            );
+            if std::mem::take(&mut form.focus_link) {
+                r.request_focus();
+                r.scroll_to_me(Some(Align::Center));
+            }
+            if r.changed() {
+                form.bad_link = false;
+            }
+            save |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if form.bad_link {
+                ui.label(RichText::new(s.link_bad).size(12.0).color(DANGER));
+            }
             ui.add_space(10.0);
             let mut action = None;
             ui.horizontal(|ui| {
@@ -726,9 +790,15 @@ impl BuildPage {
                 });
             });
             if save {
-                let (name, note) = (form.name.clone(), form.note.clone());
-                self.library.edit(id, &name, &note);
-                close = true;
+                let link = stored_link(&form.link);
+                if link.is_none() && !form.link.trim().is_empty() {
+                    form.bad_link = true;
+                } else {
+                    let (name, note) = (form.name.clone(), form.note.clone());
+                    self.library.edit(id, &name, &note);
+                    self.library.set_link(id, link);
+                    close = true;
+                }
             }
             match action {
                 Some(0) => {
@@ -919,17 +989,20 @@ fn build_card(
     if sel > 0.0 {
         // A short lit bar on the left edge marks the selection.
         let bar = Rect::from_min_size(
-            pos2(rect.left() + 1.5, rect.top() + 14.0),
-            vec2(2.5, rect.height() - 28.0),
+            pos2(rect.left() + 1.5, rect.top() + 12.0),
+            vec2(2.5, rect.height() - 24.0),
         );
         p.rect_filled(bar, CornerRadius::same(1), tint.gamma_multiply(sel));
     }
-    let tile = Rect::from_min_size(pos2(rect.left() + 12.0, rect.center().y - 22.0), vec2(44.0, 44.0));
+    let tile = Rect::from_min_size(
+        pos2(rect.left() + 10.0, rect.center().y - CARD_PIC / 2.0),
+        vec2(CARD_PIC, CARD_PIC),
+    );
     skill_tile(ui, tile, icons, look.skill, &look.initial);
     if let Some(m) = look.mark {
-        pair_mark(ui.painter(), pos2(tile.right() - 1.0, tile.bottom() - 1.0), m);
+        pair_mark(ui.painter(), pos2(tile.left() + 1.0, tile.bottom() - 1.0), m);
     }
-    let x = tile.right() + 11.0;
+    let x = tile.right() + 10.0;
     let actions_w = if look.actions.is_some() { btn * 2.0 + 12.0 } else { 0.0 };
     let badge_w = look.badge.map_or(0.0, |b| {
         ui.painter()
@@ -954,11 +1027,7 @@ fn build_card(
         let c = lerp_color(skin().text_dim, accent_hi(), 0.35 * sel);
         lines.push((truncated(ui, &look.line2, FontId::proportional(11.5), c, text_w), c));
     }
-    if !look.line3.is_empty() {
-        let c = skin().text_faint;
-        lines.push((truncated(ui, &look.line3, FontId::proportional(11.0), c, text_w), c));
-    }
-    let total: f32 = lines.iter().map(|(g, _)| g.size().y).sum::<f32>() + 1.0 * (lines.len() as f32 - 1.0);
+    let total: f32 = lines.iter().map(|(g, _)| g.size().y).sum::<f32>() + lines.len() as f32 - 1.0;
     let mut y = rect.center().y - total / 2.0;
     let p = ui.painter();
     let mut title_end = x;
@@ -1027,16 +1096,16 @@ fn add_card(ui: &mut Ui, s: &Bt, w: f32, open: bool) -> bool {
             lerp_color(skin().bg1, accent().gamma_multiply(0.08), h),
         );
         dashed_rect(p, rect.shrink(0.5), lerp_color(skin().border, accent(), h));
-        let c = pos2(rect.left() + 34.0, rect.center().y);
+        let c = pos2(rect.left() + 26.0, rect.center().y);
         p.circle(
             c,
-            15.0,
+            12.0,
             lerp_color(skin().bg2, accent().gamma_multiply(0.15), h),
             Stroke::new(1.0, lerp_color(skin().border, accent(), h)),
         );
         let col = lerp_color(skin().text_dim, accent_hi(), h);
         card_icon(p, Rect::from_center_size(c, vec2(12.0, 12.0)), CardIcon::Plus, col);
-        let x = rect.left() + 60.0;
+        let x = rect.left() + 48.0;
         let tw = rect.right() - 10.0 - x;
         let g1 = truncated(
             ui,

@@ -7,7 +7,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use egui::{Align, CornerRadius, Layout, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
-use valtrix_core::config::Language;
 use valtrix_pobcalc::{NodeGain, NodePower};
 
 use super::engine::{gain_color, pct_change, signed_pct};
@@ -16,6 +15,7 @@ use super::tree::{TreeOverlay, take_color};
 use super::*;
 use crate::engine::{EngineService, Poll};
 use crate::game_text as gt;
+use crate::icons::Icons;
 
 /// What the heat map shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -107,7 +107,7 @@ impl PowerView {
     }
 }
 
-pub(super) fn show(ui: &mut Ui, s: &Bt, lang: Language, svc: &EngineService, xml: &Arc<str>, view: &mut PowerView) {
+pub(super) fn show(ui: &mut Ui, s: &Bt, icons: &Icons, svc: &EngineService, xml: &Arc<str>, view: &mut PowerView) {
     view.hover = None;
     card(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -152,8 +152,10 @@ pub(super) fn show(ui: &mut Ui, s: &Bt, lang: Language, svc: &EngineService, xml
                         if list.is_empty() {
                             ui.label(RichText::new(s.power_none).size(12.0).color(skin().text_faint));
                         }
-                        for (i, g) in list.iter().enumerate() {
-                            let r = path_row(ui, s, lang, g, &p, damage, i, view.plan == Some(g.id));
+                        let top = best_per_point(list, &p, damage);
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        for g in list {
+                            let r = path_row(ui, s, icons, g, &p, damage, top, view.plan == Some(g.id));
                             if r.hovered() {
                                 view.hover = Some(g.id);
                             }
@@ -187,16 +189,27 @@ pub(super) fn running(ui: &mut Ui, text: &str) {
     });
 }
 
-/// One path: name, points, the gain it is ranked by (and per point), the other gain.
+/// The list's biggest gain per point: the full length of the rows' bars.
+pub(super) fn best_per_point(list: &[&NodeGain], p: &NodePower, damage: bool) -> f64 {
+    list.iter()
+        .map(|g| {
+            let (d, e) = gains(g, &p.base);
+            (if damage { d } else { e }) / g.dist.max(1) as f64
+        })
+        .fold(0.0, f64::max)
+}
+
+/// One path: the passive's picture and name, points, the gain it is ranked by (and per
+/// point, also as a bar against `top`), the other gain.
 #[allow(clippy::too_many_arguments)]
-fn path_row(
+pub(super) fn path_row(
     ui: &mut Ui,
     s: &Bt,
-    _lang: Language,
+    icons: &Icons,
     g: &NodeGain,
     p: &NodePower,
     damage: bool,
-    i: usize,
+    top: f64,
     pinned: bool,
 ) -> egui::Response {
     let (d, e) = gains(g, &p.base);
@@ -205,7 +218,7 @@ fn path_row(
     } else {
         (e, d, s.power_dmg)
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 47.0), Sense::click());
     if !ui.is_rect_visible(rect) {
         return resp;
     }
@@ -219,14 +232,29 @@ fn path_row(
         Stroke::new(1.0, lerp_color(skin().border_soft, col.gamma_multiply(0.7), h)),
         StrokeKind::Inside,
     );
-    // Rank.
-    painter.text(
-        pos2(rect.left() + 14.0, rect.center().y),
-        egui::Align2::CENTER_CENTER,
-        (i + 1).to_string(),
-        semibold(12.0),
-        skin().text_faint,
-    );
+    // Gain per point against the best row: a line along the bottom edge.
+    if top > 0.0 {
+        let k = ((main / g.dist.max(1) as f64) / top).clamp(0.0, 1.0) as f32;
+        let line = egui::Rect::from_min_size(
+            pos2(rect.left() + 8.0, rect.bottom() - 5.0),
+            vec2((rect.width() - 16.0) * k, 2.0),
+        );
+        painter.rect_filled(
+            line,
+            CornerRadius::same(1),
+            gain_color(main).gamma_multiply(0.5 + 0.3 * h),
+        );
+    }
+    let pic = egui::Rect::from_center_size(pos2(rect.left() + 23.0, rect.center().y - 1.0), vec2(32.0, 32.0));
+    if !super::tree::node_art(ui, pic, icons, g.id) {
+        ui.painter().circle(
+            pic.center(),
+            8.0,
+            col.gamma_multiply(0.15),
+            Stroke::new(1.2, col.gamma_multiply(0.7)),
+        );
+    }
+    let painter = ui.painter();
     let name_color = match g.kind.as_str() {
         "Keystone" => accent2(),
         "Notable" => accent_hi(),
@@ -244,37 +272,36 @@ fn path_row(
         gain_color(main),
     );
     painter.galley(
-        pos2(right - per_g.size().x, rect.bottom() - 6.0 - per_g.size().y),
+        pos2(right - per_g.size().x, rect.bottom() - 9.0 - per_g.size().y),
         per_g,
         skin().text_faint,
     );
-    let x = rect.left() + 28.0;
+    let x = rect.left() + 46.0;
     let room = right - col_w - 10.0 - x;
     let name = truncated(ui, gt::passive(&g.name), semibold(12.5), name_color, room);
     let painter = ui.painter();
     painter.galley(pos2(x, rect.top() + 5.0), name, name_color);
-    let mut meta = fmt1(s.points_cost_fmt, g.dist);
-    if other.abs() >= 0.05 {
-        meta = format!("{meta} · {} {other_label}", signed_pct(other));
-    }
-    let meta_color = if other < -0.05 { DANGER } else { skin().text_faint };
-    painter.text(
-        pos2(x, rect.bottom() - 6.0),
+    let font = egui::FontId::proportional(11.0);
+    let cost = painter.text(
+        pos2(x, rect.bottom() - 9.0),
         egui::Align2::LEFT_BOTTOM,
-        meta,
-        egui::FontId::proportional(11.0),
-        meta_color,
+        fmt1(s.points_cost_fmt, g.dist),
+        font.clone(),
+        skin().text_faint,
     );
+    if other.abs() >= 0.05 {
+        painter.text(
+            pos2(cost.right(), rect.bottom() - 9.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("  ·  {} {other_label}", signed_pct(other)),
+            font,
+            gain_color(other).gamma_multiply(0.85),
+        );
+    }
     resp.on_hover_text(s.power_row_tip)
 }
 
 /// The best paths for defence, for the Defence tab.
-pub(super) fn best_defence(p: &NodePower, n: usize) -> Vec<(&NodeGain, f64, f64)> {
+pub(super) fn best_defence(p: &NodePower, n: usize) -> Vec<&NodeGain> {
     best(p, |g| gains(g, &p.base).1 / g.dist.max(1) as f64, n)
-        .into_iter()
-        .map(|g| {
-            let (d, e) = gains(g, &p.base);
-            (g, d, e)
-        })
-        .collect()
 }

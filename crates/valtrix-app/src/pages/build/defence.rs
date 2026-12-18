@@ -5,22 +5,28 @@
 
 use std::sync::Arc;
 
-use egui::{Color32, CornerRadius, FontId, Sense, Ui, pos2, vec2};
-use valtrix_build::Character;
+use egui::{Align2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use valtrix_core::config::Language;
-use valtrix_pobcalc::Defence;
 
-use super::engine::signed_pct;
 use super::power::running;
 use super::strings::Bt;
 use super::*;
 use crate::engine::{EngineService, Poll};
-use crate::game_text as gt;
+use crate::icons::Icons;
 
 /// Resistance cap without extra maximum resistance.
 const RES_CAP: f64 = 75.0;
 
-pub(super) fn show(ui: &mut Ui, s: &Bt, lang: Language, svc: &EngineService, xml: &Arc<str>, _ch: &Character) {
+/// Returns the passive clicked in "what adds the most defence" (to show its path on
+/// the Passives tab).
+pub(super) fn show(
+    ui: &mut Ui,
+    s: &Bt,
+    lang: Language,
+    icons: &Icons,
+    svc: &EngineService,
+    xml: &Arc<str>,
+) -> Option<u32> {
     let d = match svc.defence(xml) {
         Poll::Ready(d) => d,
         Poll::Waiting => {
@@ -28,14 +34,14 @@ pub(super) fn show(ui: &mut Ui, s: &Bt, lang: Language, svc: &EngineService, xml
                 ui.set_width(ui.available_width());
                 running(ui, s.def_running);
             });
-            return;
+            return None;
         }
         Poll::Failed(e) => {
             card(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(RichText::new(fmt1(s.engine_failed_fmt, e)).size(12.0).color(DANGER));
             });
-            return;
+            return None;
         }
     };
     let int = |v: f64| group_int(v, lang);
@@ -50,7 +56,7 @@ pub(super) fn show(ui: &mut Ui, s: &Bt, lang: Language, svc: &EngineService, xml
     let w = ((ui.available_width() - gap * 2.0) / 3.0).max(160.0);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        tile(ui, w, s.ehp, &int(d.stats.ehp), s.def_ehp_tip, accent_hi());
+        tile(ui, w, s.ehp, &int(d.stats.ehp), s.def_ehp_tip, EVASION);
         let (weak_v, weak_c) = weakest.map_or(("—".to_owned(), skin().text), |i| {
             (format!("{} · {}", names[i], int(d.max_hit[i])), colors[i])
         });
@@ -71,60 +77,68 @@ pub(super) fn show(ui: &mut Ui, s: &Bt, lang: Language, svc: &EngineService, xml
     } else {
         ui.available_width()
     };
-    let left = |ui: &mut Ui| {
-        ui.set_width(cw);
+    // Cards side by side end at the same height.
+    let pair = |name: &str, slot: usize| wide.then(|| Pair::new(name, slot));
+    let hits = |ui: &mut Ui| {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
+            let top = ui.cursor().top();
             caption(ui, s.grp_max_hit);
             ui.label(RichText::new(s.def_max_hit_hint).size(11.5).color(skin().text_faint));
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             let max = d.max_hit.iter().copied().fold(1.0_f64, f64::max);
             for i in 0..5 {
-                bar_row(
-                    ui,
-                    names[i],
-                    &int(d.max_hit[i]),
-                    d.max_hit[i] / max,
-                    colors[i],
-                    weakest == Some(i),
-                    s,
-                );
+                let weak = weakest == Some(i);
+                let row = Bar {
+                    label: names[i],
+                    note: if weak { s.def_weak_spot } else { "" },
+                    value: &int(d.max_hit[i]),
+                    frac: d.max_hit[i] / max,
+                    color: colors[i],
+                    bad: weak,
+                    tip: weak.then_some(s.def_weak_tip),
+                };
+                row.show(ui);
             }
+            pad_to_pair(ui, pair("def-top", 0), top);
         });
-        ui.add_space(gap);
+    };
+    let resists = |ui: &mut Ui| {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
+            let top = ui.cursor().top();
             caption(ui, s.grp_res);
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             let res = [d.stats.fire, d.stats.cold, d.stats.lightning, d.stats.chaos];
             for i in 0..4 {
                 let v = res[i];
                 let over = d.resist_over[i];
-                let text = if over > 0.0 {
-                    format!("{}% {}", num1(v), fmt1(s.overcap_fmt, num1(over)))
+                let note = if over > 0.0 {
+                    fmt1(s.overcap_fmt, num1(over))
                 } else {
-                    format!("{}%", num1(v))
+                    String::new()
                 };
-                let cap = RES_CAP;
                 let low = if i == 3 { v < 0.0 } else { v < RES_CAP };
-                bar_row(
-                    ui,
-                    names[i + 1],
-                    &text,
-                    (v.max(0.0) / cap).min(1.0),
-                    colors[i + 1],
-                    low,
-                    s,
-                );
+                let row = Bar {
+                    label: names[i + 1],
+                    note: &note,
+                    value: &format!("{}%", num1(v)),
+                    frac: v / RES_CAP,
+                    color: colors[i + 1],
+                    bad: low,
+                    tip: low.then_some(s.def_flag_tip),
+                };
+                row.show(ui);
             }
+            pad_to_pair(ui, pair("def-top", 1), top);
         });
     };
-    let right = |ui: &mut Ui| {
-        ui.set_width(cw);
+    let mitigation = |ui: &mut Ui| {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
+            let top = ui.cursor().top();
             caption(ui, s.def_mitigation);
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             let rows = [
                 (s.def_phys_reduction, d.phys_reduction, ARMOUR),
                 (s.def_evade, d.evade, EVASION),
@@ -133,26 +147,24 @@ pub(super) fn show(ui: &mut Ui, s: &Bt, lang: Language, svc: &EngineService, xml
                 (s.def_spell_block, d.spell_block, skin().text),
             ];
             // Zero rows only for armour and evasion (the two every build has).
-            for (i, (label, v, c)) in rows.into_iter().enumerate() {
-                if i >= 2 && v <= 0.0 {
-                    continue;
+            for (i, (label, v, color)) in rows.into_iter().enumerate() {
+                if i < 2 || v > 0.0 {
+                    let row = Bar {
+                        label,
+                        note: "",
+                        value: &format!("{}%", num1(v)),
+                        frac: v / 100.0,
+                        color,
+                        bad: false,
+                        tip: None,
+                    };
+                    row.show(ui);
                 }
-                bar_row(
-                    ui,
-                    label,
-                    &format!("{}%", num1(v)),
-                    (v / 100.0).clamp(0.0, 1.0),
-                    c,
-                    false,
-                    s,
-                );
             }
-        });
-        ui.add_space(gap);
-        card(ui, |ui| {
-            ui.set_width(ui.available_width());
+            ui.add_space(12.0);
             caption(ui, s.grp_recovery);
-            ui.add_space(8.0);
+            ui.add_space(4.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
             for (label, v, c) in [
                 (s.life_regen, d.life_regen, LIFE),
                 (s.es_regen, d.es_regen, ES),
@@ -171,30 +183,60 @@ pub(super) fn show(ui: &mut Ui, s: &Bt, lang: Language, svc: &EngineService, xml
                     plain_row(ui, &fmt1(s.def_free_fmt, label), &int(v), c);
                 }
             }
+            pad_to_pair(ui, pair("def-bottom", 0), top);
         });
-        ui.add_space(gap);
-        improve_card(ui, s, svc, xml);
     };
+    let mut picked = None;
     if wide {
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = gap;
-            ui.vertical(left);
-            ui.vertical(right);
+            column(ui, cw, hits);
+            column(ui, cw, resists);
+        });
+        ui.add_space(gap - ui.spacing().item_spacing.y);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            column(ui, cw, mitigation);
+            column(ui, cw, |ui| {
+                picked = improve_card(ui, s, icons, svc, xml, pair("def-bottom", 1));
+            });
         });
     } else {
-        left(ui);
+        hits(ui);
         ui.add_space(gap);
-        right(ui);
+        resists(ui);
+        ui.add_space(gap);
+        mitigation(ui);
+        ui.add_space(gap);
+        picked = improve_card(ui, s, icons, svc, xml, None);
     }
-    let _: &Defence = &d;
+    picked
 }
 
-/// "What adds the most effective hit pool": the best passive paths by EHP per point.
-fn improve_card(ui: &mut Ui, s: &Bt, svc: &EngineService, xml: &Arc<str>) {
+fn column(ui: &mut Ui, w: f32, add: impl FnOnce(&mut Ui)) {
+    ui.vertical(|ui| {
+        ui.set_width(w);
+        add(ui);
+    });
+}
+
+/// "What adds the most effective hit pool": the best passive paths by EHP per point;
+/// returns the clicked one.
+fn improve_card(
+    ui: &mut Ui,
+    s: &Bt,
+    icons: &Icons,
+    svc: &EngineService,
+    xml: &Arc<str>,
+    pair: Option<Pair>,
+) -> Option<u32> {
+    let mut picked = None;
     card(ui, |ui| {
         ui.set_width(ui.available_width());
+        let top = ui.cursor().top();
         caption(ui, s.def_improve);
-        ui.add_space(8.0);
+        ui.label(RichText::new(s.def_improve_hint).size(11.5).color(skin().text_faint));
+        ui.add_space(4.0);
         match svc.nodes(xml) {
             Poll::Waiting => running(ui, s.power_running),
             Poll::Failed(e) => {
@@ -205,85 +247,130 @@ fn improve_card(ui: &mut Ui, s: &Bt, svc: &EngineService, xml: &Arc<str>) {
                 if list.is_empty() {
                     ui.label(RichText::new(s.power_none).size(12.0).color(skin().text_faint));
                 }
-                for (g, dmg, ehp) in list {
-                    let mut meta = fmt1(s.points_cost_fmt, g.dist);
-                    if dmg.abs() >= 0.05 {
-                        meta = format!("{meta} · {} {}", signed_pct(dmg), s.power_dmg);
+                ui.spacing_mut().item_spacing.y = 3.0;
+                let most = super::power::best_per_point(&list, &p, false);
+                for g in list {
+                    if super::power::path_row(ui, s, icons, g, &p, false, most, false).clicked() {
+                        picked = Some(g.id);
                     }
-                    ui.horizontal(|ui| {
-                        ui.label(sb(gt::passive(&g.name), 12.5).color(match g.kind.as_str() {
-                            "Keystone" => accent2(),
-                            "Notable" => accent_hi(),
-                            _ => skin().text,
-                        }));
-                        ui.label(RichText::new(meta).size(11.0).color(skin().text_faint));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(sb(format!("{} EHP", signed_pct(ehp)), 12.5).color(OK));
-                        });
-                    });
                 }
-                ui.add_space(4.0);
-                ui.label(RichText::new(s.def_improve_hint).size(11.0).color(skin().text_faint));
             }
         }
+        pad_to_pair(ui, pair, top);
     });
+    picked
 }
 
-/// A headline number in a small card.
+/// A headline number in a small tinted tile.
 fn tile(ui: &mut Ui, w: f32, label: &str, value: &str, tip: &str, color: Color32) {
-    ui.vertical(|ui| {
-        ui.set_width(w);
-        card(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(sb(label.to_uppercase(), 10.5).color(skin().text_faint));
-            ui.add_space(2.0);
-            ui.label(sb(value, 22.0).color(color))
-        })
-        .on_hover_text(tip);
-    });
+    let (r, resp) = ui.allocate_exact_size(vec2(w, 66.0), Sense::hover());
+    let p = ui.painter();
+    p.rect(
+        r,
+        CornerRadius::same(R_LG),
+        lerp_color(skin().bg2, color, 0.06),
+        Stroke::new(1.0, lerp_color(skin().border_soft, color, 0.28)),
+        StrokeKind::Inside,
+    );
+    p.text(
+        pos2(r.left() + 16.0, r.top() + 12.0),
+        Align2::LEFT_TOP,
+        label.to_uppercase(),
+        semibold(10.5),
+        skin().text_faint,
+    );
+    p.text(
+        pos2(r.left() + 16.0, r.bottom() - 9.0),
+        Align2::LEFT_BOTTOM,
+        value,
+        semibold(22.0),
+        lerp_color(color, skin().text, 0.15),
+    );
+    resp.on_hover_text(tip);
 }
 
-/// Label, value and a bar under them (`frac` of the width).
-fn bar_row(ui: &mut Ui, label: &str, value: &str, frac: f64, color: Color32, flag: bool, s: &Bt) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let p = ui.painter();
-    let top = rect.top() + 2.0;
-    p.text(
-        pos2(rect.left(), top),
-        egui::Align2::LEFT_TOP,
-        label,
-        FontId::proportional(12.0),
-        skin().text_dim,
-    );
-    let value_color = if flag {
-        DANGER
-    } else {
-        lerp_color(color, skin().text, 0.35)
-    };
-    p.text(
-        pos2(rect.right(), top),
-        egui::Align2::RIGHT_TOP,
-        value,
-        semibold(12.5),
-        value_color,
-    );
-    let track = egui::Rect::from_min_size(pos2(rect.left(), rect.bottom() - 8.0), vec2(rect.width(), 5.0));
-    p.rect_filled(track, CornerRadius::same(3), skin().bg0);
-    let fill = egui::Rect::from_min_size(track.min, vec2(track.width() * frac.clamp(0.0, 1.0) as f32, 5.0));
-    p.rect_filled(fill, CornerRadius::same(3), color.gamma_multiply(0.85));
-    if flag {
-        resp.on_hover_text(s.def_flag_tip);
+/// A row with a label, a quiet note, the value and a bar under them.
+struct Bar<'a> {
+    label: &'a str,
+    note: &'a str,
+    value: &'a str,
+    /// Filled part of the bar, 0..1.
+    frac: f64,
+    color: Color32,
+    /// The value in the danger colour.
+    bad: bool,
+    tip: Option<&'a str>,
+}
+
+impl Bar<'_> {
+    fn show(&self, ui: &mut Ui) {
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 31.0), Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let p = ui.painter();
+        let y = rect.top() + 10.0;
+        p.text(
+            pos2(rect.left(), y),
+            Align2::LEFT_CENTER,
+            self.label,
+            FontId::proportional(12.5),
+            skin().text_dim,
+        );
+        let value_color = if self.bad {
+            DANGER
+        } else {
+            lerp_color(self.color, skin().text, 0.35)
+        };
+        let v = p.text(
+            pos2(rect.right(), y),
+            Align2::RIGHT_CENTER,
+            self.value,
+            semibold(13.5),
+            value_color,
+        );
+        if !self.note.is_empty() {
+            p.text(
+                pos2(v.left() - 8.0, y + 0.5),
+                Align2::RIGHT_CENTER,
+                self.note,
+                FontId::proportional(11.0),
+                if self.bad {
+                    DANGER.gamma_multiply(0.8)
+                } else {
+                    skin().text_faint
+                },
+            );
+        }
+        let track = Rect::from_min_size(pos2(rect.left(), rect.bottom() - 9.0), vec2(rect.width(), 6.0));
+        p.rect_filled(track, CornerRadius::same(3), skin().bg0);
+        let frac = self.frac.clamp(0.0, 1.0) as f32;
+        if frac > 0.0 {
+            let fill = Rect::from_min_size(track.min, vec2((track.width() * frac).max(6.0), 6.0));
+            p.rect_filled(fill, CornerRadius::same(3), self.color.gamma_multiply(0.85));
+        }
+        if let Some(tip) = self.tip {
+            resp.on_hover_text(tip);
+        }
     }
 }
 
 fn plain_row(ui: &mut Ui, label: &str, value: &str, color: Color32) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(12.0).color(skin().text_dim));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(sb(value, 12.5).color(lerp_color(color, skin().text, 0.35)));
-        });
-    });
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+    let p = ui.painter();
+    p.circle_filled(pos2(r.left() + 3.0, r.center().y), 2.6, color);
+    p.text(
+        pos2(r.left() + 12.0, r.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.5),
+        skin().text_dim,
+    );
+    p.text(
+        r.right_center(),
+        Align2::RIGHT_CENTER,
+        value,
+        semibold(13.0),
+        lerp_color(color, skin().text, 0.35),
+    );
 }

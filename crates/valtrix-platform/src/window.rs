@@ -24,6 +24,91 @@ pub fn foreground_title() -> Option<String> {
     None
 }
 
+/// A foreground window: its handle, process and title at one moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Foreground {
+    pub(crate) hwnd: isize,
+    pub(crate) process: u32,
+    pub(crate) title: String,
+}
+
+#[cfg(windows)]
+pub(crate) fn process_of(hwnd: windows::Win32::Foundation::HWND) -> Option<u32> {
+    let mut pid = 0;
+    // SAFETY: `pid` is a valid, writable u32.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    (pid != 0).then_some(pid)
+}
+
+#[cfg(windows)]
+pub fn foreground() -> Option<Foreground> {
+    // SAFETY: plain query.
+    let hwnd = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    Some(Foreground {
+        hwnd: hwnd.0 as isize,
+        process: process_of(hwnd)?,
+        title: foreground_title()?,
+    })
+}
+
+#[cfg(not(windows))]
+pub fn foreground() -> Option<Foreground> {
+    None
+}
+
+/// Web browsers by exe name (Ctrl+W closes a tab in all of them).
+const BROWSERS: [&str; 18] = [
+    "arc",
+    "brave",
+    "browser",
+    "chrome",
+    "chromium",
+    "firefox",
+    "floorp",
+    "helium",
+    "librewolf",
+    "msedge",
+    "opera",
+    "palemoon",
+    "thorium",
+    "tor",
+    "vivaldi",
+    "waterfox",
+    "zen",
+    "zen-browser",
+];
+
+/// True when process `pid` is a known web browser.
+pub(crate) fn is_browser(pid: u32) -> bool {
+    exe_name(pid).is_some_and(|n| BROWSERS.contains(&n.as_str()))
+}
+
+/// Lower-case exe name of a process, without the extension.
+#[cfg(windows)]
+fn exe_name(pid: u32) -> Option<String> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    };
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    // SAFETY: `buf` holds `len` characters; the handle is closed once.
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let r = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(h);
+        r.ok()?;
+    }
+    let path = String::from_utf16_lossy(&buf[..len as usize]);
+    let stem = std::path::Path::new(&path).file_stem()?;
+    Some(stem.to_string_lossy().to_lowercase())
+}
+
+#[cfg(not(windows))]
+fn exe_name(_pid: u32) -> Option<String> {
+    None
+}
+
 /// True when the Path of Exile 2 client window is in the foreground.
 pub fn game_is_foreground() -> bool {
     foreground_title().is_some_and(|t| t.trim() == crate::GAME_WINDOW_TITLE)
@@ -57,6 +142,19 @@ pub fn mouse_button_down() -> bool {
 
 #[cfg(not(windows))]
 pub fn mouse_button_down() -> bool {
+    false
+}
+
+/// True while Esc is physically held (a read-only query: the key still reaches the game).
+#[cfg(windows)]
+pub fn escape_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
+    // SAFETY: GetAsyncKeyState only reads the key state.
+    unsafe { (GetAsyncKeyState(i32::from(VK_ESCAPE.0)) as u16 & 0x8000) != 0 }
+}
+
+#[cfg(not(windows))]
+pub fn escape_down() -> bool {
     false
 }
 

@@ -101,6 +101,7 @@ impl ValtrixApp {
             FeatureId::Shop => (Icon::Bag, t.feat_shop, t.feat_shop_desc),
             FeatureId::PriceCheck => (Icon::Coin, t.feat_price_check, ""),
             FeatureId::Economy => (Icon::Chart, t.feat_economy, ""),
+            FeatureId::Mechanics => (Icon::Compass, "", ""),
             FeatureId::Dashboard => (Icon::Grid, "", ""),
         };
         ui.add_space(40.0);

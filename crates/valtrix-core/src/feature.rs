@@ -19,6 +19,8 @@ pub enum FeatureId {
     Crafting,
     /// Trade history: what was bought and sold.
     Shop,
+    /// League mechanics, a section each. Expedition: prices of the rewards on screen, where to go.
+    Mechanics,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -50,6 +52,10 @@ pub const FEATURES: &[FeatureInfo] = &[
     },
     FeatureInfo {
         id: FeatureId::Shop,
+        status: FeatureStatus::Available,
+    },
+    FeatureInfo {
+        id: FeatureId::Mechanics,
         status: FeatureStatus::Available,
     },
 ];

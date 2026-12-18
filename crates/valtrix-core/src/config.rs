@@ -352,6 +352,8 @@ pub struct HotkeyConfig {
     /// Crafting simulator: undo / redo (inside the app window only, not global).
     pub craft_undo: String,
     pub craft_redo: String,
+    /// Prices of the Expedition rewards (registered only while the feature is on).
+    pub expedition: String,
 }
 
 impl Default for HotkeyConfig {
@@ -360,8 +362,18 @@ impl Default for HotkeyConfig {
             price_check: "Alt+E".into(),
             craft_undo: "Ctrl+Z".into(),
             craft_redo: "Ctrl+Y".into(),
+            expedition: "Alt+R".into(),
         }
     }
+}
+
+/// Expedition module.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExpeditionConfig {
+    /// The hotkey takes one picture of the game window and shows the rewards' prices.
+    /// Off until the user turns it on.
+    pub reward_prices: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -378,6 +390,9 @@ pub struct PriceCheckConfig {
     pub core_stat_pct: f64,
     pub max_listing_age_days: u32,
     pub display_currency: DisplayCurrency,
+    /// Show the estimated price in the overlay. It is computed on this PC from the
+    /// listings already fetched, so hiding it changes no requests.
+    pub show_estimate: bool,
     /// When the trade API's limit is used up, open the check's search on the trade
     /// site in the browser (it takes focus from the game, so off by default).
     pub open_trade_when_limited: bool,
@@ -395,6 +410,7 @@ impl Default for PriceCheckConfig {
             core_stat_pct: 0.95,
             max_listing_age_days: 14,
             display_currency: DisplayCurrency::Auto,
+            show_estimate: true,
             open_trade_when_limited: false,
         }
     }
@@ -466,6 +482,7 @@ pub struct AppConfig {
     pub network: NetworkConfig,
     pub build: BuildConfig,
     pub updates: UpdatesConfig,
+    pub expedition: ExpeditionConfig,
 }
 
 impl Default for AppConfig {
@@ -480,6 +497,7 @@ impl Default for AppConfig {
             network: NetworkConfig::default(),
             build: BuildConfig::default(),
             updates: UpdatesConfig::default(),
+            expedition: ExpeditionConfig::default(),
         }
     }
 }

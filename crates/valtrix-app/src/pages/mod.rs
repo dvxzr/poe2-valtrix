@@ -4,6 +4,7 @@ pub mod build;
 pub mod craft;
 pub mod dashboard;
 pub mod economy;
+pub mod expedition;
 mod misc;
 mod price_check;
 mod settings;

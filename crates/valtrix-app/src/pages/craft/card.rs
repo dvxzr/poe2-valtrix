@@ -1,6 +1,7 @@
 //! The crafted item drawn like an in-game tooltip: rarity header with the base art,
-//! base properties, implicits, then prefixes and suffixes with tier badges, roll
-//! meters and open slots.
+//! its numbers (damage, defences) with the change since the previous step, implicits,
+//! then prefixes and suffixes with tier badges, what each gives, roll meters and open
+//! slots.
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
@@ -10,11 +11,11 @@ use valtrix_core::config::Language;
 use valtrix_craft::craft::Event;
 use valtrix_craft::data::{PropVal, data};
 use valtrix_craft::pool::base_pool;
-use valtrix_craft::{CraftItem, Rarity, RolledMod, Side};
+use valtrix_craft::{CraftItem, Goal, ItemStats, Metric, Rarity, RolledMod, Side};
 
 use super::strings::{Ct, class_label, tag_label};
 use crate::game_text as gt;
-use crate::i18n::{fmt1, fmt2};
+use crate::i18n::{fmt1, fmt2, tr};
 use crate::icons::Icons;
 use crate::theme::*;
 use crate::widgets::*;
@@ -45,7 +46,23 @@ pub fn tier_color(tier: u32, of: u32) -> Color32 {
     lerp_color(NEUTRAL, accent_hi(), q * q)
 }
 
-pub fn item_card(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, item: &CraftItem, events: &[Event]) {
+/// What an affix does for the saved build: DPS and EHP in %, `None` while calculating.
+pub type OnBuild<'a> = &'a dyn Fn(usize) -> Option<Option<(f64, f64)>>;
+
+pub struct ItemView<'a> {
+    pub item: &'a CraftItem,
+    /// The item one step before.
+    pub prev: Option<&'a CraftItem>,
+    pub events: &'a [Event],
+    pub goals: &'a [Goal],
+    /// Asked only while an affix's tooltip is open; the outer `None`: no saved build.
+    pub on_build: OnBuild<'a>,
+}
+
+/// Draws the card; returns a quality the user set.
+pub fn item_card(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, v: &ItemView) -> Option<u32> {
+    let item = v.item;
+    let mut quality = None;
     let color = if item.corrupted {
         DANGER
     } else {
@@ -66,7 +83,7 @@ pub fn item_card(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, item: &Craf
                 // The card never shrinks while the same base is crafted (undo, a mod
                 // removed), so the currency below it stays where the mouse is.
                 let top = ui.cursor().top();
-                body(ui, s, lang, item, events, color);
+                quality = body(ui, s, lang, v, color);
                 let natural = ui.cursor().top() - top;
                 let id = ui.make_persistent_id(("craft-card-h", item.base));
                 let tallest = ui.ctx().data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0).max(natural);
@@ -87,6 +104,7 @@ pub fn item_card(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, item: &Craf
         ui.painter()
             .set(glow_idx, shadow.as_shape(resp.rect, CornerRadius::same(R_LG)));
     }
+    quality
 }
 
 fn header(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, item: &CraftItem, color: Color32) {
@@ -164,15 +182,14 @@ fn header(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, item: &CraftItem, 
     );
 }
 
-fn body(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, events: &[Event], color: Color32) {
+fn body(ui: &mut Ui, s: &Ct, lang: Language, v: &ItemView, color: Color32) -> Option<u32> {
+    let (item, events) = (v.item, v.events);
     let b = &data().bases[item.base];
-    // Base properties (unmodified base values).
-    let props = prop_lines(s, &b.props);
-    if !props.is_empty() {
-        for (k, v) in &props {
-            centered_kv(ui, k, v);
-        }
-        separator(ui, color);
+    let stats = ItemStats::of(item);
+    let mut quality = None;
+    if stats.metric().is_some() {
+        quality = numbers(ui, s, lang, item, &stats, v.prev.map(ItemStats::of));
+        ui.add_space(4.0);
     }
     let req = req_text(s, b.req);
     if !req.is_empty() {
@@ -187,6 +204,12 @@ fn body(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, events: &[Event],
     }
     if !item.enchants.is_empty() {
         for m in &item.enchants {
+            simple_mod(ui, s, item, m, MOD_ENCHANT);
+        }
+        separator(ui, color);
+    }
+    if !item.runes.is_empty() {
+        for m in &item.runes {
             simple_mod(ui, s, item, m, MOD_ENCHANT);
         }
         separator(ui, color);
@@ -225,9 +248,8 @@ fn body(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, events: &[Event],
                     slot_pips(ui, count, max);
                 });
             });
-            for m in item.of_side(side) {
-                let is_new = added.contains(&m);
-                affix_row(ui, s, lang, item, m, is_new);
+            for (i, m) in item.affixes.iter().enumerate().filter(|(_, m)| m.side == Some(side)) {
+                affix_row(ui, s, lang, v, &stats, i, added.contains(&m));
             }
             for _ in count..max {
                 open_row(
@@ -242,8 +264,8 @@ fn body(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, events: &[Event],
             ui.add_space(4.0);
         }
         // Unmapped lines without a side.
-        for m in item.affixes.iter().filter(|m| m.side.is_none()) {
-            affix_row(ui, s, lang, item, m, false);
+        for (i, _) in item.affixes.iter().enumerate().filter(|(_, m)| m.side.is_none()) {
+            affix_row(ui, s, lang, v, &stats, i, false);
         }
     }
     let gap = ui.spacing().item_spacing.y;
@@ -267,6 +289,213 @@ fn body(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, events: &[Event],
                 ui.label(sb(s.corrupted, 13.0).color(DANGER));
             }
         });
+    }
+    quality
+}
+
+const PHYSICAL: Color32 = Color32::from_rgb(0xd6, 0xc4, 0xa6);
+const FIRE: Color32 = Color32::from_rgb(0xff, 0x7a, 0x48);
+const COLD: Color32 = Color32::from_rgb(0x6c, 0xb8, 0xff);
+const LIGHTNING: Color32 = Color32::from_rgb(0xff, 0xdf, 0x5a);
+const CHAOS: Color32 = Color32::from_rgb(0xd0, 0x6c, 0xd8);
+
+/// A change as `+35` / `−4.5`; `None` when it would read as zero.
+pub fn signed(v: f64) -> Option<(String, Color32)> {
+    let a = v.abs();
+    let text = if a >= 9.95 {
+        format!("{a:.0}")
+    } else {
+        format!("{a:.1}")
+    };
+    let text = text.strip_suffix(".0").unwrap_or(&text).to_owned();
+    (text != "0").then(|| {
+        if v > 0.0 {
+            (format!("+{text}"), OK)
+        } else {
+            (format!("−{text}"), DANGER)
+        }
+    })
+}
+
+/// Name of the number an item is judged by.
+pub fn metric_name(s: &Ct, lang: Language, m: Metric) -> &'static str {
+    match m {
+        Metric::Dps => tr(lang).item_dps,
+        Metric::Defence => s.st_defence,
+    }
+}
+
+/// The item's numbers: the main one large, its parts as a bar, the others in cells.
+fn numbers(
+    ui: &mut Ui,
+    s: &Ct,
+    lang: Language,
+    item: &CraftItem,
+    now: &ItemStats,
+    prev: Option<ItemStats>,
+) -> Option<u32> {
+    let t = tr(lang);
+    let metric = now.metric()?;
+    let delta = |f: fn(&ItemStats) -> f64| prev.as_ref().and_then(|p| signed(f(now) - f(p)));
+    let mut quality = None;
+    let whole = |v: f64| format!("{v:.0}");
+    let block = Frame::new()
+        .fill(skin().bg2)
+        .corner_radius(CornerRadius::same(R_MD))
+        .inner_margin(Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            let w = ui.available_width();
+            ui.set_width(w);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                ui.label(sb(whole(now.score()), 26.0).color(skin().text));
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(3.0);
+                    match delta(ItemStats::score) {
+                        Some((d, c)) => ui.label(sb(d, 12.5).color(c)),
+                        None => ui.label(RichText::new(" ").size(12.5)),
+                    };
+                    ui.label(
+                        RichText::new(metric_name(s, lang, metric))
+                            .size(11.0)
+                            .color(skin().text_faint),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let mut q = item.quality;
+                    let drag = egui::DragValue::new(&mut q).range(0..=30).speed(0.2).suffix("%");
+                    if ui.add(drag).on_hover_text(s.st_quality_tip).changed() {
+                        quality = Some(q);
+                    }
+                    ui.label(RichText::new(s.st_quality).size(11.5).color(skin().text_faint));
+                });
+            });
+            let half = |r: [f64; 2]| (r[0] + r[1]) / 2.0;
+            let parts: Vec<(f64, Color32)> = match metric {
+                Metric::Dps => vec![
+                    (half(now.physical), PHYSICAL),
+                    (half(now.fire), FIRE),
+                    (half(now.cold), COLD),
+                    (half(now.lightning), LIGHTNING),
+                    (half(now.chaos), CHAOS),
+                ],
+                Metric::Defence => vec![(now.armour, PHYSICAL), (now.evasion, OK), (now.energy_shield, COLD)],
+            };
+            split_bar(ui, &parts);
+            if metric == Metric::Dps {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    for (r, c) in [
+                        (now.physical, PHYSICAL),
+                        (now.fire, FIRE),
+                        (now.cold, COLD),
+                        (now.lightning, LIGHTNING),
+                        (now.chaos, CHAOS),
+                    ] {
+                        if r[1] > 0.0 {
+                            ui.label(sb(format!("{:.0}-{:.0}", r[0], r[1]), 12.5).color(c));
+                        }
+                    }
+                });
+            }
+            type Cell<'a> = (&'a str, String, Option<(String, Color32)>);
+            let mut cells: Vec<Cell> = Vec::new();
+            if metric == Metric::Dps {
+                cells.push((t.item_phys, whole(now.physical_dps()), delta(ItemStats::physical_dps)));
+                if now.elemental_dps() > 0.0 {
+                    cells.push((t.item_elem, whole(now.elemental_dps()), delta(ItemStats::elemental_dps)));
+                }
+                if now.chaos_dps() > 0.0 {
+                    cells.push((t.item_chaos, whole(now.chaos_dps()), delta(ItemStats::chaos_dps)));
+                }
+                cells.push((
+                    t.item_aps,
+                    format!("{:.2}", now.aps),
+                    delta2(now.aps, prev.map(|p| p.aps)),
+                ));
+                cells.push((
+                    t.item_crit,
+                    format!("{:.2}%", now.crit),
+                    delta2(now.crit, prev.map(|p| p.crit)),
+                ));
+            } else {
+                for (name, v, d) in [
+                    (s.p_armour, now.armour, delta(|s| s.armour)),
+                    (s.p_evasion, now.evasion, delta(|s| s.evasion)),
+                    (s.p_es, now.energy_shield, delta(|s| s.energy_shield)),
+                ] {
+                    if v > 0.0 {
+                        cells.push((name, whole(v), d));
+                    }
+                }
+                if now.block > 0.0 {
+                    cells.push((s.p_block, format!("{:.0}%", now.block), delta(|s| s.block)));
+                }
+            }
+            let cols = (((w + 8.0) / 78.0) as usize).clamp(1, cells.len().max(1));
+            let cw = w / cols as f32;
+            for row in cells.chunks(cols) {
+                let (r, _) = ui.allocate_exact_size(vec2(w, 32.0), Sense::hover());
+                for (i, (name, value, d)) in row.iter().enumerate() {
+                    let x = r.left() + i as f32 * cw;
+                    let mut job =
+                        LayoutJob::simple_singleline((*name).to_owned(), FontId::proportional(10.5), skin().text_faint);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(cw - 8.0);
+                    let g = ui.fonts_mut(|f| f.layout_job(job));
+                    let p = ui.painter();
+                    p.galley(pos2(x, r.top()), g, skin().text_faint);
+                    let vr = p.text(
+                        pos2(x, r.bottom()),
+                        Align2::LEFT_BOTTOM,
+                        value,
+                        semibold(13.5),
+                        skin().text,
+                    );
+                    if let Some((d, c)) = d {
+                        p.text(
+                            pos2(vr.right() + 5.0, r.bottom() - 1.0),
+                            Align2::LEFT_BOTTOM,
+                            d,
+                            semibold(10.5),
+                            *c,
+                        );
+                    }
+                }
+            }
+        })
+        .response;
+    if prev.is_some() {
+        block.on_hover_text(s.st_delta_tip);
+    }
+    quality
+}
+
+/// [`signed`] with two decimals (attack speed, crit).
+fn delta2(now: f64, prev: Option<f64>) -> Option<(String, Color32)> {
+    let d = now - prev?;
+    (d.abs() >= 0.005).then(|| {
+        if d > 0.0 {
+            (format!("+{d:.2}"), OK)
+        } else {
+            (format!("−{:.2}", -d), DANGER)
+        }
+    })
+}
+
+/// One bar split by the size of its parts.
+fn split_bar(ui: &mut Ui, parts: &[(f64, Color32)]) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 5.0), Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(r, CornerRadius::same(2), skin().bg4);
+    let total: f64 = parts.iter().map(|x| x.0).sum();
+    let mut x = r.left();
+    for (v, c) in parts.iter().filter(|x| x.0 > 0.0) {
+        let w = r.width() * (v / total) as f32;
+        let seg = Rect::from_min_max(pos2(x, r.top()), pos2((x + w - 1.0).max(x + 1.0), r.bottom()));
+        p.rect_filled(seg, CornerRadius::same(2), *c);
+        x += w;
     }
 }
 
@@ -302,19 +531,6 @@ pub fn req_text(s: &Ct, r: [u32; 4]) -> String {
         }
     }
     parts.join(", ")
-}
-
-fn centered_kv(ui: &mut Ui, k: &str, v: &str) {
-    ui.vertical_centered(|ui| {
-        let mut job = LayoutJob::default();
-        job.append(
-            &format!("{k}: "),
-            0.0,
-            TextFormat::simple(FontId::proportional(12.5), skin().text_faint),
-        );
-        job.append(v, 0.0, TextFormat::simple(semibold(12.5), skin().text));
-        ui.label(job);
-    });
 }
 
 /// Separator that fades out to both sides, in the rarity colour.
@@ -358,11 +574,11 @@ fn simple_mod(ui: &mut Ui, s: &Ct, item: &CraftItem, m: &RolledMod, color: Color
             ui.add(egui::Label::new(RichText::new(gt::stat_string(m.text())).size(12.5).color(color)).wrap())
         })
         .inner;
-    mod_tooltip(ui, s, None, item, m, &resp);
+    mod_tooltip(ui, s, None, item, m, &resp, |_| {});
 }
 
 /// Height of an empty affix slot (and about one affix line).
-const OPEN_ROW_H: f32 = 24.0;
+const OPEN_ROW_H: f32 = 28.0;
 
 fn open_row(ui: &mut Ui, label: &str) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), OPEN_ROW_H), Sense::hover());
@@ -389,9 +605,13 @@ fn open_row(ui: &mut Ui, label: &str) {
     );
 }
 
-fn affix_row(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, m: &RolledMod, is_new: bool) {
-    let pool = base_pool(item.base);
-    let tier = m.id.and_then(|i| pool.tier(i));
+/// One affix: tier, text, what it gives the item and where the roll sits. Everything is
+/// centred on the row, so one- and two-line texts line up with the badge.
+fn affix_row(ui: &mut Ui, s: &Ct, lang: Language, v: &ItemView, stats: &ItemStats, i: usize, is_new: bool) {
+    const BADGE: f32 = 28.0;
+    const METER: f32 = 26.0;
+    let (item, m) = (v.item, &v.item.affixes[i]);
+    let tier = m.id.and_then(|id| base_pool(item.base).tier(id));
     let color = if m.id.is_none() {
         skin().text_faint
     } else if m.fractured {
@@ -401,85 +621,115 @@ fn affix_row(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, m: &RolledMo
     } else {
         MOD_EXPLICIT
     };
+    let wanted = v.goals.iter().any(|g| g.met_by(item.base, m));
+    let gives = stats
+        .metric()
+        .and_then(|_| signed(stats.score() - ItemStats::without(item, i).score()));
+    let mut chips: Vec<(&str, Color32)> = Vec::new();
+    if is_new {
+        chips.push((s.new_mod, accent_hi()));
+    }
+    if wanted {
+        chips.push((s.goal_title, OK));
+    }
+    if m.fractured {
+        chips.push((s.fractured, MOD_FRACTURED));
+    }
+    if m.desecrated {
+        chips.push((s.desecrated, MOD_DESECRATED));
+    }
+    if m.id.is_none() {
+        chips.push((s.unknown_mod, WARN));
+    }
+    if m.id.is_some_and(|i| data().m(i).essence_only) {
+        chips.push((s.essence_only, MOD_CRAFTED));
+    }
+
     let w = ui.available_width();
-    // Hover background goes under the row: reserve its slot before the content.
-    let bg = ui.painter().add(egui::Shape::Noop);
-    let resp = ui
-        .allocate_ui_with_layout(vec2(w, 22.0), Layout::left_to_right(Align::Min), |ui| {
-            ui.spacing_mut().item_spacing.x = 8.0;
-            tier_badge(ui, tier);
-            let right_w = 44.0;
-            let text_w = (ui.available_width() - right_w).max(60.0);
-            let mut text = RichText::new(gt::stat_string(m.text())).size(12.5).color(color);
-            if m.id.is_none() {
-                text = text.italics();
-            }
-            ui.allocate_ui_with_layout(vec2(text_w, 18.0), Layout::top_down(Align::Min), |ui| {
-                ui.set_width(text_w);
-                ui.add(egui::Label::new(text).wrap());
-                let mut chips: Vec<(&str, Color32)> = Vec::new();
-                if m.fractured {
-                    chips.push((s.fractured, MOD_FRACTURED));
-                }
-                if m.desecrated {
-                    chips.push((s.desecrated, MOD_DESECRATED));
-                }
-                if m.id.is_none() {
-                    chips.push((s.unknown_mod, WARN));
-                }
-                if m.id.is_some_and(|i| data().m(i).essence_only) {
-                    chips.push((s.essence_only, MOD_CRAFTED));
-                }
-                if !chips.is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        for (t, c) in chips {
-                            chip(ui, t, c, c.gamma_multiply(0.12));
-                        }
-                    });
-                }
-            });
-            ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
-                ui.add_space(2.0);
-                if is_new {
-                    new_dot(ui, s);
-                } else if let Some(q) = m.roll_quality() {
-                    ui.add_space(4.0);
-                    roll_meter(ui, q).on_hover_text(s.roll_tip);
-                }
-            });
-        })
-        .response;
-    let resp = resp.interact(Sense::hover());
-    if resp.hovered() {
-        ui.painter().set(
-            bg,
-            egui::Shape::rect_filled(
-                resp.rect.expand2(vec2(4.0, 1.0)),
-                CornerRadius::same(R_SM),
-                skin().bg3.gamma_multiply(0.6),
-            ),
+    let gives_w = if stats.metric().is_some() { 46.0 } else { 0.0 };
+    let text_w = (w - BADGE - 10.0 - gives_w - METER - 12.0).max(60.0);
+    let mut format = TextFormat::simple(FontId::proportional(13.0), color);
+    format.italics = m.id.is_none();
+    let mut job = LayoutJob::single_section(gt::stat_string(m.text()), format);
+    job.wrap.max_width = text_w;
+    let text = ui.fonts_mut(|f| f.layout_job(job));
+    let chip_h = if chips.is_empty() { 0.0 } else { 18.0 };
+    let h = (text.size().y + chip_h + 10.0).max(OPEN_ROW_H);
+    let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+    let hover = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.1);
+    let p = ui.painter();
+    let back = r.expand2(vec2(6.0, 0.0));
+    if is_new {
+        p.rect_filled(back, CornerRadius::same(R_SM), accent().gamma_multiply(0.12));
+        gradient_rect(
+            p,
+            Rect::from_min_size(pos2(back.left(), back.top() + 4.0), vec2(2.5, back.height() - 8.0)),
+            1,
+            1.0,
         );
     }
-    mod_tooltip(ui, s, Some(lang), item, m, &resp);
-}
-
-fn new_dot(ui: &mut Ui, s: &Ct) {
-    let g = ui
-        .painter()
-        .layout_no_wrap(s.new_mod.to_uppercase(), semibold(9.0), accent_hi());
-    let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 10.0, 16.0), Sense::hover());
-    let p = ui.painter();
-    if !flat() {
-        glow(p, r, 8, accent(), 0.5);
+    if hover > 0.0 {
+        p.rect_filled(back, CornerRadius::same(R_SM), skin().bg3.gamma_multiply(0.6 * hover));
     }
-    p.rect_filled(r, CornerRadius::same(8), accent().gamma_multiply(0.22));
-    p.galley(pos2(r.left() + 5.0, r.center().y - g.size().y / 2.0), g, accent_hi());
+    let mid = r.center().y;
+    tier_badge(
+        p,
+        Rect::from_center_size(pos2(r.left() + BADGE / 2.0, mid), vec2(BADGE, 18.0)),
+        tier,
+    );
+    let x = r.left() + BADGE + 10.0;
+    let top = mid - (text.size().y + chip_h) / 2.0;
+    let chips_y = top + text.size().y + 2.0;
+    p.galley(pos2(x, top), text, color);
+    let mut cx = x;
+    for (label, c) in chips {
+        let g = p.layout_no_wrap(label.to_owned(), FontId::proportional(10.5), c);
+        let cr = Rect::from_min_size(pos2(cx, chips_y), vec2(g.size().x + 10.0, 16.0));
+        p.rect_filled(cr, CornerRadius::same(5), c.gamma_multiply(0.13));
+        p.galley(pos2(cr.left() + 5.0, cr.center().y - g.size().y / 2.0), g, c);
+        cx = cr.right() + 4.0;
+    }
+    if let Some(q) = m.roll_quality() {
+        let meter = Rect::from_center_size(pos2(r.right() - METER / 2.0, mid), vec2(METER, 6.0));
+        p.rect_filled(meter, CornerRadius::same(3), skin().bg4);
+        let mut fill = meter;
+        fill.set_width((METER * q as f32).max(4.0));
+        gradient_rect(p, fill, 3, 0.35 + 0.65 * q as f32);
+    }
+    if let Some((text, c)) = &gives {
+        p.text(
+            pos2(r.right() - METER - 10.0, mid),
+            Align2::RIGHT_CENTER,
+            text,
+            semibold(12.0),
+            *c,
+        );
+    }
+    mod_tooltip(ui, s, Some(lang), item, m, &resp, |ui| {
+        if let (Some((d, c)), Some(metric)) = (&gives, stats.metric()) {
+            ui.label(
+                sb(
+                    fmt1(s.mod_gives_fmt, format!("{d} {}", metric_name(s, lang, metric))),
+                    12.5,
+                )
+                .color(*c),
+            );
+        }
+        match (v.on_build)(i) {
+            None => {}
+            Some(None) => {
+                ui.label(RichText::new(s.mod_build_wait).size(12.0).color(skin().text_faint));
+            }
+            Some(Some((dps, ehp))) => {
+                let pct = |v: f64| signed(v).map_or_else(|| "0%".to_owned(), |(t, _)| format!("{t}%"));
+                let c = if dps > 0.05 || ehp > 0.05 { OK } else { skin().text_dim };
+                ui.label(sb(fmt2(s.mod_build_fmt, pct(dps), pct(ehp)), 12.5).color(c));
+            }
+        }
+    });
 }
 
-fn tier_badge(ui: &mut Ui, tier: Option<(u32, u32)>) {
-    let (r, _) = ui.allocate_exact_size(vec2(28.0, 18.0), Sense::hover());
-    let p = ui.painter();
+fn tier_badge(p: &egui::Painter, r: Rect, tier: Option<(u32, u32)>) {
     let (text, c) = match tier {
         Some((t, n)) => (format!("T{t}"), tier_color(t, n)),
         None => ("—".to_owned(), skin().text_faint),
@@ -498,12 +748,22 @@ fn tier_badge(ui: &mut Ui, tier: Option<(u32, u32)>) {
 }
 
 /// Hover details of a modifier: name, tier, level, range, group, tags.
-fn mod_tooltip(ui: &Ui, s: &Ct, lang: Option<Language>, item: &CraftItem, m: &RolledMod, resp: &egui::Response) {
+/// `worth`: what the modifier gives, under its name.
+fn mod_tooltip(
+    ui: &Ui,
+    s: &Ct,
+    lang: Option<Language>,
+    item: &CraftItem,
+    m: &RolledMod,
+    resp: &egui::Response,
+    worth: impl FnOnce(&mut Ui),
+) {
     smooth_tooltip(ui, resp, 320.0, |ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
         let Some(id) = m.id else {
             ui.label(sb(s.unknown_mod, 13.0).color(WARN));
             ui.label(RichText::new(s.unknown_mod_tip).size(12.0).color(skin().text_dim));
+            worth(ui);
             return;
         };
         let def = data().m(id);
@@ -513,6 +773,7 @@ fn mod_tooltip(ui: &Ui, s: &Ct, lang: Option<Language>, item: &CraftItem, m: &Ro
             def.name.as_str()
         };
         ui.label(sb(name, 14.0).color(skin().text));
+        worth(ui);
         if let Some((t, n)) = base_pool(item.base).tier(id) {
             ui.label(sb(fmt2(s.tier_fmt, t, n), 12.0).color(tier_color(t, n)));
         }
@@ -522,6 +783,13 @@ fn mod_tooltip(ui: &Ui, s: &Ct, lang: Option<Language>, item: &CraftItem, m: &Ro
                 .color(skin().text_dim),
         );
         if def.range_count() > 0 {
+            if let Some(q) = m.roll_quality() {
+                ui.label(
+                    RichText::new(format!("{}: {:.0}%", s.roll_tip, q * 100.0))
+                        .size(12.0)
+                        .color(skin().text_dim),
+                );
+            }
             ui.label(RichText::new(s.mod_range).size(11.0).color(skin().text_faint));
             ui.label(
                 RichText::new(gt::stat_string(def.render(&[])))

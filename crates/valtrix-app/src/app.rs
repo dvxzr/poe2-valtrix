@@ -30,6 +30,7 @@ pub enum Page {
     Build,
     Craft,
     Shop,
+    Mechanics,
     Planned(FeatureId),
     Settings,
     Logs,
@@ -66,6 +67,9 @@ pub struct ValtrixApp {
     pub(crate) craft: crate::pages::craft::CraftPage,
     pub(crate) shop: crate::pages::shop::ShopPage,
     pub(crate) dashboard: crate::pages::dashboard::DashboardPage,
+    pub(crate) expedition: crate::pages::expedition::ExpeditionPage,
+    /// Prices of the Expedition rewards over the game.
+    runes: crate::rune_overlay::RuneOverlay,
     /// Self-update from GitHub Releases (Settings → Updates).
     pub(crate) updates: crate::pages::updates::UpdatesUi,
     applied_scale: f32,
@@ -111,6 +115,9 @@ impl ValtrixApp {
         let shop = crate::pages::shop::ShopPage::new(&ctx, &paths, economy.service());
         // Start page: summaries of the other modules, play statistics from Client.txt (opt-in).
         let dashboard = crate::pages::dashboard::DashboardPage::new(&ctx, &paths, economy.service(), build.service());
+        let expedition = crate::pages::expedition::ExpeditionPage::default();
+        // Expedition reward prices: nothing happens until the hotkey is pressed.
+        let runes = crate::rune_overlay::RuneOverlay::new(economy.service());
         // GitHub Releases: a daily check (if enabled), installs only on a click.
         let updates = crate::pages::updates::UpdatesUi::new(&ctx, &paths);
         let trade = {
@@ -142,6 +149,11 @@ impl ValtrixApp {
                 if let Err(e) = svc.set_price_check(&config.hotkeys.price_check) {
                     tracing::warn!("hotkey registration failed: {e}");
                     hotkey_error = Some(e.to_string());
+                }
+                if config.expedition.reward_prices
+                    && let Err(e) = svc.set_expedition(Some(&config.hotkeys.expedition))
+                {
+                    tracing::warn!("expedition hotkey registration failed: {e}");
                 }
                 let hk_ctx = ctx.clone();
                 HotkeyService::set_handler(move |id| {
@@ -206,6 +218,8 @@ impl ValtrixApp {
             craft,
             shop,
             dashboard,
+            expedition,
+            runes,
             updates,
             hotkey_rx,
             capture_tx,
@@ -392,6 +406,29 @@ impl ValtrixApp {
     }
 }
 
+impl ValtrixApp {
+    /// Turns the Expedition reward prices on or off, or changes their hotkey.
+    pub(crate) fn apply_expedition_hotkey(&mut self, on: bool, spec: &str) {
+        let Some(svc) = self.hotkeys.as_mut() else {
+            return;
+        };
+        match svc.set_expedition(on.then_some(spec)) {
+            Ok(()) => {
+                self.cfg.expedition.reward_prices = on;
+                self.cfg.hotkeys.expedition = spec.to_owned();
+                self.mark_config_changed();
+            }
+            Err(e) => {
+                if self.cfg.expedition.reward_prices {
+                    let _ = svc.set_expedition(Some(&self.cfg.hotkeys.expedition));
+                }
+                let msg = fmt1(self.t().toast_hotkey_failed_fmt, &e);
+                self.toast(msg, DANGER);
+            }
+        }
+    }
+}
+
 /// Versions up to 0.2.0 could save a bare modifier ("Ctrl+ControlLeft") as a crafting
 /// shortcut; such a shortcut never fires, so it goes back to the default.
 fn repair_shortcuts(config: &mut AppConfig) {
@@ -482,6 +519,7 @@ impl eframe::App for ValtrixApp {
                     "craft" => Page::Craft,
                     "shop" => Page::Shop,
                     "dashboard" => Page::Dashboard,
+                    "mechanics" => Page::Mechanics,
                     _ => Page::PriceCheck,
                 };
                 self.pc_settings = page == "pc-settings";
@@ -532,10 +570,19 @@ impl eframe::App for ValtrixApp {
                     self.cfg.appearance.glow_preset = p;
                 }
             }
-            if shot.tick(ctx, overlay_id())
-                && let Some(&text) = self.demo_items.get(shot.item)
-            {
-                self.check_text(ctx, text, Some((140, 120)));
+            // `VALTRIX_DEV_RUNES=<picture>`: the reward prices over a picture of the game.
+            let runes = std::env::var("VALTRIX_DEV_RUNES").ok();
+            let small = if runes.is_some() {
+                crate::rune_overlay::id()
+            } else {
+                overlay_id()
+            };
+            if shot.tick(ctx, small) {
+                if let Some(path) = &runes {
+                    self.runes.dev_fixture(ctx, path);
+                } else if let Some(&text) = self.demo_items.get(shot.item) {
+                    self.check_text(ctx, text, Some((140, 120)));
+                }
             }
             self.devshot = Some(shot);
         }
@@ -552,6 +599,7 @@ impl eframe::App for ValtrixApp {
             None => {}
         }
         let pc_id = self.hotkeys.as_ref().and_then(|h| h.price_check_id());
+        let runes_id = self.hotkeys.as_ref().and_then(|h| h.expedition_id());
         while let Ok(id) = self.hotkey_rx.try_recv() {
             // Pressed while a new combination is being recorded in this window: the user
             // chose the current one again. Elsewhere (in game) it works as always.
@@ -560,7 +608,11 @@ impl eframe::App for ValtrixApp {
             if Some(id) == pc_id && !recording && self.cfg.price_check.enabled {
                 self.on_price_check_hotkey(ctx);
             }
+            if Some(id) == runes_id && !self.expedition.recording() {
+                self.runes.press(ctx);
+            }
         }
+        self.runes.poll(ctx, &self.cfg);
         while let Ok((result, cursor)) = self.capture_rx.try_recv() {
             self.capture_busy = false;
             // The hotkey toggles: pressed again while the overlay is open, it closes the
@@ -743,6 +795,7 @@ impl eframe::App for ValtrixApp {
                                 self.page = Page::Settings;
                             }
                         }
+                        Page::Mechanics => self.page_mechanics(ui),
                         Page::Planned(id) => self.page_planned(ui, id),
                         Page::Settings => self.page_settings(ui),
                         Page::Logs => self.page_logs(ui),
@@ -770,6 +823,7 @@ impl eframe::App for ValtrixApp {
         }
         self.show_toasts(&ctx);
         overlay::show(&ctx, &self.shared);
+        self.runes.show(&ctx);
     }
 }
 
@@ -953,6 +1007,7 @@ impl ValtrixApp {
                 FeatureId::BuildTracker => t.feat_build_tracker,
                 FeatureId::Crafting => t.feat_crafting,
                 FeatureId::Shop => t.feat_shop,
+                FeatureId::Mechanics => crate::pages::expedition::strings::et(self.cfg.general.language).mechanics,
             };
             let page = match f.id {
                 FeatureId::Dashboard => Page::Dashboard,
@@ -961,6 +1016,7 @@ impl ValtrixApp {
                 FeatureId::BuildTracker => Page::Build,
                 FeatureId::Crafting => Page::Craft,
                 FeatureId::Shop => Page::Shop,
+                FeatureId::Mechanics => Page::Mechanics,
                 #[allow(unreachable_patterns)]
                 other => Page::Planned(other),
             };
@@ -1101,5 +1157,6 @@ fn feature_icon(id: FeatureId) -> Icon {
         FeatureId::BuildTracker => Icon::Shield,
         FeatureId::Crafting => Icon::Hammer,
         FeatureId::Shop => Icon::Bag,
+        FeatureId::Mechanics => Icon::Compass,
     }
 }

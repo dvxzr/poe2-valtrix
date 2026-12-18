@@ -89,13 +89,46 @@ pub fn read_clipboard_text() -> Option<String> {
     imp::read_text().ok().filter(|s| !s.trim().is_empty())
 }
 
+/// What [`close_tab`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseTab {
+    Closed,
+    /// The user still holds a modifier key: try again shortly.
+    KeysHeld,
+    /// Another window or tab is in front now, or the input was blocked.
+    Gone,
+}
+
+/// The browser window in front, when the text just copied came from it: the tab the user has
+/// copied from. Call it right after the clipboard changed. Some browsers leave the clipboard
+/// without an owner; then the window in front decides. A known other owner means no tab.
+pub fn copied_from_browser() -> Option<crate::window::Foreground> {
+    let front = crate::window::foreground()?;
+    let same = imp::clipboard_owner_process().is_none_or(|owner| owner == front.process);
+    (same && crate::window::is_browser(front.process)).then_some(front)
+}
+
+/// Closes the tab shown in `target` with one Ctrl+W, only while that window is still in
+/// front with the same title (so the same tab).
+pub fn close_tab(target: &crate::window::Foreground) -> CloseTab {
+    if crate::window::foreground().as_ref() != Some(target) {
+        CloseTab::Gone
+    } else if imp::modifier_held() {
+        CloseTab::KeysHeld
+    } else if imp::send_close_tab() {
+        CloseTab::Closed
+    } else {
+        CloseTab::Gone
+    }
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{CaptureError, CopyKeys};
-    use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
+    use windows::Win32::System::DataExchange::{GetClipboardOwner, GetClipboardSequenceNumber};
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
-        VIRTUAL_KEY, VK_C, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+        VIRTUAL_KEY, VK_C, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_W,
     };
 
     pub fn sequence_number() -> u32 {
@@ -141,6 +174,31 @@ mod imp {
     fn is_down(vk: VIRTUAL_KEY) -> bool {
         // SAFETY: plain query.
         unsafe { (GetAsyncKeyState(vk.0 as i32) as u16 & 0x8000) != 0 }
+    }
+
+    /// Process that put the current content on the clipboard.
+    pub fn clipboard_owner_process() -> Option<u32> {
+        // SAFETY: plain queries; the window handle is only passed back to Win32.
+        unsafe { GetClipboardOwner().ok().and_then(crate::window::process_of) }
+    }
+
+    pub fn modifier_held() -> bool {
+        [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+            .into_iter()
+            .any(is_down)
+    }
+
+    /// One Ctrl+W. The caller checks the window and the modifier keys.
+    pub fn send_close_tab() -> bool {
+        let inputs = [
+            key(VK_CONTROL, false),
+            key(VK_W, false),
+            key(VK_W, true),
+            key(VK_CONTROL, true),
+        ];
+        // SAFETY: `inputs` is a valid array of INPUT structs and cbsize matches.
+        let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
+        sent as usize == inputs.len()
     }
 
     /// Sends exactly one copy combination in a single `SendInput` call.
@@ -192,6 +250,15 @@ mod imp {
     }
     pub fn write_text(_: &str) -> Result<(), CaptureError> {
         Err(CaptureError::Unsupported)
+    }
+    pub fn clipboard_owner_process() -> Option<u32> {
+        None
+    }
+    pub fn modifier_held() -> bool {
+        false
+    }
+    pub fn send_close_tab() -> bool {
+        false
     }
     pub fn send_copy(_: CopyKeys) -> Result<(), CaptureError> {
         Err(CaptureError::Unsupported)

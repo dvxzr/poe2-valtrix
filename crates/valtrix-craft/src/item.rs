@@ -55,6 +55,25 @@ impl RolledMod {
         }
     }
 
+    /// A known modifier with every value in the middle of its range.
+    pub fn middle(id: ModIdx) -> Self {
+        let m = data().m(id);
+        Self {
+            id: Some(id),
+            side: m.kind.side(),
+            values: m
+                .ranges()
+                .map(|(a, b, d)| {
+                    let k = 10f64.powi(i32::from(d));
+                    ((a + b) / 2.0 * k).round() / k
+                })
+                .collect(),
+            fractured: false,
+            desecrated: m.is_desecrated(),
+            unknown_text: None,
+        }
+    }
+
     pub fn unknown(text: String, side: Option<Side>) -> Self {
         Self {
             id: None,
@@ -116,8 +135,12 @@ pub struct CraftItem {
     pub implicits: Vec<RolledMod>,
     /// Corruption enchantments.
     pub enchants: Vec<RolledMod>,
+    /// Socketed runes of an imported item (text only; crafting keeps them).
+    pub runes: Vec<RolledMod>,
     /// Prefixes and suffixes (each with its `side`), in the order they were added.
     pub affixes: Vec<RolledMod>,
+    /// Quality, % (0 without any).
+    pub quality: u32,
     pub corrupted: bool,
     /// Rune sockets added by corruption (the base sockets are not modelled).
     pub extra_sockets: u8,
@@ -135,7 +158,9 @@ impl CraftItem {
             rarity: Rarity::Normal,
             implicits: b.implicits.iter().map(|&i| RolledMod::roll(i, rng)).collect(),
             enchants: Vec::new(),
+            runes: Vec::new(),
             affixes: Vec::new(),
+            quality: 0,
             corrupted: false,
             extra_sockets: 0,
             name: None,
@@ -200,13 +225,19 @@ impl CraftItem {
             .filter(|_| self.rarity == Rarity::Rare)
             .unwrap_or("Crafted Item");
         let mut out = format!(
-            "Item Class: {}\nRarity: Rare\n{name}\n{}\n--------\nItem Level: {}\n",
+            "Item Class: {}\nRarity: Rare\n{name}\n{}\n--------\n{}Item Level: {}\n",
             game_class(self.class()),
             self.base_name(),
+            if self.quality > 0 {
+                format!("Quality: +{}% (augmented)\n--------\n", self.quality)
+            } else {
+                String::new()
+            },
             self.ilvl
         );
         for (mods, tag) in [
             (&self.enchants, " (enchant)"),
+            (&self.runes, " (rune)"),
             (&self.implicits, " (implicit)"),
             (&self.affixes, ""),
         ] {

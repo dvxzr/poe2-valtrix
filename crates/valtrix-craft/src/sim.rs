@@ -19,6 +19,8 @@ pub struct Step {
     pub events: Vec<Event>,
     /// Omens consumed by the action (indices into the rules).
     pub omens: Vec<usize>,
+    /// How many times the action was used (more than 1: repeated until a goal).
+    pub times: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -38,6 +40,7 @@ impl Simulator {
                 action: None,
                 events: Vec::new(),
                 omens: Vec::new(),
+                times: 1,
             }],
             cursor: 0,
             seed,
@@ -63,15 +66,33 @@ impl Simulator {
     /// the consumed omens are returned.
     pub fn apply(&mut self, action: Action, omens: &[usize]) -> Result<Vec<usize>, Blocked> {
         let out = apply(&self.steps[self.cursor].item, action, omens, &mut self.rng)?;
+        self.push(out.item, action, out.events, out.omens_used.clone(), 1);
+        Ok(out.omens_used)
+    }
+
+    /// Adds a step after the current one; what could be redone is dropped.
+    pub(crate) fn push(&mut self, item: CraftItem, action: Action, events: Vec<Event>, omens: Vec<usize>, times: u32) {
         self.steps.truncate(self.cursor + 1);
         self.steps.push(Step {
-            item: out.item,
+            item,
             action: Some(action),
-            events: out.events,
-            omens: out.omens_used.clone(),
+            events,
+            omens,
+            times,
         });
         self.cursor += 1;
-        Ok(out.omens_used)
+    }
+
+    pub(crate) fn rng_mut(&mut self) -> &mut Rng {
+        &mut self.rng
+    }
+
+    /// Sets the quality in the whole history: it is a condition of the craft, not a
+    /// step, so steps stay comparable.
+    pub fn set_quality(&mut self, quality: u32) {
+        for s in &mut self.steps {
+            s.item.quality = quality;
+        }
     }
 
     /// Replaces the current item without a currency (e.g. a new item level); the
@@ -130,11 +151,11 @@ impl Simulator {
         let mut out = BTreeMap::new();
         for s in &self.steps[1..=self.cursor] {
             if let Some(a) = s.action {
-                *out.entry(a.name()).or_insert(0) += 1;
+                *out.entry(a.name()).or_insert(0) += s.times;
             }
             for &o in &s.omens {
                 if let Some(def) = crate::rules::rules().omens.get(o) {
-                    *out.entry(def.name.as_str()).or_insert(0) += 1;
+                    *out.entry(def.name.as_str()).or_insert(0) += s.times;
                 }
             }
         }

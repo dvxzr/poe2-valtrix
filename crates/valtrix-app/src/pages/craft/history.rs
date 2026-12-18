@@ -3,15 +3,16 @@
 
 use std::sync::Arc;
 
+use egui::text::{LayoutJob, TextFormat};
 use egui::{Align, CornerRadius, FontId, Layout, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use valtrix_craft::craft::{Event, VaalOutcome};
 use valtrix_craft::pool::base_pool;
 use valtrix_craft::rng::Rng;
-use valtrix_craft::{RolledMod, Simulator};
+use valtrix_craft::{ItemStats, RolledMod, Simulator};
 use valtrix_economy::Overview;
 use valtrix_pricecheck::currency::{Currency, format_amount};
 
-use super::card::{rarity_color, rarity_name, tier_color};
+use super::card::{rarity_color, rarity_name, signed, tier_color};
 use super::strings::Ct;
 use crate::game_text as gt;
 use crate::i18n::fmt1;
@@ -131,8 +132,13 @@ pub fn history_card(
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let cursor = sim.cursor();
+                let mut before = None;
                 for (i, step) in sim.steps().iter().enumerate() {
-                    if step_row(ui, s, i, step, i == cursor, i > cursor).clicked() {
+                    let score = ItemStats::of(&step.item);
+                    let score = score.metric().map(|_| score.score());
+                    let row = step_row(ui, s, i, step, (score, before), i == cursor, i > cursor);
+                    before = score;
+                    if row.clicked() {
                         jump = Some(i);
                     }
                 }
@@ -168,6 +174,7 @@ fn step_row(
     s: &Ct,
     i: usize,
     step: &valtrix_craft::sim::Step,
+    (score, before): (Option<f64>, Option<f64>),
     current: bool,
     undone: bool,
 ) -> egui::Response {
@@ -179,13 +186,30 @@ fn step_row(
         ui.horizontal(|ui| {
             ui.add_space(8.0);
             let title = match step.action {
+                Some(a) if step.times > 1 => format!("{} × {}", gt::name(a.name()), step.times),
                 Some(a) => gt::name(a.name()).to_owned(),
                 None => s.hist_start.to_owned(),
             };
-            ui.label(
-                sb(format!("{}. {title}", i), 12.0)
-                    .color(if current { accent_hi() } else { skin().text }.gamma_multiply(alpha)),
-            );
+            // The item's DPS / defence after the step and the change stay on the right.
+            let mut right = LayoutJob::default();
+            if let Some(v) = score {
+                if let Some((d, c)) = before.and_then(|b| signed(v - b)) {
+                    right.append(&d, 0.0, TextFormat::simple(semibold(10.5), c.gamma_multiply(alpha)));
+                }
+                let c = skin().text_dim.gamma_multiply(alpha);
+                right.append(&format!("{v:.0}"), 6.0, TextFormat::simple(semibold(11.5), c));
+            }
+            let right = ui.fonts_mut(|f| f.layout_job(right));
+            let row = ui.available_rect_before_wrap();
+            let w = ui.available_width() - right.size().x - 14.0;
+            let color = if current { accent_hi() } else { skin().text }.gamma_multiply(alpha);
+            let resp = ui
+                .allocate_ui_with_layout(vec2(w, 16.0), Layout::left_to_right(Align::Min), |ui| {
+                    ui.add(egui::Label::new(sb(format!("{i}. {title}"), 12.0).color(color)).wrap());
+                })
+                .response;
+            let at = pos2(row.right() - 8.0 - right.size().x, resp.rect.top() + 1.0);
+            ui.painter().galley(at, right, color);
         });
         for e in &step.events {
             if let Some((text, color)) = event_line(s, &step.item, e) {
@@ -274,7 +298,7 @@ fn event_line(s: &Ct, item: &valtrix_craft::CraftItem, e: &Event) -> Option<(Str
 }
 
 /// Price of one item in exalted orbs, by its official name.
-fn price_ex(prices: &[Arc<Overview>], name: &str) -> Option<f64> {
+pub fn price_ex(prices: &[Arc<Overview>], name: &str) -> Option<f64> {
     if name == "Exalted Orb" {
         return Some(1.0);
     }

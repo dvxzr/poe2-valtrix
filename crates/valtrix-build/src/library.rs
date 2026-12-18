@@ -29,7 +29,8 @@ pub struct SavedBuild {
     pub note: String,
     /// The build as the importer reads it (a PoB code, PoB XML, tree link …).
     pub text: String,
-    /// The build-site link it came from (`pobb.in/abc`), for display.
+    /// Where it is refreshed from: a build-site link (`pobb.in/abc`) or a poe.ninja
+    /// character page (`https://poe.ninja/…`, opened in the browser only).
     pub link: Option<String>,
     /// Unix seconds.
     pub added: u64,
@@ -208,6 +209,14 @@ impl Library {
                 b.name = name.to_owned();
             }
             b.note = note.trim().to_owned();
+            self.save();
+        }
+    }
+
+    /// Sets where a build is refreshed from (a build-site link or a poe.ninja page).
+    pub fn set_link(&mut self, id: u64, link: Option<String>) {
+        if let Some(b) = self.get_mut(id).filter(|b| b.link != link) {
+            b.link = link;
             self.save();
         }
     }

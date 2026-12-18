@@ -596,7 +596,7 @@ fn load_png(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<TextureHand
         .to_rgba8();
     let size = [img.width() as usize, img.height() as usize];
     let color = ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-    Some(ctx.load_texture(format!("cur-{name}"), color, TextureOptions::LINEAR))
+    Some(ctx.load_texture(format!("cur-{name}"), color, crate::icons::PICTURE))
 }
 
 /// Game icon texture for a currency, if it loaded.

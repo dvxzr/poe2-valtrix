@@ -1,29 +1,49 @@
 //! Currency palette: tiles grouped Orbs / Greater / Perfect / Essences / Omens. A tile
-//! that cannot be used now is dimmed and says why; hovering shows what it does and
-//! the equal-weight odds for the current item.
+//! that cannot be used now is dimmed and says why; hovering shows what it does, the
+//! equal-weight odds for the current item, the likely damage or defence after it and the
+//! chance for the wanted modifiers.
 
 use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use valtrix_core::config::Language;
 use valtrix_craft::craft::{Blocked, Preview, check, preview};
 use valtrix_craft::data::{EssenceTier, data};
+use valtrix_craft::plan::{self, Outlook};
 use valtrix_craft::pool::PoolOdds;
 use valtrix_craft::rules::{CurrencyTier, OmenEffect};
-use valtrix_craft::{Action, CurrencyKind, Rarity, Simulator, rules};
-use valtrix_pricecheck::currency::Currency;
+use valtrix_craft::{Action, CraftItem, CurrencyKind, ItemStats, Rarity, Simulator, rules};
+use valtrix_pricecheck::currency::{Currency, format_amount};
 
+use super::card::{metric_name, signed};
+use super::goal::{GoalState, MAX_REPEAT};
 use super::strings::{Ct, essence_short, kind_short, tag_label};
 use crate::game_text as gt;
 use crate::i18n::{fmt1, fmt2};
 use crate::theme::*;
 use crate::widgets::*;
 
-/// Tile size: an icon square with a short label underneath.
+/// Smallest tile size: an icon square with a short label underneath.
 const TILE_W: f32 = 56.0;
 const TILE_H: f32 = 60.0;
 const ICON: f32 = 30.0;
 
+/// What the tooltips need besides the item.
+struct Hints<'a> {
+    omens: &'a [usize],
+    goals: &'a GoalState,
+    /// Price of a currency in exalted orbs, when prices are loaded.
+    price: &'a dyn Fn(&str) -> Option<f64>,
+}
+
+impl Hints<'_> {
+    /// The click repeats this currency until a wanted modifier.
+    fn repeats(&self, a: Action) -> bool {
+        self.goals.repeat && !self.goals.goals.is_empty() && a.currency().is_some_and(|c| c.kind == CurrencyKind::Chaos)
+    }
+}
+
 /// Draws the palette; uses the clicked currency on the simulator. Returns the omens a
 /// successful action consumed.
+#[allow(clippy::too_many_arguments)]
 pub fn palette(
     ui: &mut Ui,
     s: &Ct,
@@ -31,6 +51,8 @@ pub fn palette(
     sim: &mut Simulator,
     omens: &mut Vec<usize>,
     ess_tier: &mut EssenceTier,
+    goals: &mut GoalState,
+    price: &dyn Fn(&str) -> Option<f64>,
 ) -> Vec<usize> {
     let mut clicked: Option<Action> = None;
     card(ui, |ui| {
@@ -44,6 +66,11 @@ pub fn palette(
         });
         ui.add_space(6.0);
         let item = sim.current().clone();
+        let hints = Hints {
+            omens: &omens.clone(),
+            goals,
+            price,
+        };
         for (tier, label) in [
             (CurrencyTier::Orb, s.group_orbs),
             (CurrencyTier::Greater, s.group_greater),
@@ -60,7 +87,11 @@ pub fn palette(
                     let a = Action::Currency(i);
                     let state = check(&item, a, omens);
                     let resp = currency_tile(ui, lang, state.is_ok(), c.kind, c.tier);
-                    action_tooltip(ui, s, lang, &item, a, omens, &resp);
+                    if state.is_ok() && hints.repeats(a) {
+                        let r = Rect::from_min_size(resp.rect.left_top() + vec2(4.0, 4.0), vec2(11.0, 11.0));
+                        paint_icon(ui.painter(), r, Icon::Refresh, accent_hi());
+                    }
+                    action_tooltip(ui, s, lang, &item, a, &hints, &resp);
                     if resp.clicked() && state.is_ok() {
                         clicked = Some(a);
                     }
@@ -107,7 +138,7 @@ pub fn palette(
                     let a = Action::Essence(i);
                     let ok = check(&item, a, omens).is_ok();
                     let resp = essence_tile(ui, lang, i, ok);
-                    action_tooltip(ui, s, lang, &item, a, omens, &resp);
+                    action_tooltip(ui, s, lang, &item, a, &hints, &resp);
                     if resp.clicked() && ok {
                         clicked = Some(a);
                     }
@@ -142,13 +173,23 @@ pub fn palette(
             }
         });
     });
-    let mut used = Vec::new();
-    if let Some(a) = clicked
-        && let Ok(u) = sim.apply(a, omens)
-    {
-        used = u;
+    let Some(a) = clicked else {
+        return Vec::new();
+    };
+    let repeat = Hints { omens, goals, price }.repeats(a);
+    goals.last = None;
+    if repeat {
+        match plan::repeat(sim, a, omens, &goals.goals, MAX_REPEAT) {
+            Ok(r) => {
+                let used = r.omens_used.clone();
+                goals.last = Some(r);
+                used
+            }
+            Err(_) => Vec::new(),
+        }
+    } else {
+        sim.apply(a, omens).unwrap_or_default()
     }
-    used
 }
 
 fn conflicts(a: OmenEffect, b: OmenEffect) -> bool {
@@ -180,7 +221,12 @@ fn kind_currency(kind: CurrencyKind) -> Option<Currency> {
 /// Tile frame: raised tile with a short label, hover lift, dimmed when unusable.
 /// Returns the icon rect.
 fn tile_frame(ui: &mut Ui, label: &str, enabled: bool, active: bool) -> (egui::Response, Rect) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(TILE_W, TILE_H), Sense::click());
+    // Tiles share the row's width, so a row always ends at the card's edge.
+    let row = ui.max_rect().width();
+    let gap = ui.spacing().item_spacing.x;
+    let n = ((row + gap) / (TILE_W + gap)).floor().max(1.0);
+    let w = ((row + gap) / n - gap).floor();
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, TILE_H), Sense::click());
     let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.12);
     let a = anim(ui.ctx(), resp.id.with("a"), active, 0.16);
     let p = ui.painter();
@@ -466,15 +512,7 @@ pub fn family_label(f: &valtrix_craft::pool::Family) -> String {
     if text.is_empty() { def.family.clone() } else { text }
 }
 
-fn action_tooltip(
-    ui: &Ui,
-    s: &Ct,
-    lang: Language,
-    item: &valtrix_craft::CraftItem,
-    a: Action,
-    omens: &[usize],
-    resp: &egui::Response,
-) {
+fn action_tooltip(ui: &Ui, s: &Ct, lang: Language, item: &CraftItem, a: Action, hints: &Hints, resp: &egui::Response) {
     smooth_tooltip(ui, resp, 330.0, |ui| {
         ui.spacing_mut().item_spacing.y = 3.0;
         ui.label(sb(gt::name(a.name()), 14.0).color(skin().text));
@@ -507,18 +545,169 @@ fn action_tooltip(
             }
         }
         ui.add_space(4.0);
-        match preview(item, a, omens) {
+        match preview(item, a, hints.omens) {
             Err(b) => {
                 ui.label(sb(blocked_text(s, b), 12.5).color(DANGER));
             }
             Ok(pv) => {
+                outlook_body(ui, s, lang, item, a, hints);
                 preview_body(ui, s, lang, a, &pv);
-                ui.label(RichText::new(s.click_to_use).size(11.0).color(accent_hi()));
+                additions(ui, s, lang, item, &pv);
+                let click = if hints.repeats(a) { s.out_repeat } else { s.click_to_use };
+                ui.label(RichText::new(click).size(11.0).color(accent_hi()));
             }
         }
         ui.add_space(4.0);
         ui.label(RichText::new(s.odds_note).size(10.5).color(skin().text_faint));
     });
+}
+
+/// Sampled outcomes, kept while the item, the currency and the goal stay the same.
+fn outlook(ctx: &egui::Context, item: &CraftItem, a: Action, hints: &Hints) -> Option<Outlook> {
+    const SAMPLES: u32 = 1500;
+    let key = egui::Id::unique((
+        "craft-outlook",
+        format!("{item:?}{a:?}{:?}{:?}", hints.omens, hints.goals.goals),
+    ));
+    let slot = egui::Id::unique("craft-outlook-last");
+    if let Some((k, v)) = ctx.data(|d| d.get_temp::<(egui::Id, Option<Outlook>)>(slot))
+        && k == key
+    {
+        return v;
+    }
+    let v = plan::outlook(item, a, hints.omens, &hints.goals.goals, SAMPLES).ok();
+    ctx.data_mut(|d| d.insert_temp(slot, (key, v)));
+    v
+}
+
+/// The item after the currency: its damage or defence and the wanted modifiers.
+fn outlook_body(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, a: Action, hints: &Hints) {
+    if a.currency().is_some_and(|c| c.kind == CurrencyKind::Fracture) {
+        return;
+    }
+    let Some(o) = outlook(ui.ctx(), item, a, hints) else {
+        return;
+    };
+    let stats = ItemStats::of(item);
+    if let (Some([lo, avg, hi]), Some(metric)) = (o.score, stats.metric()) {
+        let now = stats.score();
+        ui.label(
+            RichText::new(format!("{}: {}", s.out_title, metric_name(s, lang, metric)))
+                .size(11.0)
+                .color(skin().text_faint),
+        );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(sb(format!("{avg:.0}"), 17.0).color(skin().text));
+            if let Some((d, c)) = signed(avg - now) {
+                ui.label(sb(d, 12.5).color(c));
+            }
+            ui.label(RichText::new(s.out_avg).size(11.5).color(skin().text_faint));
+        });
+        score_range(ui, lo, avg, hi, now);
+        ui.label(
+            RichText::new(fmt1(s.out_better_fmt, pct(o.better)))
+                .size(12.0)
+                .color(if o.better >= 0.5 { OK } else { skin().text_dim }),
+        );
+        ui.add_space(4.0);
+    }
+    if !hints.goals.goals.is_empty() {
+        if o.goal_up >= 0.001 {
+            let uses = 1.0 / o.goal_up;
+            let mut text = fmt1(s.out_goal_fmt, pct(o.goal_up));
+            // Only a currency that can be used again has a price per success.
+            if a.currency().is_some_and(|c| c.kind == CurrencyKind::Chaos) {
+                text = format!("{text}  ·  {}", fmt1(s.out_goal_uses_fmt, format!("{uses:.0}")));
+                if let Some(p) = (hints.price)(a.name()) {
+                    text = format!("{text}  ·  ≈ {} ex", format_amount(p * uses));
+                }
+            }
+            ui.label(sb(text, 12.5).color(OK));
+        } else if plan::goals_met(item, &hints.goals.goals) < hints.goals.goals.len() {
+            ui.label(RichText::new(s.out_goal_none).size(11.5).color(skin().text_faint));
+        }
+        if o.goal_down >= 0.001 {
+            ui.label(
+                RichText::new(fmt1(s.out_goal_lose_fmt, pct(o.goal_down)))
+                    .size(12.0)
+                    .color(WARN),
+            );
+        }
+        ui.add_space(4.0);
+    }
+}
+
+/// Lowest to highest outcome with the average and where the item is now.
+fn score_range(ui: &mut Ui, lo: f64, avg: f64, hi: f64, now: f64) {
+    let w = ui.available_width().clamp(200.0, 310.0);
+    let (r, _) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
+    let p = ui.painter();
+    let (min, max) = (lo.min(now), hi.max(now));
+    let span = (max - min).max(1.0);
+    let y = r.top() + 5.0;
+    let x = |v: f64| r.left() + 4.0 + (r.width() - 8.0) * ((v - min) / span) as f32;
+    let track = Rect::from_min_max(pos2(r.left() + 4.0, y - 2.0), pos2(r.right() - 4.0, y + 2.0));
+    p.rect_filled(track, CornerRadius::same(2), skin().bg4);
+    let fill = Rect::from_min_max(pos2(x(lo), y - 2.0), pos2(x(hi).max(x(lo) + 2.0), y + 2.0));
+    gradient_rect(p, fill, 2, 0.9);
+    p.line_segment(
+        [pos2(x(now), y - 5.0), pos2(x(now), y + 5.0)],
+        Stroke::new(2.0, skin().text),
+    );
+    p.circle_filled(pos2(x(avg), y), 4.0, accent_hi());
+    let font = FontId::proportional(11.0);
+    p.text(
+        r.left_bottom(),
+        Align2::LEFT_BOTTOM,
+        format!("{lo:.0}"),
+        font.clone(),
+        skin().text_dim,
+    );
+    p.text(
+        r.right_bottom(),
+        Align2::RIGHT_BOTTOM,
+        format!("{hi:.0}"),
+        font,
+        skin().text_dim,
+    );
+}
+
+/// The new modifiers that would raise the item's damage or defence most.
+fn additions(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, pv: &Preview) {
+    let (Some(o), None) = (&pv.adds, pv.removes_from) else {
+        return;
+    };
+    let Some(metric) = ItemStats::of(item).metric() else {
+        return;
+    };
+    let side = match (o.prefixes, o.suffixes) {
+        (_, 0) => Some(valtrix_craft::Side::Prefix),
+        (0, _) => Some(valtrix_craft::Side::Suffix),
+        _ => None,
+    };
+    let best = plan::best_additions(item, side);
+    if best.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    ui.label(
+        RichText::new(format!("{}: {}", s.out_best, metric_name(s, lang, metric)))
+            .size(11.0)
+            .color(skin().text_faint),
+    );
+    for g in best.iter().take(4) {
+        let text = gt::stat_string(data().m(g.id).render(&[])).replace('\n', " / ");
+        let gain = signed(g.gain).map(|x| x.0).unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let (r, _) = ui.allocate_exact_size(vec2(40.0, 16.0), Sense::hover());
+            ui.painter()
+                .text(r.right_center(), Align2::RIGHT_CENTER, gain, semibold(12.0), OK);
+            ui.add(egui::Label::new(RichText::new(text).size(11.5).color(MOD_EXPLICIT)).truncate());
+        });
+    }
+    ui.add_space(4.0);
 }
 
 fn preview_body(ui: &mut Ui, s: &Ct, lang: Language, a: Action, pv: &Preview) {

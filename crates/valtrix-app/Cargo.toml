@@ -25,6 +25,7 @@ valtrix-pricecheck.workspace = true
 valtrix-platform.workspace = true
 valtrix-update.workspace = true
 valtrix-pobcalc.workspace = true
+valtrix-expedition.workspace = true
 eframe.workspace = true
 egui.workspace = true
 tracing.workspace = true

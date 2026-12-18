@@ -6,9 +6,9 @@
 //! folder is listed when the page opens and on Refresh), a PoB code / `pobb.in` /
 //! `pastebin.com` link / passive tree link pasted here (a link is downloaded once,
 //! see `valtrix-build`), an in-game Build Planner `.build` file dropped on the page, or
-//! poe.ninja's "Copy code": Refresh opens the character's poe.ninja page in the browser
-//! and, for up to two minutes, watches the clipboard for the code the user copies
-//! there. The clipboard is read only during that watch (and when Paste is clicked).
+//! poe.ninja's code: Refresh opens the character's poe.ninja page in the browser, reads
+//! the code from that page's own field (see `valtrix_platform::browser`) and, for up to
+//! two minutes, also watches the clipboard in case the user copies it. The clipboard is read only during that watch (and when Paste is clicked).
 //! The app never calls poe.ninja's character / build endpoints.
 //!
 //! The user's own character is saved; any other build can be viewed temporarily
@@ -27,6 +27,7 @@ mod gems;
 mod library;
 mod power;
 mod sheet;
+mod similar;
 pub(crate) mod strings;
 mod supports;
 mod trade;
@@ -43,10 +44,11 @@ use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Frame, Galley, Layout, Margin, Rect, RichText, Sense, Stroke,
     StrokeKind, Ui, pos2, vec2,
 };
-use valtrix_build::profile::{ProfileRef, account_display, account_page_url, league_slug, parse_link};
+use valtrix_build::profile::{ProfileRef, account_display, account_page_url, character_page, league_slug, parse_link};
 use valtrix_build::{BuildService, BuildState, Character, ImportError, Input, LocalBuild, Source};
 use valtrix_core::config::{AppConfig, Language};
 use valtrix_core::paths::AppPaths;
+use valtrix_platform::browser::{PageWatch, Wanted};
 use valtrix_poe_data::trade_data::{LEAGUES, resolve_league};
 
 use crate::i18n::{Tr, fmt1, fmt2, tr};
@@ -61,6 +63,9 @@ const DEV_TARGET: &str = include_str!("../../../../tests/fixtures/build/pob-targ
 
 /// How long Refresh watches the clipboard for a code.
 const WATCH_FOR: Duration = Duration::from_secs(120);
+/// How often the watch looks at the clipboard's sequence number (the text is read only
+/// when the number changes).
+const WATCH_POLL: Duration = Duration::from_millis(250);
 
 const LIFE: Color32 = Color32::from_rgb(0xff, 0x5e, 0x72);
 const ES: Color32 = Color32::from_rgb(0x86, 0xd9, 0xff);
@@ -77,16 +82,31 @@ const STR: Color32 = Color32::from_rgb(0xff, 0x6b, 0x6b);
 const DEX: Color32 = Color32::from_rgb(0x7c, 0xe0, 0x8a);
 const INT: Color32 = Color32::from_rgb(0x7a, 0xa8, 0xff);
 
+/// Who waits for the copied code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WatchFor {
+    /// The user's own character.
+    Mine,
+    /// A build of the library.
+    Saved(u64),
+    /// The "Add build" panel.
+    Add,
+}
+
 /// Clipboard watch started by Refresh.
 struct Watch {
+    target: WatchFor,
     started: Instant,
     next_poll: Instant,
     /// Clipboard sequence number at the last look (content is read only when it changes).
     seq: Option<u32>,
-    /// Hash of the clipboard text when Refresh was clicked: that value is ignored.
+    /// Hash of the clipboard text when Refresh was clicked: that value is ignored. Only used
+    /// without a sequence number; with one, copying the same code again counts as a copy.
     baseline: Option<u64>,
     /// Character name shown for the imported build.
     name: String,
+    /// Reads the code from the opened page itself, so it need not be copied.
+    page: valtrix_platform::browser::PageWatch,
 }
 
 /// Tabs of the character view.
@@ -128,6 +148,11 @@ pub struct BuildPage {
     /// PoB code / link field.
     code: String,
     watch: Option<Watch>,
+    /// The browser tab to close after its code was imported, and since when.
+    close_tab: Option<(valtrix_platform::window::Foreground, Instant)>,
+    /// The open "Find similar" popup.
+    similar: Option<similar::Similar>,
+    ctx: egui::Context,
     watch_timed_out: bool,
     input_error: Option<&'static str>,
     /// Developer screenshots: bundled fixtures, never the network or the clipboard.
@@ -143,6 +168,8 @@ pub struct BuildPage {
     trade_defaults: valtrix_pricecheck::filters::FilterDefaults,
     /// Developer screenshots: section to scroll to (`skills`, `tree`).
     dev_focus: Option<String>,
+    /// Developer screenshots: opens the "Find similar" popup of this item.
+    dev_similar: Option<usize>,
     /// Developer screenshots: the doll's weapon set (`VALTRIX_DEV_WEAPON_SET=2`).
     dev_weapon_set: Option<u8>,
     icons: crate::icons::Icons,
@@ -212,6 +239,9 @@ impl BuildPage {
             league: resolve_league(&cfg.price_check.league).to_owned(),
             code: String::new(),
             watch: None,
+            close_tab: None,
+            similar: None,
+            ctx: ctx.clone(),
             watch_timed_out: false,
             input_error: None,
             offline: false,
@@ -221,6 +251,7 @@ impl BuildPage {
             weapon_set_for: 0,
             trade_defaults: valtrix_pricecheck::filters::FilterDefaults::default(),
             dev_focus: None,
+            dev_similar: None,
             dev_weapon_set: None,
             icons: crate::icons::Icons::new(ctx),
             load_open: false,
@@ -234,7 +265,7 @@ impl BuildPage {
             library: valtrix_build::library::Library::load(paths.data_dir.join("build-library.json")),
             parsed: HashMap::new(),
             view: library::PageView::Single,
-            saved_mode: library::SavedMode::Compare,
+            saved_mode: library::SavedMode::View,
             pair_a: library::Side::Mine,
             swapped: false,
             add: library::AddForm::default(),
@@ -271,7 +302,8 @@ impl BuildPage {
     /// compared), `library` (adding a build), `edit` (editing a saved build), `nomine`
     /// (a saved build without a build of one's own).
     /// `VALTRIX_DEV_TAB=skills|tree|steps|gear` scrolls to that section;
-    /// `defence|passives|supports|conditions` opens that tab of the character.
+    /// `defence|passives|supports|conditions` opens that tab of the character;
+    /// `similar<n>` opens the "Find similar" popup of the n-th item.
     pub fn dev_fixture(&mut self, state: Option<&str>) {
         if self.offline {
             return;
@@ -289,6 +321,7 @@ impl BuildPage {
             "conditions" => CharTab::Conditions,
             _ => CharTab::Character,
         };
+        self.dev_similar = tab.strip_prefix("similar").map(|n| n.parse().unwrap_or(0));
         self.dev_focus = Some(tab).filter(|v| matches!(v.as_str(), "skills" | "tree" | "steps" | "gear"));
         self.tree.dev_zoom = std::env::var("VALTRIX_DEV_ZOOM")
             .ok()
@@ -417,6 +450,9 @@ impl BuildPage {
         // Two steps ticked off, to show both states.
         self.library.set_done(target, "level", true);
         self.library.set_done(target, "sup:fireball:spell echo", true);
+        if matches!(state, Some("compare" | "nomine" | "pair")) {
+            self.saved_mode = library::SavedMode::Compare;
+        }
         match state {
             Some("compare" | "nomine") => self.view = library::PageView::Saved(target),
             Some("view") => {
@@ -442,7 +478,7 @@ impl BuildPage {
             Some("edit") => {
                 self.view = library::PageView::Saved(target);
                 if let Some(b) = self.library.get(target) {
-                    self.edit = Some(library::EditForm::new(target, &b.name, &b.note));
+                    self.edit = Some(library::EditForm::new(b));
                 }
             }
             _ => {}
@@ -474,6 +510,7 @@ impl BuildPage {
         let mut changed = self.handle_paste(ui, cfg);
         self.handle_drop(ui);
         self.poll_watch(ui.ctx());
+        self.poll_close_tab(ui.ctx());
         let st = self.svc.state();
         self.has_saved = st.has_saved;
         if st.data.is_none() && !st.loading {
@@ -522,7 +559,10 @@ impl BuildPage {
         match self.view {
             library::PageView::Saved(id) => {
                 self.saved_bar(ui, s, &st, id);
-                ui.add_space(12.0);
+                if self.watching(WatchFor::Saved(id)) {
+                    self.watch_panel(ui, t);
+                    ui.add_space(12.0);
+                }
                 if self.load_open {
                     changed |= self.load_card(ui, t, s, cfg, lang, &st);
                     ui.add_space(14.0);
@@ -556,6 +596,11 @@ impl BuildPage {
                     None => {}
                 }
             }
+        }
+        if let Some(p) = &mut self.similar
+            && !p.show(ui.ctx(), t, s, lang, &self.icons)
+        {
+            self.similar = None;
         }
         changed
     }
@@ -661,7 +706,7 @@ impl BuildPage {
                     });
                 });
             });
-            if self.watch.is_some() && !self.load_open {
+            if self.watching(WatchFor::Mine) && !self.load_open {
                 ui.add_space(10.0);
                 self.watch_panel(ui, t);
             }
@@ -978,7 +1023,7 @@ impl BuildPage {
                 }
             });
         }
-        if self.watch.is_some() || self.dev_waiting {
+        if self.watching(WatchFor::Mine) || self.dev_waiting {
             ui.add_space(10.0);
             self.watch_panel(ui, t);
         } else if self.watch_timed_out {
@@ -1040,9 +1085,11 @@ impl BuildPage {
                 _ => None,
             })
         });
-        // The "Add build" panel is open: the pasted build goes there.
+        // The "Add build" panel is open: the pasted build (or its page) goes there.
         if self.add.open
-            && let Some(text) = pasted.as_deref().filter(|t| valtrix_build::pob::classify(t).is_some())
+            && let Some(text) = pasted
+                .as_deref()
+                .filter(|t| valtrix_build::pob::classify(t).is_some() || character_page(t).is_some())
         {
             self.paste_into_add(text);
             return false;
@@ -1078,35 +1125,79 @@ impl BuildPage {
         let Some(r) = self.profile() else {
             return;
         };
-        let _ = open::that(r.page_url());
+        self.watch_page(&r.page_url(), r.character, WatchFor::Mine);
+    }
+
+    fn watching(&self, target: WatchFor) -> bool {
+        self.watch.as_ref().is_some_and(|w| w.target == target)
+    }
+
+    /// Opens a character's poe.ninja page, reads its code from the page and, in case the
+    /// browser does not let it, watches the clipboard for the code.
+    fn watch_page(&mut self, url: &str, name: String, target: WatchFor) {
+        let _ = open::that(url);
         let now = Instant::now();
         self.watch_timed_out = false;
+        let seq = clipboard_seq();
+        let wanted = name.to_lowercase();
+        let wake = self.ctx.clone();
+        let page = PageWatch::start(
+            Wanted {
+                page: Box::new(move |url| character_page(url).is_some_and(|(_, n)| n.to_lowercase() == wanted)),
+                field: "Path of Building",
+                text: valtrix_build::pob::looks_like_code,
+                timeout: WATCH_FOR,
+            },
+            move || wake.request_repaint(),
+        );
         self.watch = Some(Watch {
+            page,
+            target,
             started: now,
-            next_poll: now + Duration::from_secs(1),
-            seq: clipboard_seq(),
-            baseline: valtrix_platform::capture::read_clipboard_text().map(|s| text_hash(s.trim())),
-            name: r.character,
+            next_poll: now + WATCH_POLL,
+            seq,
+            baseline: if seq.is_some() {
+                None
+            } else {
+                valtrix_platform::capture::read_clipboard_text().map(|s| text_hash(s.trim()))
+            },
+            name,
         });
     }
 
-    /// About once a second while a watch runs: a new PoB code / link on the clipboard
-    /// (different from the one at Refresh time) is imported and ends the watch.
+    /// While a watch runs: a new PoB code / link on the clipboard (different from the one
+    /// at Refresh time) is imported and ends the watch; the poe.ninja tab it was copied
+    /// from is closed when it is still in front, and Valtrix comes forward.
     fn poll_watch(&mut self, ctx: &egui::Context) {
         let Some(w) = self.watch.as_mut() else {
             return;
         };
         let now = Instant::now();
         if now.duration_since(w.started) >= WATCH_FOR {
+            match w.target {
+                WatchFor::Saved(id) => {
+                    self.refresh_note = Some((id, Some(tr(self.lang).build_watch_timeout.to_owned()), now));
+                }
+                WatchFor::Mine | WatchFor::Add => self.watch_timed_out = true,
+            }
             self.watch = None;
-            self.watch_timed_out = true;
             return;
         }
-        ctx.request_repaint_after(Duration::from_millis(500));
+        ctx.request_repaint_after(WATCH_POLL);
+        if let Some(found) = w.page.take() {
+            let (target, name) = (w.target, w.name.clone());
+            if self.take_code(target, &name, found.text.trim()) {
+                tracing::info!("code read from the poe.ninja page");
+                self.watch = None;
+                self.close_tab = Some((found.window, now));
+                self.poll_close_tab(ctx);
+            }
+            return;
+        }
         if now < w.next_poll {
             return;
         }
-        w.next_poll = now + Duration::from_secs(1);
+        w.next_poll = now + WATCH_POLL;
         let seq = clipboard_seq();
         if seq.is_some() && seq == w.seq {
             return;
@@ -1124,13 +1215,59 @@ impl BuildPage {
             Some(Input::Code(_) | Input::Link(_) | Input::Xml(_))
         );
         if is_pob {
-            let name = w.name.clone();
-            // The poe.ninja character is the user's own.
-            if self.svc.import(text, Some(&name), false) {
+            let (target, name) = (w.target, w.name.clone());
+            if self.take_code(target, &name, text) {
                 self.watch = None;
-                self.load_open = false;
+                // Only a code copied in the browser in front: that tab is done with.
+                self.close_tab = valtrix_platform::capture::copied_from_browser().map(|w| (w, now));
+                if self.close_tab.is_none() {
+                    tracing::info!("tab left open: the code was not copied in a browser window in front");
+                }
+                self.poll_close_tab(ctx);
             }
         }
+    }
+
+    /// Hands the code over to whoever waits for it; false when it is not a build.
+    fn take_code(&mut self, target: WatchFor, name: &str, text: &str) -> bool {
+        match target {
+            WatchFor::Mine => {
+                let ok = self.svc.import(text, Some(name), false);
+                self.load_open &= !ok;
+                ok
+            }
+            WatchFor::Saved(id) => match self.svc.resolve(text) {
+                Some(ticket) => {
+                    self.refreshing.insert(ticket, id);
+                    self.refresh_note = None;
+                    true
+                }
+                None => false,
+            },
+            WatchFor::Add => {
+                self.add.open = true;
+                self.paste_into_add(text);
+                true
+            }
+        }
+    }
+
+    /// Closes the tab the code was copied in (waits a moment for Ctrl to be released after
+    /// Ctrl+C) and brings Valtrix forward.
+    fn poll_close_tab(&mut self, ctx: &egui::Context) {
+        use valtrix_platform::capture::{CloseTab, close_tab};
+        let Some((window, since)) = &self.close_tab else {
+            return;
+        };
+        match close_tab(window) {
+            CloseTab::KeysHeld if since.elapsed() < Duration::from_secs(2) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+                return;
+            }
+            CloseTab::Closed => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
+            other => tracing::info!("tab left open: {other:?}"),
+        }
+        self.close_tab = None;
     }
 
     fn watch_panel(&mut self, ui: &mut Ui, t: &Tr) {
@@ -1216,24 +1353,23 @@ impl BuildPage {
         }
 
         match (self.char_tab, &xml) {
-            (CharTab::Defence, Some(xml)) => defence::show(ui, s, lang, &self.engine.svc, xml, ch),
+            (CharTab::Defence, Some(xml)) => {
+                if let Some(node) = defence::show(ui, s, lang, &self.icons, &self.engine.svc, xml) {
+                    self.power.plan = Some(node);
+                    self.power.heat = power::Heat::Defence;
+                    self.char_tab = CharTab::Passives;
+                }
+            }
             (CharTab::Passives, Some(xml)) => {
-                power::show(ui, s, lang, &self.engine.svc, xml, &mut self.power);
+                power::show(ui, s, &self.icons, &self.engine.svc, xml, &mut self.power);
                 ui.add_space(14.0);
                 let overlay = self.power.overlay(s, &self.engine.svc, xml);
                 self.tree.show_with(ui, s, &self.icons, ch, overlay.as_ref());
             }
-            (CharTab::Supports, Some(xml)) => supports::show(
-                ui,
-                s,
-                lang,
-                &self.icons,
-                &self.engine.svc,
-                xml,
-                ch,
-                &mut self.supports_group,
-            ),
-            (CharTab::Conditions, Some(xml)) => conditions::show(ui, s, lang, &self.engine.svc, xml, ch),
+            (CharTab::Supports, Some(xml)) => {
+                supports::show(ui, s, &self.icons, &self.engine.svc, xml, ch, &mut self.supports_group)
+            }
+            (CharTab::Conditions, Some(xml)) => conditions::show(ui, s, lang, &self.engine.svc, xml),
             _ => self.character_tab(ui, t, s, lang, ch, calc),
         }
         ui.add_space(12.0);
@@ -1246,8 +1382,13 @@ impl BuildPage {
         let gap = 12.0;
         let avail = ui.available_width();
         let trade = self.trade_ctx(lang);
+        if let Some(i) = self.dev_similar.take()
+            && let Some(item) = ch.equipment.get(i)
+        {
+            trade.open(item);
+        }
         if avail >= 760.0 {
-            let doll_w = (avail * 0.46).clamp(360.0, 470.0);
+            let doll_w = (avail * 0.52).clamp(380.0, 560.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.vertical(|ui| {
@@ -1265,6 +1406,7 @@ impl BuildPage {
             ui.add_space(gap);
             sheet::sheet_card(ui, s, lang, ch, None);
         }
+        self.open_similar(&trade);
         ui.add_space(20.0);
         self.dev_scroll(ui, "skills");
         gems::skills_section(ui, t, s, lang, &self.icons, ch, self.weapon_set, calc);
@@ -1273,12 +1415,23 @@ impl BuildPage {
         self.tree.show(ui, s, &self.icons, ch);
     }
 
-    /// What a clickable item needs to open its trade search.
+    /// What a clickable item needs to open its "Find similar" popup.
     fn trade_ctx(&self, lang: Language) -> trade::TradeCtx {
         trade::TradeCtx {
             league: self.league.clone(),
             league_name: league_display(&self.league, lang),
             defaults: self.trade_defaults,
+            picked: std::cell::RefCell::default(),
+        }
+    }
+
+    /// Opens the "Find similar" popup for the item clicked this frame, if any.
+    fn open_similar(&mut self, trade: &trade::TradeCtx) {
+        if let Some(item) = trade.picked.take() {
+            self.similar = similar::Similar::new(&item, trade);
+            if self.similar.is_none() {
+                tracing::warn!("no trade search for item {:?}", item.title());
+            }
         }
     }
 
@@ -1451,7 +1604,6 @@ fn dashed_rect(p: &egui::Painter, r: Rect, color: Color32) {
     let st = Stroke::new(1.0, color);
     let dash = 6.0;
     let gap = 4.0;
-    let r = r.shrink(4.0);
     let mut lines = Vec::new();
     for (a, b) in [
         (r.left_top(), r.right_top()),
@@ -1587,7 +1739,7 @@ pub(super) fn pad_to_pair(ui: &mut Ui, pair: Option<Pair>, top: f32) {
     let Some(pair) = pair else {
         return;
     };
-    let natural = ui.cursor().top() - top;
+    let natural = ui.min_rect().bottom() - top;
     let mut heights = ui.ctx().data(|d| d.get_temp::<[f32; 2]>(pair.id)).unwrap_or([0.0; 2]);
     if (heights[pair.slot] - natural).abs() > 0.5 {
         heights[pair.slot] = natural;
@@ -1596,7 +1748,7 @@ pub(super) fn pad_to_pair(ui: &mut Ui, pair: Option<Pair>, top: f32) {
     }
     let target = heights[0].max(heights[1]);
     if target > natural + 0.5 {
-        ui.add_space(target - natural);
+        ui.expand_to_include_y(top + target);
     }
 }
 
@@ -1704,9 +1856,10 @@ mod tests {
         assert_eq!(num1(12.34), "12.3");
     }
 
-    /// Clicking a filled paper-doll slot opens that item's trade search: the whole
-    /// page is laid out the way the hub lays it out (panel + scroll area), the pointer
-    /// hovers the slot long enough for the tooltip to appear, then clicks it.
+    /// Clicking a filled paper-doll slot opens that item's "Find similar" popup, whose
+    /// button opens the trade site: the whole page is laid out the way the hub lays it
+    /// out (panel + scroll area), the pointer hovers the slot long enough for the tooltip
+    /// to appear, then clicks it.
     #[test]
     fn doll_click_opens_trade() {
         use egui::{Event, Modifiers, PointerButton, RawInput, Rect, pos2};
@@ -1764,8 +1917,23 @@ mod tests {
             }
             frame(&mut page, &mut cfg, vec![button(at, true)]);
             frame(&mut page, &mut cfg, vec![button(at, false)]);
-            let opened = trade::OPENED.with_borrow(Vec::len);
-            assert_eq!(opened, i + 1, "click on {title:?} did not open its trade search");
+            let popup = page.similar.as_ref();
+            popup
+                .unwrap_or_else(|| panic!("click on {title:?} did not open its popup"))
+                .open();
+            frame(&mut page, &mut cfg, Vec::new());
+            assert!(page.similar.is_some(), "the popup of {title:?} closed by itself");
+            // Escape closes it.
+            let key = Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::default(),
+            };
+            frame(&mut page, &mut cfg, vec![key]);
+            assert!(page.similar.is_none(), "Escape did not close the popup");
+            assert_eq!(trade::OPENED.with_borrow(Vec::len), i + 1);
         }
         let urls = trade::OPENED.with_borrow(Clone::clone);
         assert!(
@@ -1773,6 +1941,79 @@ mod tests {
                 .all(|u| u.starts_with("https://www.pathofexile.com/trade2/search/poe2/"))
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Hovering a damage number shows its tooltip within a quarter of a second, and only
+    /// that one (the gem's tooltip stays on the gem).
+    #[test]
+    fn damage_tooltip_is_quick() {
+        assert_eq!(tips_over(&gems::DPS_RECTS), 1);
+    }
+
+    /// The skill's name opens the gem tooltip, like its picture.
+    #[test]
+    fn skill_name_opens_gem_tooltip() {
+        assert_eq!(tips_over(&gems::NAME_RECTS), 1);
+    }
+
+    /// A damage type chip does not open the gem tooltip over its own hint.
+    #[test]
+    fn damage_type_keeps_gem_tooltip_closed() {
+        assert_eq!(tips_over(&gems::CHIP_RECTS), 0);
+    }
+
+    /// Tooltips open a quarter of a second after pointing at the first of `rects`.
+    fn tips_over(rects_of: &'static std::thread::LocalKey<std::cell::RefCell<Vec<Rect>>>) -> usize {
+        let dir = std::env::temp_dir().join(format!(
+            "valtrix-tips-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let paths = AppPaths {
+            config_dir: dir.clone(),
+            data_dir: dir.clone(),
+            log_dir: dir.clone(),
+            portable: false,
+        };
+        let mut cfg = AppConfig::default();
+        let ctx = egui::Context::default();
+        let mut page = BuildPage::new(&ctx, &paths, &cfg, crate::engine::EngineService::new(&ctx, false));
+        page.dev_fixture(None);
+        let mut time = 0.0;
+        let mut frame = |events: Vec<egui::Event>| {
+            time += 1.0 / 60.0;
+            rects_of.with_borrow_mut(Vec::clear);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1120.0, 4000.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                egui::CentralPanel::no_frame().show(ui, |ui| {
+                    page.show(ui, &mut cfg);
+                });
+            });
+            out.drop_without_applying_deltas();
+            rects_of.with_borrow(Clone::clone)
+        };
+        let mut rects = Vec::new();
+        for _ in 0..10 {
+            rects = frame(Vec::new());
+        }
+        let at = rects.first().expect("nothing drawn").center();
+        for _ in 0..15 {
+            frame(vec![egui::Event::PointerMoved(at)]);
+        }
+        let tips = ctx.memory(|m| {
+            m.areas()
+                .visible_layer_ids()
+                .iter()
+                .filter(|l| l.order == egui::Order::Tooltip)
+                .count()
+        });
+        let _ = std::fs::remove_dir_all(dir);
+        tips
     }
 
     #[test]

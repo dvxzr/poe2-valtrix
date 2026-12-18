@@ -12,7 +12,8 @@
 
 mod card;
 mod database;
-mod history;
+mod goal;
+pub(crate) mod history;
 mod palette;
 mod picker;
 mod strings;
@@ -80,6 +81,7 @@ pub struct CraftPage {
     omens: Vec<usize>,
     ess_tier: valtrix_craft::data::EssenceTier,
     db: database::DbState,
+    goal: goal::GoalState,
     /// Developer screenshots: no network, fixture prices.
     offline: bool,
     dev_prices: Vec<Arc<Overview>>,
@@ -113,6 +115,7 @@ impl CraftPage {
             omens: Vec::new(),
             ess_tier: valtrix_craft::data::EssenceTier::Greater,
             db: database::DbState::new(),
+            goal: goal::GoalState::default(),
             offline: false,
             dev_prices: Vec::new(),
             keys: Default::default(),
@@ -146,6 +149,29 @@ impl CraftPage {
                 self.start_mode = StartMode::Paste;
                 self.paste = DEV_ITEM.to_owned();
                 self.import();
+            }
+            "weapon" | "armour" => {
+                let name = if tab == "weapon" {
+                    "Elegant Glaive"
+                } else {
+                    "Chain Mail"
+                };
+                let base = data().base_by_name(name).unwrap_or(0);
+                self.pick = picker::Picker::new(data().class_of(base));
+                self.pick.base = Some(base);
+                let mut sim = Simulator::new(CraftItem::new(base, 82, &mut Rng::new(11)), 0x5EED_2031);
+                for id in ["transmute", "aug", "regal", "exalt", "greater_exalt", "chaos", "divine"] {
+                    if let Some(a) = Action::currency_id(id) {
+                        let _ = sim.apply(a, &[]);
+                    }
+                }
+                sim.set_quality(20);
+                let fams = &valtrix_craft::pool::base_pool(base).families;
+                for f in fams.iter().step_by(5).take(2) {
+                    self.goal.add(f);
+                }
+                self.goal.repeat = true;
+                self.sim = Some(sim);
             }
             _ => {
                 // A clean base crafted to a Rare with a fixed seed.
@@ -256,20 +282,41 @@ impl CraftPage {
             let right_w = (avail * 0.27).clamp(230.0, 290.0);
             let mid_w = avail - left_w - right_w - gap * 2.0;
             fixed_columns(ui, &[left_w, mid_w, right_w], gap, |i, ui| match i {
-                0 => self.start_card(ui, t, s, lang),
-                1 => self.center(ui, s, lang),
+                0 => self.left(ui, t, s, lang),
+                1 => self.center(ui, s, lang, league),
                 _ => self.right(ui, s, lang, league),
             });
         } else {
-            self.start_card(ui, t, s, lang);
+            self.left(ui, t, s, lang);
             ui.add_space(gap);
-            self.center(ui, s, lang);
+            self.center(ui, s, lang, league);
             ui.add_space(gap);
             self.right(ui, s, lang, league);
         }
     }
 
-    fn center(&mut self, ui: &mut Ui, s: &Ct, lang: Language) {
+    fn left(&mut self, ui: &mut Ui, t: &Tr, s: &Ct, lang: Language) {
+        self.start_card(ui, t, s, lang);
+        if let Some(sim) = &self.sim {
+            ui.add_space(12.0);
+            goal::goal_card(ui, s, lang, sim.current(), &mut self.goal);
+        }
+    }
+
+    /// The saved build's Path of Building XML (read from disk the first time).
+    fn build_xml(&mut self) -> Option<Arc<str>> {
+        let st = self.build.state();
+        if st.mine.is_none() && !st.loading && !self.build_requested && !self.offline {
+            // The saved build only (disk, no network), as the Build page does.
+            self.build_requested = true;
+            self.build.load_last();
+        }
+        st.mine.and_then(|m| m.data.pob_xml.clone())
+    }
+
+    fn center(&mut self, ui: &mut Ui, s: &Ct, lang: Language, league: &str) {
+        let xml = self.build_xml();
+        let (prices, _) = self.prices(league);
         let Some(sim) = self.sim.as_mut() else {
             card(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -287,9 +334,37 @@ impl CraftPage {
             return;
         };
         let step = &sim.steps()[sim.cursor()];
-        card::item_card(ui, s, lang, &self.icons, &step.item, &step.events);
+        let engine = &self.engine;
+        let on_build = |i: usize| {
+            let xml = xml.as_ref()?;
+            let mut without = step.item.clone();
+            without.affixes.remove(i);
+            Some(mod_on_build(
+                engine.item(xml, &step.item.copy_text()).ready()?,
+                engine.item(xml, &without.copy_text()).ready()?,
+            ))
+        };
+        let view = card::ItemView {
+            item: &step.item,
+            prev: sim.cursor().checked_sub(1).map(|i| &sim.steps()[i].item),
+            events: &step.events,
+            goals: &self.goal.goals,
+            on_build: &|i| xml.as_ref().map(|_| on_build(i).flatten()),
+        };
+        if let Some(q) = card::item_card(ui, s, lang, &self.icons, &view) {
+            sim.set_quality(q);
+        }
         ui.add_space(12.0);
-        let used = palette::palette(ui, s, lang, sim, &mut self.omens, &mut self.ess_tier);
+        let used = palette::palette(
+            ui,
+            s,
+            lang,
+            sim,
+            &mut self.omens,
+            &mut self.ess_tier,
+            &mut self.goal,
+            &|name| history::price_ex(&prices, name),
+        );
         if !used.is_empty() {
             self.omens.retain(|o| !used.contains(o));
         }
@@ -313,13 +388,7 @@ impl CraftPage {
     /// The item at the current step on the saved Path of Building build.
     fn build_card(&mut self, ui: &mut Ui, lang: Language, text: &str) {
         let t = tr(lang);
-        let st = self.build.state();
-        if st.mine.is_none() && !st.loading && !self.build_requested && !self.offline {
-            // The saved build only (disk, no network), as the Build page does.
-            self.build_requested = true;
-            self.build.load_last();
-        }
-        let xml = st.mine.and_then(|m| m.data.pob_xml.clone());
+        let xml = self.build_xml();
         card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(sb(t.fit_title, 15.0).color(skin().text));
@@ -412,6 +481,7 @@ impl CraftPage {
         }
         self.sim = Some(Simulator::new(item, seed));
         self.omens.clear();
+        self.goal.keep_for(base);
     }
 
     fn paste_start(&mut self, ui: &mut Ui, t: &Tr, s: &Ct) {
@@ -477,6 +547,7 @@ impl CraftPage {
                 self.pick = picker::Picker::new(data().class_of(base));
                 self.pick.base = Some(base);
                 self.sim = Some(Simulator::new(imp.item, Rng::time_seed()));
+                self.goal.keep_for(base);
                 self.omens.clear();
                 self.last_import = Some(LastImport::Ok {
                     mapped: imp.mapped,
@@ -560,6 +631,23 @@ impl CraftPage {
             .collect();
         (data, loading)
     }
+}
+
+/// What a modifier does for the build, DPS and EHP in %: the item with it against the
+/// item without it, in the slot where the item is best.
+fn mod_on_build(with: &valtrix_pobcalc::ItemCompare, without: &valtrix_pobcalc::ItemCompare) -> Option<(f64, f64)> {
+    let dps = |s: &valtrix_pobcalc::Stats| s.dps.max(s.full_dps);
+    let best = with.slots.iter().max_by(|a, b| {
+        (dps(&a.stats), a.stats.ehp)
+            .partial_cmp(&(dps(&b.stats), b.stats.ehp))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })?;
+    let other = without.slots.iter().find(|s| s.slot == best.slot)?;
+    let pct = |a: f64, b: f64| if b > 0.0 { (a / b - 1.0) * 100.0 } else { 0.0 };
+    Some((
+        pct(dps(&best.stats), dps(&other.stats)),
+        pct(best.stats.ehp, other.stats.ehp),
+    ))
 }
 
 /// Columns of fixed widths side by side: content never pushes the next column. The

@@ -136,6 +136,10 @@ An offline crafting simulator and modifier database.
 - Unusable currency is dimmed with the reason. The cost of a craft is counted at
   poe.ninja prices.
 - The database shows every base, implicit and modifier pool by item level, with tiers.
+- DPS or defences of the item at every step, and what each modifier adds.
+- Currency tooltips show the likely result and the modifiers that would help most.
+- Set a goal: the chance for the wanted modifiers, the rough cost, and Chaos Orbs that
+  repeat until one appears.
 - **For your build**: what the item at the current step changes on your saved build.
 
 > Mod weights are not public, so every chance shown assumes equal weights and is
@@ -155,6 +159,18 @@ read from the game's text log (opt-in):
 Totals are converted at today's poe.ninja rate. Every entry can be corrected or
 deleted, and **Start from scratch** clears the history.
 
+### Mechanics
+
+A tab per league mechanic. The first one is **Expedition**:
+
+- **Reward prices over the game.** Open the runeshape rewards panel and press **Alt+R**
+  (turn it on first on the page): a price appears beside every row and the most expensive
+  reward is outlined. Close it with Esc, the same hotkey or a click anywhere else.
+- The game language is detected by itself: English, Russian, German, French, Spanish,
+  Portuguese, Korean, Japanese and Thai. Traditional Chinese needs the Windows language
+  pack with text recognition.
+- **Where to go**: islands by their rumours and short farming advice, with sources.
+
 ### Everything else
 
 - **Tray app.** Closing the window keeps Valtrix in the tray, and the hotkey keeps
@@ -171,6 +187,8 @@ Valtrix is designed to stay within Grinding Gear Games'
 | | |
 |---|---|
 | **Game client** | No memory reading, no packet inspection, no injection, no input automation. One copy key combination per hotkey press, sent only while the PoE 2 window is in the foreground, and one clipboard read per press. |
+| **Screen** | Only for the Expedition reward prices, **off by default**. One ordinary Windows capture of the game window per hotkey press, read on your PC and dropped at once: never saved, never sent. No background capture. |
+| **Browser** | Refreshing a character from poe.ninja opens its page and reads the Path of Building code shown on it through Windows UI Automation (the interface screen readers use). It looks only at the browser window in front, for up to two minutes, and only at that page; nothing is clicked. If the browser does not allow it, copy the code there yourself. Then Valtrix closes that tab with one Ctrl+W, only if it is still the tab in front. |
 | **Game files** | Only the text log `Client.txt`, only when you turn it on (**Settings → Game log**, off by default). It is opened read-only with shared access, never written or locked. |
 | **Account** | No login, no `POESESSID`, no cookies. Nothing to steal, nothing to leak. |
 | **Trade site** | Anonymous searches with an identifiable User-Agent. Valtrix follows GGG's `X-Rate-Limit-*` headers with headroom and waits out a 429 instead of retrying in a loop. Identical searches are reused for 3 minutes, and refused requests are reported, never bypassed. |
@@ -207,6 +225,7 @@ Self-update needs a folder you can write to, so keep Valtrix out of `Program Fil
 |---|---|
 | Price-check an item | Hover it in game and press **Alt+E** |
 | Close the overlay | Click outside it, press **Esc** or press **Alt+E** again |
+| Prices of Expedition rewards | Turn them on in **Mechanics**, open the rewards panel and press **Alt+R** |
 | Pin the overlay | Use the pin button in its header |
 | Import a build | **Build → Add build**, or paste a code with **Ctrl+V** |
 | Enable play statistics and trade history | **Settings → Game log → Read the game log** |
@@ -267,6 +286,7 @@ cargo test --workspace
 | `valtrix-app` | egui / eframe hub window, overlay, tray and all pages |
 | `valtrix-core` | Config (TOML), paths, logging, feature registry |
 | `valtrix-platform` | Windows: global hotkey, clipboard capture, foreground window, single instance |
+| `valtrix-expedition` | Reads the Expedition rewards panel from a picture; islands and rumours |
 | `valtrix-poe-data` | Item text parser (Ctrl+C / Ctrl+Alt+C), bundled trade-site stat data |
 | `valtrix-pricecheck` | Filters, trade-site client with rate limiting, similarity, valuation, demo market |
 | `valtrix-economy` | poe.ninja exchange data and icons, disk cache, background fetch |
@@ -307,7 +327,8 @@ config, so use portable mode (`portable.flag` next to a copied exe) for clean sh
 <details>
 <summary><b>Releasing</b></summary>
 
-1. Bump `version` in the workspace `Cargo.toml` and add a `CHANGELOG.md` entry.
+1. Bump `version` in the workspace `Cargo.toml` and add a `CHANGELOG.md` entry
+   (`## [X.Y.Z]`): it becomes the release notes and "What's new" in the app.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 3. The release workflow checks that the tag matches the crate version, builds
    `valtrix-<version>-windows-x64.zip` and its `.sha256`, and publishes the GitHub
@@ -336,8 +357,8 @@ before pushing: `python tools/pages_build.py --live https://dvxzr.github.io/poe2
   - only English and Russian whisper formats are parsed.
 - **Log formats**: level-ups are read in all ten client languages, deaths and AFK in
   English and Russian; deaths and trade lines of the other clients are unverified.
-- **Crafting** odds assume equal modifier weights. Desecration, runes, soul cores and
-  some omens are not simulated yet.
+- **Crafting** odds assume equal modifier weights. Desecration, socketing runes
+  and soul cores, and some omens are not simulated yet.
 - **Build**:
   - Path of Building exports per-element damage only as types, not amounts;
   - cluster jewels and jewel radii are not drawn on the tree;
@@ -364,6 +385,10 @@ Valtrix is written by **Artem Stasiuk**. It builds on the work of the community:
   `crates/valtrix-poe-data/data/l10n/SOURCE.txt`) (MIT, see
   `tests/fixtures/items/ee2/LICENSE-EE2`). Its client strings were a reference for log
   formats.
+- [RuneHelper](https://github.com/Denzeriko/RuneHelper): the text models and reward names
+  that read the Expedition rewards panel, and test pictures (MIT, see
+  `crates/valtrix-expedition/data/LICENSE-RuneHelper`).
+- [PoE2DB](https://poe2db.tw): names of the Expedition islands and rumours in six languages.
 - [Inter](https://rsms.me/inter/) font (SIL OFL 1.1, `crates/valtrix-app/assets/fonts/OFL.txt`).
 - Item, gem and currency art is © Grinding Gear Games, bundled in downscaled form for
   display only (see the `SOURCE.txt` files in `crates/valtrix-app/assets/`). It will be

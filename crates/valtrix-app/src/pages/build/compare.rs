@@ -4,7 +4,7 @@
 //! header with both builds and an overall "how close" ring with per-area meters, a
 //! prioritised checklist of next steps next to the key numbers, the skills gem by gem
 //! with both builds' damage, damage types and weapon sets, the gear slot by slot (mods
-//! B's item has that A's lacks; a B item opens its trade search) and the passive tree
+//! B's item has that A's lacks; a B item opens its "Find similar" popup) and the passive tree
 //! with the nodes to take and to refund. The diff itself is `valtrix_build::compare`.
 
 use std::collections::HashSet;
@@ -29,6 +29,8 @@ use crate::icons::Icons;
 
 /// Steps shown before "Show all".
 const STEPS_SHOWN: usize = 8;
+/// Height of an item in the gear rows.
+const TILE_H: f32 = 58.0;
 
 /// The comparison of the shown pair, kept until either build changes.
 pub(super) struct CmpCache {
@@ -126,8 +128,11 @@ impl BuildPage {
         self.saved_mode
     }
 
-    /// Selects saved build `id` (shown in the remembered mode; B of a comparison).
+    /// Selects saved build `id`: its own page, or B of the comparison being shown.
     pub(super) fn select_saved(&mut self, id: u64) {
+        if self.view == PageView::Single {
+            self.saved_mode = SavedMode::View;
+        }
         self.view = PageView::Saved(id);
         self.load_open = false;
         self.swapped = false;
@@ -179,69 +184,50 @@ impl BuildPage {
     // Mode switch and the pair
     // -----------------------------------------------------------------------
 
-    /// "Compare | View build" for the selected saved build and, in a comparison, the two
-    /// builds (A toward B) with a swap button.
+    /// Over a comparison: back to the build's own page, Refresh, and the two compared
+    /// builds (A toward B) over the two halves of the header. The build's own page has
+    /// its buttons in its header ([`Self::saved_header`]).
     pub(super) fn saved_bar(&mut self, ui: &mut Ui, s: &Bt, st: &BuildState, id: u64) {
-        let can_compare = st.mine.is_some() || st.loading || self.library.builds.len() >= 2;
-        let mut mode = self.effective_mode(st);
-        let (a, b) = self.pair(id);
-        let with_mine = a == Side::Mine || b == Side::Mine;
-        let narrow = ui.available_width() < 820.0;
-        ui.horizontal(|ui| {
-            let before = mode;
-            let compare_label = if with_mine && st.mine.is_some() {
-                s.saved_compare_mine
-            } else {
-                s.saved_compare
-            };
-            let resp = segmented(
-                ui,
-                &mut mode,
-                &[(SavedMode::Compare, compare_label), (SavedMode::View, s.saved_view)],
-            );
-            if !can_compare {
-                resp.on_hover_text(s.saved_no_mine_tip);
-            }
-            ui.add_space(8.0);
-            self.saved_refresh_button(ui, s, id);
-            if mode != before {
-                if mode == SavedMode::Compare && !can_compare {
-                    mode = before;
-                } else {
-                    self.saved_mode = mode;
-                    // No build of one's own: compare with another saved build.
-                    if mode == SavedMode::Compare
-                        && with_mine
-                        && st.mine.is_none()
-                        && !st.loading
-                        && let Some(other) = self.library.builds.iter().find(|b| b.id != id)
-                    {
-                        self.pair_a = Side::Saved(other.id);
-                        self.swapped = false;
-                    }
-                }
-            }
-            if mode == SavedMode::Compare && !narrow {
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    self.pair_pickers(ui, s, st, id)
-                });
-            }
-        });
-        if mode == SavedMode::Compare && narrow {
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    self.pair_pickers_ltr(ui, s, st, id)
-                });
-            });
+        if self.effective_mode(st) != SavedMode::Compare {
+            return;
         }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            if ghost_button(ui, &format!("‹  {}", s.saved_view)).clicked() {
+                self.saved_mode = SavedMode::View;
+            }
+            self.saved_refresh_button(ui, s, id);
+        });
+        ui.add_space(6.0);
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 30.0),
+            Layout::left_to_right(Align::Center),
+            |ui| self.pair_pickers(ui, s, st, id),
+        );
+        ui.add_space(12.0);
     }
 
-    /// "Refresh": reads the saved build again from its link (pobb.in, pastebin, …).
+    /// "Compare" on a build's own page: with the user's build, else with another saved one.
+    fn start_compare(&mut self, st: &BuildState, id: u64) {
+        self.pair_a = if st.mine.is_some() {
+            Side::Mine
+        } else if let Some(other) = self.library.builds.iter().find(|b| b.id != id) {
+            Side::Saved(other.id)
+        } else {
+            return;
+        };
+        self.swapped = false;
+        self.saved_mode = SavedMode::Compare;
+    }
+
+    /// "Refresh": reads the saved build again from its link (pobb.in, pastebin, …); for a
+    /// poe.ninja page it opens the page and waits for the code the user copies there.
+    /// Without a link it opens the edit panel on the link field.
     fn saved_refresh_button(&mut self, ui: &mut Ui, s: &Bt, id: u64) {
         let Some(b) = self.library.get(id) else {
             return;
         };
+        let page = b.link.as_deref().and_then(character_page);
         let link = b.link.clone().filter(|l| valtrix_build::pob::detect_link(l).is_some());
         let busy = self.refreshing.values().any(|v| *v == id);
         if busy {
@@ -249,16 +235,17 @@ impl BuildPage {
             ui.label(RichText::new(s.refresh_running).size(12.0).color(skin().text_dim));
             return;
         }
-        let can = link.is_some() && !self.offline;
-        let resp = ui
-            .add_enabled_ui(can, |ui| icon_text_button(ui, Icon::Refresh, s.refresh_saved, false))
-            .inner;
-        let tip = match (&link, b.refreshed) {
+        let resp = icon_text_button(ui, Icon::Refresh, s.refresh_saved, false);
+        let from = match (&link, &page) {
+            (Some(l), _) => Some(fmt1(s.refresh_tip_fmt, l)),
+            (None, Some((_, name))) => Some(fmt1(s.refresh_page_tip_fmt, name)),
+            (None, None) => None,
+        };
+        let tip = match (from, b.refreshed) {
             (None, _) => s.refresh_no_link_tip.to_owned(),
-            (Some(l), 0) => fmt1(s.refresh_tip_fmt, l),
-            (Some(l), t) => format!(
-                "{}\n{}",
-                fmt1(s.refresh_tip_fmt, l),
+            (Some(from), 0) => from,
+            (Some(from), t) => format!(
+                "{from}\n{}",
                 fmt1(
                     s.refresh_last_fmt,
                     age_text(
@@ -271,15 +258,20 @@ impl BuildPage {
                 )
             ),
         };
-        let resp =
-            resp.on_hover_text(tip)
-                .on_disabled_hover_text(if link.is_none() { s.refresh_no_link_tip } else { "" });
-        if resp.clicked()
-            && let Some(l) = link
-            && let Some(ticket) = self.svc.resolve(&l)
-        {
-            self.refreshing.insert(ticket, id);
-            self.refresh_note = None;
+        if resp.on_hover_text(tip).clicked() {
+            if let Some(l) = link {
+                if !self.offline
+                    && let Some(ticket) = self.svc.resolve(&l)
+                {
+                    self.refreshing.insert(ticket, id);
+                    self.refresh_note = None;
+                }
+            } else if let Some((url, name)) = page {
+                self.refresh_note = None;
+                self.watch_page(&url, name, WatchFor::Saved(id));
+            } else {
+                self.edit_link(id);
+            }
         }
         // The result of the last refresh, for a few seconds.
         if let Some((nid, err, at)) = &self.refresh_note
@@ -326,35 +318,11 @@ impl BuildPage {
         }
     }
 
-    /// The pickers right-aligned (drawn right to left: B, swap, A).
+    /// A, swap, B over the full width.
     fn pair_pickers(&mut self, ui: &mut Ui, s: &Bt, st: &BuildState, id: u64) {
         let (a, b) = self.pair(id);
-        let w = 210.0;
         ui.spacing_mut().item_spacing.x = 6.0;
-        let mut vb = b;
-        let opts_b = self.side_options(s, st, !self.swapped, a);
-        if dropdown(ui, "pair-b", w, &mut vb, &opts_b).changed() {
-            self.pick_side(!self.swapped, vb);
-        }
-        mark_slot(ui, "B", s.pair_b_tip);
-        ui.add_space(4.0);
-        if swap_button(ui, s.pair_swap_tip).clicked() {
-            self.swapped = !self.swapped;
-        }
-        ui.add_space(4.0);
-        let mut va = a;
-        let opts_a = self.side_options(s, st, self.swapped, b);
-        if dropdown(ui, "pair-a", w, &mut va, &opts_a).changed() {
-            self.pick_side(self.swapped, va);
-        }
-        mark_slot(ui, "A", s.pair_a_tip);
-    }
-
-    /// The pickers on their own row (narrow windows): A, swap, B.
-    fn pair_pickers_ltr(&mut self, ui: &mut Ui, s: &Bt, st: &BuildState, id: u64) {
-        let (a, b) = self.pair(id);
-        let w = ((ui.available_width() - 90.0) / 2.0).clamp(140.0, 260.0);
-        ui.spacing_mut().item_spacing.x = 6.0;
+        let w = ((ui.available_width() - 30.0 - 2.0 * 20.0 - 4.0 * 6.0) / 2.0).max(120.0);
         mark_slot(ui, "A", s.pair_a_tip);
         let mut va = a;
         let opts_a = self.side_options(s, st, self.swapped, b);
@@ -364,12 +332,12 @@ impl BuildPage {
         if swap_button(ui, s.pair_swap_tip).clicked() {
             self.swapped = !self.swapped;
         }
-        mark_slot(ui, "B", s.pair_b_tip);
         let mut vb = b;
         let opts_b = self.side_options(s, st, !self.swapped, a);
         if dropdown(ui, "pair-b", w, &mut vb, &opts_b).changed() {
             self.pick_side(!self.swapped, vb);
         }
+        mark_slot(ui, "B", s.pair_b_tip);
     }
 
     // -----------------------------------------------------------------------
@@ -399,9 +367,33 @@ impl BuildPage {
         self.character_view(ui, t, s, lang, &ch);
     }
 
+    /// Compare, "use as my build", Refresh (drawn right to left); returns the clicks on
+    /// the first two.
+    fn saved_buttons(&mut self, ui: &mut Ui, s: &Bt, st: &BuildState, id: u64) -> (bool, bool) {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let can_compare = st.mine.is_some() || self.library.builds.len() >= 2;
+        let label = if st.mine.is_some() {
+            s.saved_compare_mine
+        } else {
+            s.saved_compare
+        };
+        let compare = ui
+            .add_enabled_ui(can_compare, |ui| primary_button(ui, label))
+            .inner
+            .on_disabled_hover_text(s.saved_no_mine_tip)
+            .clicked();
+        let use_mine = ghost_button(ui, s.use_as_mine)
+            .on_hover_text(s.use_as_mine_tip)
+            .clicked();
+        self.saved_refresh_button(ui, s, id);
+        (compare, use_mine)
+    }
+
     fn saved_header(&mut self, ui: &mut Ui, t: &Tr, s: &Bt, st: &BuildState, b: &SavedBuild, ch: &Character) {
         let mut use_mine = false;
         let mut compare = false;
+        // Narrow windows: the buttons go under the name.
+        let narrow = ui.available_width() < 800.0;
         hero_card(ui, accent2(), |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
@@ -419,10 +411,12 @@ impl BuildPage {
                     ui.horizontal(|ui| {
                         caption(ui, s.saved_kicker);
                         if let Some(l) = &b.link {
-                            ui.label(RichText::new(l).size(11.5).color(skin().text_faint));
+                            ui.label(RichText::new(library::link_text(l)).size(11.5).color(skin().text_faint));
                         }
                     });
-                    ui.label(sb(&b.name, 22.0).color(skin().text));
+                    let w = ui.available_width() - if narrow { 0.0 } else { 400.0 };
+                    let name = truncated(ui, &b.name, semibold(22.0), skin().text, w);
+                    ui.label(egui::WidgetText::Galley(name)).on_hover_text(&b.name);
                     let mut line = Vec::new();
                     if !ch.class.is_empty() {
                         line.push(ch.class.clone());
@@ -438,24 +432,23 @@ impl BuildPage {
                         ui.label(RichText::new(&b.note).size(12.0).color(skin().text_dim));
                     }
                 });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if st.mine.is_some() && primary_button(ui, s.saved_compare_mine).clicked() {
-                        compare = true;
-                    }
-                    if ghost_button(ui, s.use_as_mine)
-                        .on_hover_text(s.use_as_mine_tip)
-                        .clicked()
-                    {
-                        use_mine = true;
-                    }
-                });
+                if !narrow {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        (compare, use_mine) = self.saved_buttons(ui, s, st, b.id);
+                    });
+                }
             });
+            if narrow {
+                ui.add_space(8.0);
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), 30.0),
+                    Layout::right_to_left(Align::Center),
+                    |ui| (compare, use_mine) = self.saved_buttons(ui, s, st, b.id),
+                );
+            }
         });
         if compare {
-            self.saved_mode = SavedMode::Compare;
-            self.pair_a = Side::Mine;
-            self.swapped = false;
+            self.start_compare(st, b.id);
         }
         if use_mine && self.svc.import(&b.text, None, false) {
             self.view = PageView::Single;
@@ -513,18 +506,37 @@ impl BuildPage {
                 ui.vertical(|ui| {
                     ui.set_width(left);
                     self.dev_scroll(ui, "steps");
-                    self.steps_card(ui, t, s, lang, &cmp, ticks.as_ref(), &words);
+                    self.steps_card(
+                        ui,
+                        t,
+                        s,
+                        lang,
+                        &cmp,
+                        ticks.as_ref(),
+                        &words,
+                        Some(Pair::new("cmp-top", 0)),
+                    );
                 });
                 ui.vertical(|ui| {
                     ui.set_width(avail - left - gap);
-                    numbers_card(ui, s, lang, &cmp, &numbers, &mine, &target, &words);
+                    numbers_card(
+                        ui,
+                        s,
+                        lang,
+                        &cmp,
+                        &numbers,
+                        &mine,
+                        &target,
+                        &words,
+                        Some(Pair::new("cmp-top", 1)),
+                    );
                 });
             });
         } else {
             self.dev_scroll(ui, "steps");
-            self.steps_card(ui, t, s, lang, &cmp, ticks.as_ref(), &words);
+            self.steps_card(ui, t, s, lang, &cmp, ticks.as_ref(), &words, None);
             ui.add_space(gap);
-            numbers_card(ui, s, lang, &cmp, &numbers, &mine, &target, &words);
+            numbers_card(ui, s, lang, &cmp, &numbers, &mine, &target, &words, None);
         }
         ui.add_space(20.0);
         self.dev_scroll(ui, "skills");
@@ -533,6 +545,7 @@ impl BuildPage {
         self.dev_scroll(ui, "gear");
         let trade = self.trade_ctx(lang);
         gear_section(ui, t, s, &self.icons, &cmp, &key_mods, &trade, &words);
+        self.open_similar(&trade);
         ui.add_space(20.0);
         self.dev_scroll(ui, "tree");
         self.cmp_tree
@@ -646,6 +659,7 @@ impl BuildPage {
         cmp: &Comparison,
         ticks: Option<&(u64, String)>,
         words: &Words,
+        pair: Option<Pair>,
     ) {
         let entry = ticks.and_then(|(id, _)| self.library.get(*id).cloned());
         let prefix = ticks.map_or("", |(_, p)| p.as_str());
@@ -655,6 +669,7 @@ impl BuildPage {
         let mut toggle: Option<(String, bool)> = None;
         card(ui, |ui| {
             ui.set_width(ui.available_width());
+            let top = ui.cursor().top();
             ui.horizontal(|ui| {
                 caption(ui, s.steps_title);
                 if total > 0 {
@@ -671,6 +686,7 @@ impl BuildPage {
             if total == 0 {
                 ui.add_space(8.0);
                 ui.label(RichText::new(words.steps_none).size(12.5).color(OK));
+                pad_to_pair(ui, pair, top);
                 return;
             }
             ui.add_space(6.0);
@@ -702,6 +718,7 @@ impl BuildPage {
                     self.all_steps = !self.all_steps;
                 }
             }
+            pad_to_pair(ui, pair, top);
         });
         if let (Some((step, on)), Some((id, _))) = (toggle, ticks) {
             self.library.set_done(*id, &step, on);
@@ -849,7 +866,11 @@ fn meter(ui: &mut Ui, label: &str, v: f32, w: f32) {
     let bar = Rect::from_min_size(pos2(r.left(), r.bottom() - 6.0), vec2(w, 5.0));
     let id = ui.scope_id().with(("meter", label));
     let k = grow_in(ui, id, 0.6);
-    paint_bar(ui.painter(), bar, v * k);
+    let p = ui.painter();
+    p.rect_filled(bar, CornerRadius::same(2), skin().bg4);
+    let mut fill = bar;
+    fill.set_width(bar.width() * (v * k).clamp(0.0, 1.0));
+    p.rect_filled(fill, CornerRadius::same(2), score_color(v).gamma_multiply(0.85));
 }
 
 fn progress_bar(ui: &mut Ui, v: f32, h: f32) {
@@ -1060,8 +1081,8 @@ fn step_text<'a>(
 
 fn priority_style(s: &Bt, p: Priority) -> (&'static str, Color32) {
     match p {
-        Priority::High => (s.prio_high, accent_hi()),
-        Priority::Medium => (s.prio_medium, accent2()),
+        Priority::High => (s.prio_high, WARN),
+        Priority::Medium => (s.prio_medium, accent_hi()),
         Priority::Low => (s.prio_low, skin().text_faint),
     }
 }
@@ -1325,6 +1346,7 @@ fn numbers_card(
     mine: &Character,
     target: &Character,
     words: &Words,
+    pair: Option<Pair>,
 ) {
     let stats = match numbers {
         EngineNumbers::Ready(stats) => stats.as_slice(),
@@ -1332,8 +1354,9 @@ fn numbers_card(
     };
     card(ui, |ui| {
         ui.set_width(ui.available_width());
+        let top = ui.cursor().top();
         let w = ui.available_width();
-        let (col_m, col_t, col_d) = (64.0, 64.0, 62.0);
+        let (col_m, col_t, col_d) = (64.0, 64.0, 66.0);
         ui.horizontal(|ui| {
             caption(ui, s.key_numbers);
             if matches!(numbers, EngineNumbers::Running) {
@@ -1379,6 +1402,7 @@ fn numbers_card(
             }
             stat_row(ui, s, lang, d, w, (col_m, col_t, col_d), mine, target);
         }
+        pad_to_pair(ui, pair, top);
     });
 }
 
@@ -1394,7 +1418,7 @@ fn stat_row(
     target: &Character,
 ) {
     let (col_m, col_t, col_d) = cols;
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 25.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 27.0), Sense::hover());
     let p = ui.painter();
     let color = stat_color(d.key);
     p.circle_filled(pos2(rect.left() + 3.0, rect.center().y), 2.6, color);
@@ -1460,16 +1484,16 @@ fn stat_row(
         p.rect_filled(pill, CornerRadius::same(9), c.gamma_multiply(0.12));
         p.galley(pill.center() - g.size() / 2.0, g, c);
     }
-    // How far toward the target: a hairline under the row.
-    if let Some(prog) = d.progress() {
+    // How far toward the target, only where it is not reached yet.
+    if let Some(prog) = d.progress().filter(|v| *v < 0.995) {
         let base = Rect::from_min_max(
-            pos2(rect.left() + 11.0, rect.bottom() - 2.0),
-            pos2(x_m - 4.0, rect.bottom() - 1.0),
+            pos2(rect.left() + 11.0, rect.bottom() - 2.5),
+            pos2(x_m - 4.0, rect.bottom() - 0.5),
         );
-        p.rect_filled(base, CornerRadius::ZERO, skin().border_soft.gamma_multiply(0.6));
+        p.rect_filled(base, CornerRadius::same(1), skin().bg4);
         let mut fill = base;
         fill.set_width(base.width() * prog as f32);
-        p.rect_filled(fill, CornerRadius::ZERO, color.gamma_multiply(0.7));
+        p.rect_filled(fill, CornerRadius::same(1), color.gamma_multiply(0.8));
     }
     if d.key == StatKey::Dps {
         let (a, b) = (
@@ -1533,13 +1557,6 @@ fn skills_section(
     let gap = 12.0;
     let cols = if ui.available_width() > 760.0 { 2 } else { 1 };
     let w = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
-    let mut columns: Vec<Vec<usize>> = vec![Vec::new(); cols];
-    let mut heights = vec![0usize; cols];
-    for (i, k) in cmp.skills.iter().enumerate() {
-        let c = (0..cols).min_by_key(|&c| heights[c]).unwrap_or(0);
-        heights[c] += 6 + k.supports.len() / 2;
-        columns[c].push(i);
-    }
     let ctx = SkillCtx {
         a,
         b,
@@ -1547,18 +1564,22 @@ fn skills_section(
         sets,
         lang,
     };
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for col in columns {
-            ui.vertical(|ui| {
-                ui.set_width(w);
-                ui.spacing_mut().item_spacing.y = gap;
-                for i in col {
-                    ui.push_id(("cmp-skill", i), |ui| skill_card(ui, t, s, icons, &cmp.skills[i], &ctx));
-                }
-            });
-        }
-    });
+    // Rows of `cols` cards in order, the cards of a row equally tall.
+    ui.spacing_mut().item_spacing.y = gap;
+    for (r, row) in cmp.skills.chunks(cols).enumerate() {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for (slot, k) in row.iter().enumerate() {
+                let pair = (row.len() > 1).then(|| Pair::new(&format!("cmp-skill-row-{r}"), slot));
+                ui.vertical(|ui| {
+                    ui.set_width(w);
+                    ui.push_id(("cmp-skill", r * cols + slot), |ui| {
+                        skill_card(ui, t, s, icons, k, &ctx, pair)
+                    });
+                });
+            }
+        });
+    }
 }
 
 /// What every skill card of a comparison needs.
@@ -1571,7 +1592,7 @@ struct SkillCtx<'a> {
     lang: Language,
 }
 
-fn skill_card(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, k: &SkillDiff, cx: &SkillCtx<'_>) {
+fn skill_card(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, k: &SkillDiff, cx: &SkillCtx<'_>, pair: Option<Pair>) {
     let (take, refund) = (take_color(), refund_color());
     let ga = k.mine.and_then(|i| cx.a.skills.get(i));
     let gb = k.target.and_then(|i| cx.b.skills.get(i));
@@ -1591,6 +1612,8 @@ fn skill_card(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, k: &SkillDiff, cx: &Sk
         .inner_margin(Margin::same(12))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let card_top = ui.cursor().top();
+            ui.spacing_mut().item_spacing.y = 6.0;
             let head = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 let gem = k.active.target.as_ref().or(k.active.mine.as_ref());
@@ -1646,13 +1669,27 @@ fn skill_card(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, k: &SkillDiff, cx: &Sk
             damage_rows(ui, s, cx, ga, gb);
             if !k.supports.is_empty() {
                 ui.add_space(8.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    for (i, g) in k.supports.iter().enumerate() {
-                        gem_chip(ui, t, s, icons, g, i);
-                    }
+                let gap = 6.0;
+                let cols = if ui.available_width() >= 300.0 { 2 } else { 1 };
+                let w = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
+                // What to add first, then what both have, then what the target lacks.
+                let mut order: Vec<&GemDiff> = k.supports.iter().collect();
+                order.sort_by_key(|g| match g.state {
+                    GemState::Missing => 0,
+                    GemState::Shared => 1,
+                    GemState::Extra => 2,
                 });
+                ui.spacing_mut().item_spacing.y = gap;
+                for (r, row) in order.chunks(cols).enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for (c, g) in row.iter().enumerate() {
+                            gem_chip(ui, t, s, icons, g, r * cols + c, w);
+                        }
+                    });
+                }
             }
+            pad_to_pair(ui, pair, card_top);
         });
 }
 
@@ -1790,6 +1827,18 @@ fn damage_rows(ui: &mut Ui, s: &Bt, cx: &SkillCtx<'_>, ga: Option<&SkillGroup>, 
                         }
                     }
                 });
+                // The two totals on one scale.
+                if let (Some(x), Some(y)) = (ta, tb)
+                    && x.max(y) > 0.0
+                {
+                    let (v, tint) = if mark == "A" { (x, accent()) } else { (y, accent2()) };
+                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(r, CornerRadius::same(2), skin().bg3);
+                    let mut fill = r;
+                    fill.set_width((r.width() * (v / x.max(y)) as f32).max(4.0));
+                    p.rect_filled(fill, CornerRadius::same(2), tint.gamma_multiply(0.85));
+                }
             }
         });
 }
@@ -1827,7 +1876,7 @@ fn level_quality(ui: &mut Ui, t: &Tr, g: &GemDiff) {
 }
 
 /// A support gem chip coloured by its state (in both / to add / not in target).
-fn gem_chip(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, g: &GemDiff, i: usize) {
+fn gem_chip(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, g: &GemDiff, i: usize, width: f32) {
     let gem = g.target.as_ref().or(g.mine.as_ref());
     let Some(gem) = gem else {
         return;
@@ -1857,14 +1906,12 @@ fn gem_chip(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, g: &GemDiff, i: usize) {
         None => gem.level.map(|l| fmt1(t.build_gem_level_fmt, l)).unwrap_or_default(),
     };
     let name = format!("{prefix}{}", gt::gem(&gem.name));
-    let ng = ui.painter().layout_no_wrap(name.clone(), semibold(12.0), fg);
     let lg = ui.painter().layout_no_wrap(
         lvl,
         FontId::proportional(10.5),
         if behind.is_some() { WARN } else { skin().text_faint },
     );
-    let want = 6.0 + 18.0 + 6.0 + ng.size().x + 6.0 + lg.size().x + 9.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(want.min(ui.available_width().max(120.0)), 28.0), Sense::hover());
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
     let resp = ui
         .interact(rect, ui.make_persistent_id(("cmp-gem", i)), Sense::hover())
         .union(resp);
@@ -1969,7 +2016,7 @@ fn slot_row(
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         // Slot and match.
-        let (r, _) = ui.allocate_exact_size(vec2(label_w, 46.0), Sense::hover());
+        let (r, _) = ui.allocate_exact_size(vec2(label_w, TILE_H), Sense::hover());
         let p = ui.painter();
         p.text(
             pos2(r.left(), r.center().y - 9.0),
@@ -1990,7 +2037,7 @@ fn slot_row(
             p.galley(pill.center() - gl.size() / 2.0, gl, c);
         }
         item_tile(ui, t, s, icons, g.mine.as_ref(), tile_w, None, &g.slot);
-        let (ar, _) = ui.allocate_exact_size(vec2(arrow_w, 46.0), Sense::hover());
+        let (ar, _) = ui.allocate_exact_size(vec2(arrow_w, TILE_H), Sense::hover());
         card_icon(
             ui.painter(),
             Rect::from_center_size(ar.center(), vec2(12.0, 12.0)),
@@ -2050,7 +2097,7 @@ fn slot_row(
 }
 
 /// An item as a compact tile: picture, name in its rarity colour, base. Hover shows
-/// the game-style tooltip; with `trade` a click opens the trade search.
+/// the game-style tooltip; with `trade` a click opens the "Find similar" popup.
 #[allow(clippy::too_many_arguments)]
 fn item_tile(
     ui: &mut Ui,
@@ -2067,11 +2114,14 @@ fn item_tile(
     } else {
         Sense::hover()
     };
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 46.0), sense);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, TILE_H), sense);
     let Some(item) = item else {
         if ui.is_rect_visible(rect) {
             let p = ui.painter();
-            let pic = Rect::from_min_size(pos2(rect.left() + 6.0, rect.top() + 5.0), vec2(36.0, 36.0));
+            let pic = Rect::from_min_size(
+                pos2(rect.left() + 6.0, rect.top() + 5.0),
+                vec2(TILE_H - 10.0, TILE_H - 10.0),
+            );
             doll::silhouette(p, pic.shrink(4.0), slot, skin().text_faint.gamma_multiply(0.35), false);
             p.text(
                 pos2(pic.right() + 10.0, rect.center().y),
@@ -2093,7 +2143,10 @@ fn item_tile(
                 glow(p, rect.shrink(6.0), R_MD, color, 0.25 * h);
             }
         }
-        let pic = Rect::from_min_size(pos2(rect.left() + 6.0, rect.top() + 5.0), vec2(36.0, 36.0));
+        let pic = Rect::from_min_size(
+            pos2(rect.left() + 6.0, rect.top() + 5.0),
+            vec2(TILE_H - 10.0, TILE_H - 10.0),
+        );
         item_pic(ui, pic, icons, item);
         let x = pic.right() + 10.0;
         let ext = if trade.is_some() { 18.0 } else { 0.0 };

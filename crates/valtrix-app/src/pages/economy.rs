@@ -443,7 +443,7 @@ impl EconomyPage {
         let tex = ctx.load_texture(
             format!("ninja:{url}"),
             ColorImage::from_rgba_unmultiplied(img.size, &img.rgba),
-            egui::TextureOptions::LINEAR,
+            crate::icons::PICTURE,
         );
         let id = tex.id();
         self.icons.insert(url.to_owned(), tex);
@@ -533,7 +533,7 @@ fn compact(v: f64) -> String {
     }
 }
 
-fn age_text(t: &Tr, secs: u64) -> String {
+pub(crate) fn age_text(t: &Tr, secs: u64) -> String {
     match secs {
         0..3600 => fmt1(t.econ_minutes_fmt, secs / 60),
         _ => fmt1(t.econ_hours_fmt, secs / 3600),

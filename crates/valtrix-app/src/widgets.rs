@@ -142,7 +142,13 @@ fn button_impl(ui: &mut Ui, icon: Option<Icon>, text: &str, primary: bool) -> Re
     let galley = ui
         .painter()
         .layout_no_wrap(text.to_owned(), semibold(13.0), skin().text);
-    let icon_w = if icon.is_some() { 18.0 } else { 0.0 };
+    // Without a text the icon is alone in the middle, and bigger.
+    let icon_px = if text.is_empty() { 16.0 } else { 12.0 };
+    let icon_w = match icon {
+        Some(_) if text.is_empty() => icon_px,
+        Some(_) => 18.0,
+        None => 0.0,
+    };
     let size = vec2(galley.size().x + icon_w + 28.0, 30.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
@@ -173,7 +179,7 @@ fn button_impl(ui: &mut Ui, icon: Option<Icon>, text: &str, primary: bool) -> Re
     if let Some(icon) = icon {
         paint_icon(
             p,
-            Rect::from_center_size(pos2(x + 6.0, rect.center().y), vec2(12.0, 12.0)),
+            Rect::from_center_size(pos2(x + icon_px / 2.0, rect.center().y), vec2(icon_px, icon_px)),
             icon,
             fg,
         );
@@ -321,6 +327,8 @@ pub enum Icon {
     Chart,
     /// Dashboard: four tiles, one of them lit.
     Grid,
+    /// Expedition: a compass.
+    Compass,
 }
 
 pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
@@ -342,6 +350,14 @@ pub fn paint_icon(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
                     p.rect_stroke(cell, CornerRadius::same(2), st, StrokeKind::Middle);
                 }
             }
+        }
+        Icon::Compass => {
+            p.circle_stroke(c, s * 0.9, st);
+            p.add(egui::Shape::convex_polygon(
+                vec![pt(0.5, -0.5), pt(0.16, 0.16), pt(-0.5, 0.5), pt(-0.16, -0.16)],
+                color,
+                Stroke::NONE,
+            ));
         }
         Icon::Chart => {
             // Rising line over a baseline.
@@ -754,7 +770,7 @@ pub fn skeleton(ui: &mut Ui, width: f32, height: f32) {
 /// hover (so sweeping over a list does not flash tooltips), fades and settles in below
 /// the widget — or above it when there is no room — and fades out when left.
 pub fn smooth_tooltip(ui: &Ui, resp: &Response, max_width: f32, add: impl FnOnce(&mut Ui)) {
-    const DELAY: f64 = 0.15;
+    const DELAY: f64 = 0.08;
     let ctx = ui.ctx();
     let id = resp.id.with("smooth-tip");
     let since_id = id.with("since");
@@ -773,7 +789,7 @@ pub fn smooth_tooltip(ui: &Ui, resp: &Response, max_width: f32, add: impl FnOnce
         ctx.request_repaint_after(std::time::Duration::from_secs_f64((DELAY - (now - s)).max(0.0)));
     }
     // Gentle ease-out with no first-frame pop (quadratic), long enough to read as a glide.
-    let t = ctx.animate_bool_with_time_and_easing(id, show, 0.22, egui::emath::easing::quadratic_out);
+    let t = ctx.animate_bool_with_time_and_easing(id, show, 0.12, egui::emath::easing::quadratic_out);
 
     // The popup's size is unknown until it has been laid out once. Lay it out invisibly
     // while the hover delay runs so the first visible frame is already in its final place.

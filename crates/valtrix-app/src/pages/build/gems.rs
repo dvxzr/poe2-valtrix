@@ -122,6 +122,16 @@ pub(super) fn skills_section(
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Damage numbers drawn on this thread (tests).
+    pub(super) static DPS_RECTS: std::cell::RefCell<Vec<Rect>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Damage type chips drawn on this thread (tests).
+    pub(super) static CHIP_RECTS: std::cell::RefCell<Vec<Rect>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Skill names drawn on this thread (tests).
+    pub(super) static NAME_RECTS: std::cell::RefCell<Vec<Rect>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Draws a skill not enabled in the weapon set the doll shows quietly dimmed.
 fn dimmed(ui: &mut Ui, set: Option<SetsShown>, add: impl FnOnce(&mut Ui)) {
     let off = set.and_then(|v| v.off);
@@ -202,27 +212,34 @@ fn skill_card_body(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             let top = ui.cursor().top();
+            ui.spacing_mut().item_spacing.y = 7.0;
             let pic = if lead { 52.0 } else { 38.0 };
             let dps_w = if lead { 120.0 } else { 78.0 };
             let head = ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
-                let (r, _) = ui.allocate_exact_size(vec2(pic, pic), Sense::hover());
+                let (r, pic_resp) = ui.allocate_exact_size(vec2(pic, pic), Sense::hover());
                 gem_picture(ui, r, icons, main, info, lead);
+                let mut title: Option<egui::Response> = None;
                 ui.vertical(|ui| {
                     ui.set_width((ui.available_width() - dps_w).max(80.0));
                     ui.spacing_mut().item_spacing.y = 4.0;
                     // Name, level / quality, main skill, weapon sets.
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
-                        ui.label(
+                        let name = ui.label(
                             sb(crate::game_text::gem(&main.name), if lead { 17.0 } else { 14.5 }).color(skin().text),
                         );
+                        #[cfg(test)]
+                        NAME_RECTS.with_borrow_mut(|v| v.push(name.rect));
+                        // Selectable text takes the hover from the block around it.
+                        title = Some(name);
                         let mut lvl = main.level.map(|l| fmt1(t.build_gem_level_fmt, l)).unwrap_or_default();
                         if let Some(q) = main.quality.filter(|q| *q > 0) {
                             lvl = format!("{lvl} · {q}%");
                         }
                         if !lvl.is_empty() {
-                            ui.label(RichText::new(lvl).size(11.5).color(skin().text_faint));
+                            let lvl = ui.label(RichText::new(lvl).size(11.5).color(skin().text_faint));
+                            title = title.take().map(|n| n | lvl);
                         }
                         if g.main_skill {
                             chip(ui, s.main_skill, accent_hi(), accent().gamma_multiply(0.18));
@@ -253,7 +270,9 @@ fn skill_card_body(
                             ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
                             ui.label(meta);
                             for tag in elements {
-                                element_chip(ui, s, *tag);
+                                let _chip = element_chip(ui, s, *tag);
+                                #[cfg(test)]
+                                CHIP_RECTS.with_borrow_mut(|v| v.push(_chip.rect));
                             }
                         });
                     } else {
@@ -275,7 +294,9 @@ fn skill_card_body(
                                     let w = num.rect.width().max(if lead { 72.0 } else { 44.0 });
                                     num | type_bar(ui, &shares, w)
                                 };
-                                resp.on_hover_ui(|ui| dps_tooltip(ui, s, lang, v, &shares));
+                                #[cfg(test)]
+                                DPS_RECTS.with_borrow_mut(|v| v.push(resp.rect));
+                                smooth_tooltip(ui, &resp, 300.0, |ui| dps_tooltip(ui, s, lang, v, &shares));
                             }
                             // A damaging skill without a number: say why.
                             None if !elements.is_empty() => {
@@ -291,8 +312,19 @@ fn skill_card_body(
                         }
                     });
                 });
+                match title {
+                    Some(n) => {
+                        // The gaps around the level and next to the picture count too.
+                        let mut r = n.rect;
+                        r.min.x = pic_resp.rect.right();
+                        let gaps = ui.interact(r, ui.make_persistent_id("skill-title"), Sense::hover());
+                        pic_resp.union(n).union(gaps)
+                    }
+                    None => pic_resp,
+                }
             });
-            gem_tooltip(ui, s, icons, main, info, &head.response);
+            // Only the picture and the title: the damage types and the number have their own.
+            gem_tooltip(ui, s, icons, main, info, &head.inner);
             if lead {
                 damage(ui, s, lang, g);
             }

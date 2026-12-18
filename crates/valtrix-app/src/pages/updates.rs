@@ -1,6 +1,8 @@
 //! Settings → Updates card, the About page status line and the nav badge, on top of
 //! `valtrix-update` (GitHub Releases only; nothing is installed without a click).
 
+mod notes;
+
 use std::time::{Duration, Instant};
 
 use egui::{RichText, Ui};
@@ -276,16 +278,11 @@ fn release_heading(ui: &mut Ui, t: &Tr, u: &Update) {
     });
 }
 
-/// Version, date and the release notes as plain text.
+/// Version, date and the formatted release notes.
 fn release_block(ui: &mut Ui, t: &Tr, u: &Update) {
     release_heading(ui, t, u);
     ui.add_space(4.0);
     caption(ui, t.upd_notes);
-    let notes = if u.notes.is_empty() {
-        t.upd_no_notes
-    } else {
-        u.notes.as_str()
-    };
     egui::Frame::new()
         .fill(skin().bg1)
         .corner_radius(egui::CornerRadius::same(R_SM))
@@ -294,9 +291,12 @@ fn release_block(ui: &mut Ui, t: &Tr, u: &Update) {
             ui.set_width(ui.available_width());
             egui::ScrollArea::vertical()
                 .id_salt("update-notes")
-                .max_height(160.0)
+                .max_height(240.0)
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(notes).size(12.5).color(skin().text_dim)).wrap());
+                    if !notes::show(ui, &u.notes) {
+                        ui.label(RichText::new(t.upd_no_notes).size(12.5).color(skin().text_dim));
+                    }
                 });
         });
 }
@@ -345,8 +345,10 @@ fn dev_fixture(updater: &Updater) {
     let update = Box::new(Update {
         tag: format!("v{version}"),
         title: format!("Valtrix {version}"),
-        notes: "## What's Changed\n* Economy: faster refresh of the exchange categories\n* Price Checker: \
-                better estimates for rare jewellery\n* Build: library comparison shows missing passives\n\n\
+        notes: "### Changed\n\n- **Economy**: faster refresh of the exchange categories\n- **Price Checker**: \
+                better estimates for rare jewellery, with the number of listings behind each price and a \
+                clear note when only the cheapest ones were read\n- **Build**: library comparison shows \
+                missing passives\n\n### Fixed\n\n- **Hotkeys**: `[`, `]` and `=` work again\n\n\
                 **Full Changelog**: v0.1.0...v0.2.0 (synthetic release for screenshots)"
             .into(),
         date: Some("2027-01-15".into()),

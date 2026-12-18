@@ -22,17 +22,38 @@ pub struct TradeLink {
 /// site (the clipboard text is English; other sites expect localized names) —
 /// elsewhere the category, rarity and stat ids (language independent) scope it.
 pub fn build(filters: &SearchFilters, item: &ItemData, lang: Lang, league: &str) -> TradeLink {
-    build_inner(filters, item, lang, league, None)
+    build_inner(filters, item, lang, league, None, &Scope::default())
+}
+
+/// What a search is limited to beyond [`SearchFilters`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Scope {
+    /// Trade category instead of the item class's own (`weapon.onemelee`, `weapon`).
+    pub category: Option<&'static str>,
+    /// Minimums of the item's numbers: `equipment_filters` ids (`dps`, `ar`, …).
+    pub equipment: Vec<(&'static str, f64)>,
+}
+
+/// [`build`] with a wider category and the item's numbers.
+pub fn build_scoped(filters: &SearchFilters, item: &ItemData, lang: Lang, league: &str, scope: &Scope) -> TradeLink {
+    build_inner(filters, item, lang, league, None, scope)
 }
 
 /// Link for one listing: the trade site has no per-listing URL, so this is the same
 /// search narrowed to the seller's account (and without the listing-age limit), which
 /// shows that seller's matching offers — the clicked one among them.
 pub fn build_for_seller(filters: &SearchFilters, item: &ItemData, lang: Lang, league: &str, seller: &str) -> TradeLink {
-    build_inner(filters, item, lang, league, Some(seller))
+    build_inner(filters, item, lang, league, Some(seller), &Scope::default())
 }
 
-fn build_inner(filters: &SearchFilters, item: &ItemData, lang: Lang, league: &str, seller: Option<&str>) -> TradeLink {
+fn build_inner(
+    filters: &SearchFilters,
+    item: &ItemData,
+    lang: Lang,
+    league: &str,
+    seller: Option<&str>,
+    scope: &Scope,
+) -> TradeLink {
     let category = filters.item_class.as_deref().and_then(trade_data::category_for_class);
     let local = trade_data::has_local_stats(category);
 
@@ -46,7 +67,11 @@ fn build_inner(filters: &SearchFilters, item: &ItemData, lang: Lang, league: &st
     }
 
     let mut type_filters = serde_json::Map::new();
-    if let Some(c) = category.filter(|_| !filters.use_base_type || lang != Lang::En) {
+    if let Some(c) = scope
+        .category
+        .or(category)
+        .filter(|_| !filters.use_base_type || lang != Lang::En)
+    {
         type_filters.insert("category".into(), json!({ "option": c }));
     }
     let rarity = match filters.rarity {
@@ -63,6 +88,14 @@ fn build_inner(filters: &SearchFilters, item: &ItemData, lang: Lang, league: &st
 
     let mut groups = serde_json::Map::new();
     groups.insert("type_filters".into(), json!({ "filters": type_filters }));
+    if !scope.equipment.is_empty() {
+        let f: serde_json::Map<String, Value> = scope
+            .equipment
+            .iter()
+            .map(|(id, min)| ((*id).to_owned(), json!({ "min": min })))
+            .collect();
+        groups.insert("equipment_filters".into(), json!({ "filters": f }));
+    }
     if let Some(c) = filters.corrupted {
         groups.insert(
             "misc_filters".into(),

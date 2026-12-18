@@ -14,6 +14,7 @@ mod keys;
 mod league;
 mod overlay;
 mod pages;
+mod rune_overlay;
 mod shared;
 mod theme;
 #[cfg(windows)]

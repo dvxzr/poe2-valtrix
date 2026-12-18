@@ -40,7 +40,7 @@ pub struct Update {
     pub tag: String,
     /// Release title (falls back to the tag).
     pub title: String,
-    /// Release notes as GitHub stores them (Markdown source, shown as plain text).
+    /// Release notes as GitHub stores them (Markdown source).
     pub notes: String,
     /// `YYYY-MM-DD` of `published_at`.
     pub date: Option<String>,

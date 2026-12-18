@@ -62,6 +62,7 @@ pub fn parse_hotkey(spec: &str) -> Result<HotKey, HotkeyError> {
 pub struct HotkeyService {
     manager: GlobalHotKeyManager,
     price_check: Option<HotKey>,
+    expedition: Option<HotKey>,
 }
 
 impl HotkeyService {
@@ -70,6 +71,7 @@ impl HotkeyService {
         Ok(Self {
             manager,
             price_check: None,
+            expedition: None,
         })
     }
 
@@ -90,6 +92,25 @@ impl HotkeyService {
         self.price_check.map(|h| h.id())
     }
 
+    /// Registers the Expedition reward hotkey; `None` gives the combination back.
+    pub fn set_expedition(&mut self, spec: Option<&str>) -> Result<(), HotkeyError> {
+        let hotkey = spec.map(parse_hotkey).transpose()?;
+        if let Some(old) = self.expedition.take() {
+            let _ = self.manager.unregister(old);
+        }
+        if let Some(hotkey) = hotkey {
+            self.manager
+                .register(hotkey)
+                .map_err(|e| HotkeyError::Register(e.to_string()))?;
+            self.expedition = Some(hotkey);
+        }
+        Ok(())
+    }
+
+    pub fn expedition_id(&self) -> Option<u32> {
+        self.expedition.map(|h| h.id())
+    }
+
     /// Installs a handler called (on the message-loop thread) for every key press.
     /// The handler must be cheap: forward to a channel and wake the UI.
     pub fn set_handler(handler: impl Fn(u32) + Send + Sync + 'static) {
@@ -103,7 +124,7 @@ impl HotkeyService {
 
 impl Drop for HotkeyService {
     fn drop(&mut self) {
-        if let Some(h) = self.price_check.take() {
+        for h in [self.price_check.take(), self.expedition.take()].into_iter().flatten() {
             let _ = self.manager.unregister(h);
         }
     }

@@ -166,7 +166,7 @@ fn base_card(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, b: usize, ilvl:
     craft
 }
 
-fn matches(f: &Family, needle: &str, lang: Language) -> bool {
+pub fn matches(f: &Family, needle: &str, lang: Language) -> bool {
     if needle.is_empty() {
         return true;
     }

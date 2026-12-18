@@ -268,6 +268,8 @@ impl ValtrixApp {
                 );
             });
             hint(ui, t.s_overlay_style_hint);
+            toggle(ui, &mut self.cfg.price_check.show_estimate, t.s_show_estimate);
+            hint(ui, t.s_show_estimate_hint);
             row(ui, t.s_anchor, |ui| {
                 segmented(
                     ui,

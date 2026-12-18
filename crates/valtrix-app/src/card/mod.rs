@@ -94,7 +94,12 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     }
 
     ui.add_space(10.0);
-    hero(ui, sh, t);
+    // Without the estimate one line is enough; a failed check still explains itself.
+    if sh.config.price_check.show_estimate || matches!(sh.session.phase, Phase::Failed(_) | Phase::Unsupported) {
+        hero(ui, sh, t);
+    } else {
+        price_strip(ui, sh, t);
+    }
     ui.add_space(10.0);
     action_row(ui, sh, t);
     ui.add_space(12.0);
@@ -135,9 +140,11 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
             sh.session.load_more();
         }
         if !partial {
-            section(ui, "sec-explain", t.section_explain, None, false, |ui| {
-                explain::show(ui, sh, t, &result);
-            });
+            if sh.config.price_check.show_estimate {
+                section(ui, "sec-explain", t.section_explain, None, false, |ui| {
+                    explain::show(ui, sh, t, &result);
+                });
+            }
             footer(ui, sh, t, &result);
         }
     }
@@ -320,8 +327,9 @@ fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
 fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
     let forced = forced_currency(sh.config.price_check.display_currency);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+    let show_estimate = sh.config.price_check.show_estimate;
     let tint = match (&sh.session.phase, &sh.session.result) {
-        (Phase::Ready, Some(r)) => confidence_color(r.confidence),
+        (Phase::Ready, Some(r)) if show_estimate => confidence_color(r.confidence),
         (Phase::Failed(_), _) => failure_color(sh),
         (Phase::Unsupported, _) => NEUTRAL,
         _ => accent(),
@@ -372,6 +380,15 @@ fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
                 }
             }
         },
+        (Phase::Ready, Some(r)) if !show_estimate => {
+            if let Some(m) = r.median_listed_ex {
+                let (a, c) = price_parts(&r.rates, m, forced);
+                label_value(ui, t.median_listed, &format!("{a} {}", c.short()));
+                ui.add_space(10.0);
+            }
+            let found = fmt2(t.sample_fmt, r.listings.len(), r.total_found);
+            label_value(ui, "", &found);
+        }
         (Phase::Ready, Some(r)) => match r.estimate {
             Some(e) => {
                 let (amount, cur) = price_parts(&r.rates, e.mid_ex, forced);
@@ -671,9 +688,18 @@ fn action_row(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
             if link.unmapped > 0 {
                 tip = format!("{tip}\n{}", fmt1(t.trade_link_partial_fmt, link.unmapped));
             }
-            if icon_text_button(ui, Icon::External, t.btn_open_trade, false)
-                .on_hover_text(tip)
-                .clicked()
+            // Long labels on the left leave no room for the text: the icon alone then.
+            let text_w = ui
+                .painter()
+                .layout_no_wrap(t.btn_open_trade.to_owned(), semibold(13.0), skin().text)
+                .size()
+                .x;
+            let button = if ui.available_width() < text_w + 46.0 {
+                icon_text_button(ui, Icon::External, "", false)
+            } else {
+                icon_text_button(ui, Icon::External, t.btn_open_trade, false)
+            };
+            if button.on_hover_text(tip).clicked()
                 && let Err(e) = open::that(&link.url)
             {
                 tracing::warn!("opening trade link failed: {e}");

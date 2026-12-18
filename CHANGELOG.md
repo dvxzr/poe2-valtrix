@@ -7,6 +7,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3]
+
+### Added
+
+- **Mechanics**, a new page with a tab per league mechanic, Expedition first.
+- **Expedition reward prices** (off by default): with the runeshape rewards panel open,
+  press **Alt+R** to see the price of every reward and the most expensive one outlined.
+  Reads the English, Russian, German, French, Spanish, Portuguese, Korean, Japanese and
+  Thai clients; Traditional Chinese needs the Windows language pack.
+- **Expedition guide**: which islands are worth going to by their rumours, and short
+  farming advice with its sources.
+- **Price check**: "Show the estimate" in the settings (on by default). Turned off, the
+  overlay shows the median listed price and the listings only.
+- **Build**: a click on an item opens "Find similar": search by base, class or weapon
+  group, DPS or defences and mods with editable minimums, then one button to the trade site.
+- **Build library**: a saved build can keep a link to its poe.ninja page. Refresh opens the
+  page and takes the code from it. A poe.ninja link can also be pasted when adding.
+- **Crafting**: the item shows its DPS (or defences), attack speed and crit at every step
+  with the change, and how much each modifier adds. Hovering a modifier also shows what it
+  does for your saved build.
+- **Crafting**: hovering a currency shows the likely DPS or defence after it, the chance to
+  improve the item and the modifiers that would raise it most.
+- **Crafting**: a goal. Pick the modifiers you want; currencies then show the chance for
+  them and the rough cost, and Chaos Orbs can repeat until one appears.
+- **Crafting**: quality, and the runes of an imported item, count in its numbers.
+
+### Changed
+
+- **Crafting**: modifier rows are aligned, currency tiles fill the row, the history shows
+  the item's DPS or defence after each step.
+- **Updates**: "What's new" shows the list of changes with headings, bullets and bold
+  text instead of raw Markdown and VirusTotal links.
+- **Build**: a saved build opens on its own page first, with a "Compare with mine"
+  button. Switching cards inside a comparison keeps comparing.
+- **Build library**: cards are smaller; the date added and the source are in the tooltip.
+- **Build equipment**: bigger item pictures. Rings, amulets, flasks, charms and jewels
+  show only the picture; the name is in the tooltip.
+- **Character sheet**: damage and effective HP on top, bars for resistances and maximum
+  hits, even columns.
+- **Defence, Passives, Supports, Conditions**: pictures of passives and gems, bars for the
+  gain, conditions split into character and enemy. A passive clicked on the Defence tab
+  opens its path on the tree.
+- **Build comparison**: the two builds are picked right above their halves, damage bars on
+  one scale, supports to add come first, progress bars only where the target is not reached.
+- **Build refresh from poe.ninja**: Valtrix opens the page, takes the code from it, closes
+  the tab and comes to the front. If the browser does not allow reading the page, click
+  "Copy code" there as before.
+
+### Fixed
+
+- **Overlay**: the Trade button no longer covers "Wider search" when labels are long.
+- **Pictures**: item and currency icons are smooth instead of jagged on every page.
+- **Build**: skill cards in a row have the same height.
+- **Build**: the damage tooltip appears at once and no longer competes with the gem's.
+- **Build**: the gem tooltip opens from the skill's name too, and no longer covers the
+  hints of the damage types.
+- **Build refresh**: copying the same code again counts as a refresh.
+
 ## [0.2.2]
 
 ### Changed
@@ -206,7 +264,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/dvxzr/poe2-valtrix/compare/v0.1.2...v0.2.0

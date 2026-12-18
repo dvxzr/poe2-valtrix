@@ -17,8 +17,9 @@ pub(super) fn sheet_card(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character, pa
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         let top = ui.cursor().top();
-        caption(ui, s.sheet_title);
+        ui.horizontal(|ui| caption(ui, s.sheet_title));
         ui.add_space(10.0);
+        headline(ui, s, lang, ch);
         if groups.is_empty() {
             ui.label(RichText::new(s.no_stats).size(12.0).color(skin().text_faint));
         } else {
@@ -52,6 +53,8 @@ struct Row {
     note: Option<String>,
     /// Draws the value in the danger colour.
     bad: bool,
+    /// Bar under the row, 0..1 (hits against the biggest one, resistances against the cap).
+    bar: Option<f32>,
 }
 
 struct Group {
@@ -66,6 +69,7 @@ fn row(label: &str, value: String, color: Color32) -> Row {
         color,
         note: None,
         bad: false,
+        bar: None,
     }
 }
 
@@ -99,9 +103,6 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
     });
 
     let mut def = Vec::new();
-    if let Some(v) = g("TotalEHP") {
-        def.push(row(s.ehp, int(v), accent_hi()));
-    }
     if let Some(v) = st.armour {
         let mut r = row(s.armour, int(v), ARMOUR);
         r.note = g("PhysicalDamageReduction")
@@ -140,6 +141,16 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
     });
 
     let mut hits = Vec::new();
+    let max_hit = [
+        "PhysicalMaximumHitTaken",
+        "FireMaximumHitTaken",
+        "ColdMaximumHitTaken",
+        "LightningMaximumHitTaken",
+        "ChaosMaximumHitTaken",
+    ]
+    .iter()
+    .filter_map(|k| g(k))
+    .fold(1.0_f64, f64::max);
     for (label, key, c) in [
         (s.physical, "PhysicalMaximumHitTaken", PHYSICAL),
         (s.fire, "FireMaximumHitTaken", FIRE),
@@ -148,7 +159,9 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
         (s.chaos, "ChaosMaximumHitTaken", CHAOS),
     ] {
         if let Some(v) = g(key) {
-            hits.push(row(label, int(v), c));
+            let mut r = row(label, int(v), c);
+            r.bar = Some((v / max_hit) as f32);
+            hits.push(r);
         }
     }
     out.push(Group {
@@ -165,6 +178,7 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
     ] {
         if let Some(v) = v {
             let mut r = row(label, format!("{}%", num1(v)), c);
+            r.bar = Some((v / RES_CAP) as f32);
             r.bad = if capped { v < RES_CAP } else { v < 0.0 };
             r.note = g(key).filter(|o| *o > 0.0).map(|o| fmt1(s.overcap_fmt, num1(o)));
             res.push(r);
@@ -197,9 +211,6 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
 
     let mut off = Vec::new();
     let dps = g("CombinedDPS").or(g("TotalDPS")).filter(|v| *v > 0.0);
-    if let Some(v) = dps {
-        off.push(row(s.dps, compact(v), accent_hi()));
-    }
     if let Some(v) = g("TotalDotDPS").or(g("TotalDot")).filter(|v| *v > 0.0) {
         off.push(row(s.dot_dps, compact(v), skin().text));
     }
@@ -253,33 +264,84 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
     out
 }
 
-/// Groups in rows of two or three boxes; the boxes of a row share one height, so the
-/// grid reads as even rows (life | defence, max hit | resistances, ...).
-fn groups_grid(ui: &mut Ui, groups: &[Group]) {
-    let cols = match ui.available_width() {
-        w if w > 720.0 => 3,
-        w if w > 360.0 => 2,
-        _ => 1,
-    };
-    let gap = 8.0;
-    let w = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
-    ui.spacing_mut().item_spacing.y = gap;
-    for line in groups.chunks(cols) {
-        let rows = line.iter().map(|g| g.rows.len()).max().unwrap_or(0);
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for g in line {
-                ui.vertical(|ui| {
-                    ui.set_width(w);
-                    group_box(ui, g, rows);
-                });
-            }
-        });
+/// The two numbers looked at first: damage and effective hit pool.
+fn headline(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character) {
+    let g = |k: &str| ch.stats.get(k).filter(|v| *v > 0.0);
+    let cells: Vec<(&str, String, Color32)> = [
+        g("CombinedDPS")
+            .or(g("TotalDPS"))
+            .map(|v| (s.dps, compact(v), accent_hi())),
+        g("TotalEHP").map(|v| (s.ehp, group_int(v, lang), EVASION)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if cells.is_empty() {
+        return;
     }
+    let gap = 8.0;
+    let n = cells.len() as f32;
+    let w = (ui.available_width() - gap * (n - 1.0)) / n;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (label, value, color) in cells {
+            let (r, _) = ui.allocate_exact_size(vec2(w, 54.0), Sense::hover());
+            let p = ui.painter();
+            p.rect(
+                r,
+                CornerRadius::same(R_MD),
+                lerp_color(skin().bg1, color, 0.07),
+                Stroke::new(1.0, lerp_color(skin().border_soft, color, 0.3)),
+                StrokeKind::Inside,
+            );
+            p.text(
+                pos2(r.left() + 12.0, r.top() + 9.0),
+                Align2::LEFT_TOP,
+                label.to_uppercase(),
+                semibold(9.5),
+                skin().text_faint,
+            );
+            p.text(
+                pos2(r.left() + 12.0, r.bottom() - 7.0),
+                Align2::LEFT_BOTTOM,
+                value,
+                semibold(21.0),
+                lerp_color(color, skin().text, 0.25),
+            );
+        }
+    });
+    ui.add_space(1.0);
 }
 
-/// `rows`: the row count of the tallest box in the line; shorter boxes are padded.
-fn group_box(ui: &mut Ui, g: &Group, rows: usize) {
+/// Groups in two columns (pools, hits, attributes, recovery | defence, resistances,
+/// offence), each as tall as its content; the last box of the shorter column is
+/// stretched so both end on one line.
+fn groups_grid(ui: &mut Ui, groups: &[Group]) {
+    let cols = if ui.available_width() > 330.0 { 2 } else { 1 };
+    let gap = 8.0;
+    let w = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
+    let mut columns: Vec<Vec<&Group>> = vec![Vec::new(); cols];
+    for (i, g) in groups.iter().enumerate() {
+        columns[i % cols].push(g);
+    }
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = gap;
+        for (slot, col) in columns.iter().enumerate() {
+            ui.vertical(|ui| {
+                ui.set_width(w);
+                ui.spacing_mut().item_spacing.y = gap;
+                let top = ui.cursor().top();
+                for (i, g) in col.iter().enumerate() {
+                    let last = cols == 2 && i + 1 == col.len();
+                    group_box(ui, g, last.then(|| (Pair::new("sheet-columns", slot), top)));
+                }
+            });
+        }
+    });
+}
+
+/// `stretch`: the last box of a column pads its column (from `top`) to the other one.
+fn group_box(ui: &mut Ui, g: &Group, stretch: Option<(Pair, f32)>) {
     Frame::new()
         .fill(skin().bg1)
         .stroke(Stroke::new(1.0, skin().border_soft))
@@ -287,20 +349,19 @@ fn group_box(ui: &mut Ui, g: &Group, rows: usize) {
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 5.0;
             ui.label(sb(g.title.to_uppercase(), 10.0).color(skin().text_faint));
-            ui.add_space(2.0);
             for r in &g.rows {
                 stat_row(ui, r);
             }
-            let missing = rows.saturating_sub(g.rows.len());
-            if missing > 0 {
-                ui.add_space(missing as f32 * (ROW_H + ui.spacing().item_spacing.y));
+            if let Some((pair, top)) = stretch {
+                pad_to_pair(ui, Some(pair), top);
             }
         });
 }
 
 /// Height of one stat row.
-const ROW_H: f32 = 21.0;
+const ROW_H: f32 = 23.0;
 
 fn stat_row(ui: &mut Ui, r: &Row) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
@@ -345,6 +406,16 @@ fn stat_row(ui: &mut Ui, r: &Row) {
         }
     }
     p.galley(pos2(vx, rect.center().y - vg.size().y / 2.0), vg, value_color);
+    if let Some(k) = r.bar {
+        let track = Rect::from_min_max(
+            pos2(rect.left() + 11.0, rect.bottom() - 2.0),
+            pos2(rect.right(), rect.bottom()),
+        );
+        p.rect_filled(track, CornerRadius::same(1), skin().bg3);
+        let mut fill = track;
+        fill.set_width(track.width() * k.clamp(0.0, 1.0));
+        p.rect_filled(fill, CornerRadius::same(1), r.color.gamma_multiply(0.75));
+    }
     let hover = match (&r.note, note_hidden, label_cut) {
         (Some(n), true, true) => Some(format!("{}\n{n}", r.label)),
         (Some(n), true, false) => Some(n.clone()),

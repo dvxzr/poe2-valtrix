@@ -166,7 +166,9 @@ pub fn import_text(text: &str) -> Result<Imported, ImportError> {
         rarity,
         implicits: Vec::new(),
         enchants: Vec::new(),
+        runes: Vec::new(),
         affixes: Vec::new(),
+        quality: it.quality.unwrap_or(0).clamp(0, 100) as u32,
         corrupted: it.flags.corrupted,
         extra_sockets: 0,
         name: (rarity == Rarity::Rare).then(|| it.name.clone()).flatten(),
@@ -187,7 +189,13 @@ pub fn import_text(text: &str) -> Result<Imported, ImportError> {
             PdKind::Implicit => (&[ModKind::Implicit], 0),
             PdKind::Enchant => (&[ModKind::Corrupted], 1),
             PdKind::Explicit | PdKind::Crafted => (&explicit, 2),
-            PdKind::Rune | PdKind::Unique => {
+            PdKind::Rune => {
+                let text: Vec<&str> = pm.lines.iter().map(|l| l.text.as_str()).collect();
+                item.runes.push(RolledMod::unknown(text.join("\n"), None));
+                i += 1;
+                continue;
+            }
+            PdKind::Unique => {
                 i += 1;
                 continue;
             }

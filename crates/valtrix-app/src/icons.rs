@@ -20,6 +20,13 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use egui::{ColorImage, Context, TextureFilter, TextureHandle, TextureId, TextureOptions};
 
+/// Pictures are drawn far smaller than their art (192 px in a 28 px row): without mipmaps
+/// most of their pixels are skipped and the edges turn jagged.
+pub const PICTURE: TextureOptions = TextureOptions {
+    mipmap_mode: Some(TextureFilter::Linear),
+    ..TextureOptions::LINEAR
+};
+
 static PACK_BYTES: &[u8] = include_bytes!("../assets/icons/icons.pack");
 
 /// What an icon is for.
@@ -164,17 +171,7 @@ impl Icons {
         if !sh.decoded.is_empty() {
             for (k, img) in std::mem::take(&mut sh.decoded) {
                 let state = match img {
-                    Some(img) => {
-                        let options = match k {
-                            // Drawn far smaller than the art when the tree is zoomed out.
-                            IconKey::Sheet(_) => TextureOptions {
-                                mipmap_mode: Some(TextureFilter::Linear),
-                                ..TextureOptions::LINEAR
-                            },
-                            _ => TextureOptions::LINEAR,
-                        };
-                        State::Ready(ctx.load_texture(format!("icon:{k:?}"), img, options))
-                    }
+                    Some(img) => State::Ready(ctx.load_texture(format!("icon:{k:?}"), img, PICTURE)),
                     None => State::Missing,
                 };
                 sh.states.insert(k, state);

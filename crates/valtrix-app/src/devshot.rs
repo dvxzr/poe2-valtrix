@@ -2,7 +2,7 @@
 //!
 //! Opens a bundled demo item, waits for the valuation, saves PNGs of the hub and
 //! the overlay (egui's own framebuffer capture — nothing else on screen) and exits.
-//! Optional: `VALTRIX_DEV_ITEM=<index>`, `VALTRIX_DEV_PAGE=settings|pc-settings|economy|build|craft|about|logs|planned`,
+//! Optional: `VALTRIX_DEV_ITEM=<index>`, `VALTRIX_DEV_PAGE=settings|pc-settings|economy|build|craft|mechanics|about|logs|planned`,
 //! `VALTRIX_DEV_BUILD=pob|ninja|waiting|error|empty|load|code|other|last|compare|view|pair|library|edit|nomine`
 //! (Build page state; default `pob`: the synthetic PoB code; `last`: the build saved on this PC, for local review
 //! only; `compare` / `edit` / `nomine`: the demo build library comparing with a synthetic target; `view`: that
@@ -11,7 +11,8 @@
 //! `VALTRIX_DEV_WEAPON_SET=2` (Build page: the paper doll on weapon set II), `VALTRIX_DEV_ZOOM=<k>`
 //! (passive tree zoom after fitting),
 //! `VALTRIX_DEV_OPEN=1` (expand every overlay section), `VALTRIX_DEV_LANG=ru|en`,
-//! `VALTRIX_DEV_GLOW=<preset>` (amethyst, magenta, ember, venom, crimson, frost),
+//! `VALTRIX_DEV_RUNES=<png>` (Expedition reward prices over a picture of the whole game window, instead of the
+//! price check), `VALTRIX_DEV_GLOW=<preset>` (amethyst, magenta, ember, venom, crimson, frost),
 //! `VALTRIX_DEV_PAGE=dashboard` with `VALTRIX_DEV_LOG=off` (dashboard without log reading),
 //! `VALTRIX_DEV_WIDTH=<px>` (hub window width), `VALTRIX_DEV_SHOT_AT=<secs>` (capture time, default 3.5;
 //! about 2 catches a check that shows its listings while the price is still coming).
