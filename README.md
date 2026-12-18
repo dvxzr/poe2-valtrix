@@ -361,7 +361,8 @@ before pushing: `python tools/pages_build.py --live https://dvxzr.github.io/poe2
 - **Valuation** is hand-tuned and not yet calibrated on recorded market data. Treat
   estimates as guidance.
 - **Log formats**: level-ups are read in all ten client languages, deaths and AFK in
-  English and Russian; deaths of the other clients are unverified.
+  English and Russian; deaths of the other clients are unverified. Other players in a party are told apart
+  by the English client's "has joined the area" lines.
 - **Crafting** odds assume equal modifier weights. Desecration, socketing runes
   and soul cores, and some omens are not simulated yet.
 - **Build**:

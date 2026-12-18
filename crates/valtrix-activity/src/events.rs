@@ -11,6 +11,7 @@
 //! : DemoExile (Stormweaver) is now level 42             level-up
 //! : DemoExile has been slain.                           death
 //! : AFK mode is now ON. Autoreply "…"                   AFK on / `: AFK mode is now OFF.`
+//! : PartyFriend has joined the area.                    another player (also `has left the area.`)
 //! ```
 //!
 //! All of them were checked against a real PoE 2 log (client 4.x, December 2026).
@@ -46,6 +47,10 @@ pub enum Event<'a> {
         level: u32,
     },
     Slain {
+        name: &'a str,
+    },
+    /// Another player came into or left the area: that name is not the user's character.
+    OtherPlayer {
         name: &'a str,
     },
     Afk(bool),
@@ -103,8 +108,15 @@ pub fn parse_event(msg: &str) -> Option<Event<'_>> {
     if let Some(name) = SLAIN.iter().find_map(|s| sys.strip_suffix(s)) {
         return valid_name(name).then_some(Event::Slain { name });
     }
+    if let Some(name) = OTHER_PLAYER.iter().find_map(|s| sys.strip_suffix(s)) {
+        return valid_name(name).then_some(Event::OtherPlayer { name });
+    }
     level_up(sys)
 }
+
+/// Messages about another player in the area, after the character name (English client;
+/// checked against a real log).
+const OTHER_PLAYER: [&str; 2] = [" has joined the area.", " has left the area."];
 
 /// The death message after the character name, per client language (only the ones
 /// checked against a real log of that client).
@@ -235,6 +247,9 @@ mod tests {
             Some(Event::Afk(true))
         );
         assert_eq!(parse_event(": AFK mode is now OFF."), Some(Event::Afk(false)));
+        for msg in [": PartyFriend has joined the area.", ": PartyFriend has left the area."] {
+            assert_eq!(parse_event(msg), Some(Event::OtherPlayer { name: "PartyFriend" }));
+        }
     }
 
     #[test]

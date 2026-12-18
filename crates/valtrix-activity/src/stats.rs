@@ -24,6 +24,8 @@ const MAX_VISITS: usize = 60;
 const MAX_SESSIONS: usize = 120;
 const MAX_LEVEL_SAMPLES: usize = 400;
 const MAX_CHARACTERS: usize = 32;
+/// Names of other players remembered (party members, people met in towns).
+const MAX_OTHERS: usize = 256;
 
 /// Totals of one calendar day (local time, as the log writes it).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +92,13 @@ pub struct Character {
     /// `(time, new level)` for every level-up, oldest first.
     pub levels: Vec<(LogTime, u32)>,
     pub deaths: u32,
+    /// Day → deaths counted in that day's totals (taken back if the name turns out to be
+    /// another player's).
+    #[serde(default)]
+    pub death_days: BTreeMap<i64, u16>,
+    /// Day → level-ups counted in that day's totals.
+    #[serde(default)]
+    pub level_days: BTreeMap<i64, u16>,
 }
 
 /// Everything the dashboard knows from the log.
@@ -112,6 +121,9 @@ pub struct Activity {
     pending_scene: bool,
     /// Lines before this time (the current league's start) are skipped.
     pub since: Option<LogTime>,
+    /// Other players seen in the user's areas (`… has joined the area.`): the log writes
+    /// their level-ups and deaths too, and they are not the user's.
+    pub others: VecDeque<String>,
 }
 
 impl Activity {
@@ -177,7 +189,32 @@ impl Activity {
                     name.clone_into(&mut v.name);
                 }
             }
+            Event::OtherPlayer { name } => {
+                if !self.others.iter().any(|o| o == name) {
+                    self.others.push_back(name.to_owned());
+                    while self.others.len() > MAX_OTHERS {
+                        self.others.pop_front();
+                    }
+                }
+                // Counted as the user's before the first such line: take it back.
+                if let Some(i) = self.characters.iter().position(|c| c.name == name) {
+                    let c = self.characters.remove(i);
+                    for (day, n) in c.death_days {
+                        if let Some(d) = self.days.get_mut(&day) {
+                            d.deaths = d.deaths.saturating_sub(n);
+                        }
+                    }
+                    for (day, n) in c.level_days {
+                        if let Some(d) = self.days.get_mut(&day) {
+                            d.level_ups = d.level_ups.saturating_sub(n);
+                        }
+                    }
+                }
+            }
             Event::LevelUp { name, class, level } => {
+                if self.others.iter().any(|o| o == name) {
+                    return false;
+                }
                 let gained = match self.characters.iter_mut().find(|c| c.name == name) {
                     Some(c) => {
                         let gained = level > c.level;
@@ -198,6 +235,8 @@ impl Activity {
                             last_seen: time,
                             levels: vec![(time, level)],
                             deaths: 0,
+                            death_days: BTreeMap::new(),
+                            level_days: BTreeMap::new(),
                         });
                         if self.characters.len() > MAX_CHARACTERS {
                             // Drop the character seen longest ago.
@@ -210,12 +249,19 @@ impl Activity {
                 };
                 if gained {
                     self.days.entry(day).or_default().level_ups += 1;
+                    if let Some(c) = self.characters.iter_mut().find(|c| c.name == name) {
+                        *c.level_days.entry(day).or_default() += 1;
+                    }
                 }
             }
             Event::Slain { name } => {
-                // Party members' deaths are logged too: count only the player's own
-                // characters (the ones whose level-ups the log shows). Before the first
-                // level-up nothing is known, so every death counts.
+                // Other players' deaths are logged too: count only the player's own
+                // characters (the ones whose level-ups the log shows, and who never
+                // "joined the area"). Before the first level-up nothing is known, so a
+                // death of a name that is not another player's counts.
+                if self.others.iter().any(|o| o == name) {
+                    return false;
+                }
                 let known = self.characters.is_empty();
                 let own = self.characters.iter_mut().find(|c| c.name == name);
                 if own.is_none() && !known {
@@ -224,6 +270,7 @@ impl Activity {
                 if let Some(c) = own {
                     c.deaths += 1;
                     c.last_seen = time;
+                    *c.death_days.entry(day).or_default() += 1;
                 }
                 self.days.entry(day).or_default().deaths += 1;
                 if self.in_area
@@ -421,6 +468,33 @@ mod tests {
             (c.name.as_str(), c.class.as_str(), c.level, c.deaths),
             ("DemoExile", "Stormweaver", 80, 1)
         );
+    }
+
+    /// The log writes party members' level-ups and deaths as it writes the user's.
+    #[test]
+    fn other_players_are_not_the_users_characters() {
+        let mut a = Activity::default();
+        feed(
+            &mut a,
+            &[
+                ("2026/12/12 20:00:00", "***** LOG FILE OPENING *****"),
+                ("2026/12/12 20:01:00", ": DemoExile (Monk) is now level 10"),
+                // Seen before the first "joined" line: counted, then taken back.
+                ("2026/12/12 20:02:00", ": PartyFriend (Knight) is now level 30"),
+                ("2026/12/12 20:02:30", ": PartyFriend has been slain."),
+                ("2026/12/12 20:03:00", ": PartyFriend has joined the area."),
+                ("2026/12/12 20:04:00", ": PartyFriend (Knight) is now level 31"),
+                ("2026/12/12 20:04:30", ": PartyFriend has been slain."),
+                ("2026/12/12 20:05:00", ": DemoExile has been slain."),
+                ("2026/12/12 20:06:00", ": PartyFriend has left the area."),
+            ],
+        );
+        assert_eq!(a.characters.len(), 1);
+        let c = a.main_character().unwrap();
+        assert_eq!((c.name.as_str(), c.level, c.deaths), ("DemoExile", 10, 1));
+        let d = a.day(day("2026/12/12"));
+        assert_eq!((d.level_ups, d.deaths), (1, 1));
+        assert_eq!(a.others, ["PartyFriend"]);
     }
 
     #[test]

@@ -24,7 +24,8 @@ const BACKLOG: u64 = 64 * 1024 * 1024;
 const CATCH_UP_STEP: u64 = 4 * 1024 * 1024;
 /// Day totals older than this are dropped.
 const KEEP_DAYS: i64 = 400;
-const CACHE_VERSION: u32 = 1;
+/// 2: other players' level-ups and deaths are no longer counted (statistics are read again).
+const CACHE_VERSION: u32 = 2;
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 

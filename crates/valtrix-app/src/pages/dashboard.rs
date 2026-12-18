@@ -1719,6 +1719,8 @@ mod tests {
                 (at("2026/12/17 20:00:00"), 84),
             ],
             deaths: 0,
+            death_days: Default::default(),
+            level_days: Default::default(),
         };
         assert_eq!(levels_gained(&c, t.day()), 3);
         assert_eq!(levels_gained(&c, t.day() + 1), 0);
