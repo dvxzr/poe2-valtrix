@@ -10,7 +10,7 @@ crafting simulator · trade history · play statistics
 [![CI](https://github.com/dvxzr/poe2-valtrix/actions/workflows/ci.yml/badge.svg)](https://github.com/dvxzr/poe2-valtrix/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/dvxzr/poe2-valtrix?sort=semver)](https://github.com/dvxzr/poe2-valtrix/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![VirusTotal](https://img.shields.io/badge/VirusTotal-0%2F69-brightgreen?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/ba62a74ce6bdaff4ab31a1dac9cf79fb2c4dd0ea8641572854ca347154ac2253)
+[![VirusTotal](https://img.shields.io/badge/VirusTotal-0%2F66-brightgreen?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/6467f97880e4749d385b44917c6d228b885f75333f1b31ba89561ee5fc517b02)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4)
 ![Rust](https://img.shields.io/badge/rust-1.95%2B-orange)
 
