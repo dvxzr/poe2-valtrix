@@ -1,5 +1,5 @@
 //! Visual language: graphite near-black surfaces, one neon accent gradient used
-//! sparingly, soft glows instead of hard borders, Arial typography (Inter without it).
+//! sparingly, soft glows instead of hard borders, Fira Sans typography.
 //!
 //! The accent gradient and glow strength are user-editable at runtime
 //! ([`set_palette`]); read them through [`accent`], [`accent2`], ….
@@ -256,13 +256,42 @@ thread_local! {
     static GAME_LOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+thread_local! {
+    /// Small-capitals type and squarer controls (minimal and game-like overlays).
+    static CAPS_LOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// True while an overlay set in small capitals is being drawn (see [`CapsScope`]).
+pub fn caps_look() -> bool {
+    CAPS_LOOK.with(|c| c.get())
+}
+
+/// Small capitals for the current pass; goes back on drop.
+pub struct CapsScope(bool);
+
+impl CapsScope {
+    pub fn new(on: bool) -> Self {
+        Self(CAPS_LOOK.with(|c| c.replace(on)))
+    }
+}
+
+impl Drop for CapsScope {
+    fn drop(&mut self) {
+        CAPS_LOOK.with(|c| c.set(self.0));
+    }
+}
+
+/// Corner radius of buttons and fields in the look being drawn.
+pub fn control_radius() -> u8 {
+    if caps_look() { 2 } else { R_MD }
+}
+
 /// True while the game-like overlay is being drawn (see [`GameScope`]).
 pub fn game_look() -> bool {
     GAME_LOOK.with(|g| g.get())
 }
 
-/// Black and gold surfaces, the gold accent and the small-capitals face for the current
-/// pass, whatever the theme; everything goes back on drop.
+/// Black and gold surfaces and the gold accent for the current pass, whatever the theme; everything goes back on drop.
 pub struct GameScope(bool);
 
 impl GameScope {
@@ -319,26 +348,19 @@ pub const R_SM: u8 = 6;
 pub const R_MD: u8 = 9;
 pub const R_LG: u8 = 14;
 
-/// Bold Arial (egui has no weight axis; bold text uses this family). In the game-like
-/// overlay: that overlay's own face.
+/// Semibold text (egui has no weight axis; bold text uses this family). Follows the
+/// look being drawn: small capitals in a [`CapsScope`].
 pub fn semibold(size: f32) -> FontId {
-    if game_look() {
-        return game_font(size);
-    }
-    FontId::new(size, FontFamily::Name("semibold".into()))
+    let family = if caps_look() { "caps-bold" } else { "semibold" };
+    FontId::new(size, FontFamily::Name(family.into()))
 }
 
 /// Regular text for painted labels: follows the overlay's look, as [`semibold`] does.
 pub fn regular(size: f32) -> FontId {
-    if game_look() {
-        return game_font(size);
+    if caps_look() {
+        return FontId::new(size, FontFamily::Name("caps".into()));
     }
     FontId::proportional(size)
-}
-
-/// Small-capitals serif of the game-like overlay.
-pub fn game_font(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name("game".into()))
 }
 
 pub fn rarity_color(r: Option<&valtrix_poe_data::Rarity>) -> Color32 {
@@ -676,77 +698,50 @@ fn gradient_image() -> ColorImage {
 // Style
 // ---------------------------------------------------------------------------
 
+/// Fira Sans for the app, Alegreya Sans SC (close to the game's own small capitals) for
+/// the minimal and game-like overlays. Both cover every interface language; their digits
+/// are the lining ones of equal width.
 fn fonts() -> FontDefinitions {
     let mut f = FontDefinitions::default();
-    let add = |f: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
-        f.font_data.insert(name.to_owned(), FontData::from_static(bytes).into());
-    };
-    add(&mut f, "inter", include_bytes!("../assets/fonts/inter-latin-400.ttf"));
-    add(
-        &mut f,
-        "inter-ext",
-        include_bytes!("../assets/fonts/inter-latin-ext-400.ttf"),
-    );
-    add(
-        &mut f,
-        "inter-cyr",
-        include_bytes!("../assets/fonts/inter-cyrillic-400.ttf"),
-    );
-    add(
-        &mut f,
-        "inter-sb",
-        include_bytes!("../assets/fonts/inter-latin-600.ttf"),
-    );
-    add(
-        &mut f,
-        "inter-sb-ext",
-        include_bytes!("../assets/fonts/inter-latin-ext-600.ttf"),
-    );
-    add(
-        &mut f,
-        "inter-sb-cyr",
-        include_bytes!("../assets/fonts/inter-cyrillic-600.ttf"),
-    );
-
-    add(
-        &mut f,
-        "alegreya-sc",
-        include_bytes!("../assets/fonts/alegreya-sc-500.ttf"),
-    );
-
-    // Arial comes with Windows and may not be bundled. Drawn a little larger: at the same
-    // size its letters are smaller than Inter's. Without the files Inter is the main face.
-    let mut system = |name: &str, file: &str| -> Option<String> {
-        let dir = std::env::var_os("WINDIR")?;
-        let bytes = std::fs::read(std::path::Path::new(&dir).join("Fonts").join(file)).ok()?;
+    // Keep egui's defaults as fallbacks (symbols such as ✕).
+    let fallback = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let faces: [(&str, FontFamily, &'static [u8], f32); 4] = [
+        (
+            "fira",
+            FontFamily::Proportional,
+            include_bytes!("../assets/fonts/fira-sans-400.ttf"),
+            1.04,
+        ),
+        (
+            "fira-sb",
+            FontFamily::Name("semibold".into()),
+            include_bytes!("../assets/fonts/fira-sans-600.ttf"),
+            1.04,
+        ),
+        // Its letters are small for the point size.
+        (
+            "caps",
+            FontFamily::Name("caps".into()),
+            include_bytes!("../assets/fonts/alegreya-sans-sc-500.ttf"),
+            1.16,
+        ),
+        (
+            "caps-bold",
+            FontFamily::Name("caps-bold".into()),
+            include_bytes!("../assets/fonts/alegreya-sans-sc-700.ttf"),
+            1.16,
+        ),
+    ];
+    for (name, family, bytes, scale) in faces {
         let tweak = egui::FontTweak {
-            scale: 1.04,
+            scale,
             ..Default::default()
         };
         f.font_data
-            .insert(name.to_owned(), FontData::from_owned(bytes).tweak(tweak).into());
-        Some(name.to_owned())
-    };
-    // Both or none: a mix of the two faces looks broken.
-    let arial = system("arial", "arial.ttf").zip(system("arial-bold", "arialbd.ttf"));
-    let (arial, arial_bold) = arial.unzip();
-
-    // Keep egui's defaults as fallbacks (symbols such as ≈ → ✕).
-    let fallback = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let regular = ["inter", "inter-ext", "inter-cyr"].map(String::from);
-    let semi = ["inter-sb", "inter-sb-ext", "inter-sb-cyr"].map(String::from);
-    let regular: Vec<String> = arial
-        .into_iter()
-        .chain(regular)
-        .chain(fallback.iter().cloned())
-        .collect();
-    let semi = arial_bold.into_iter().chain(semi).chain(fallback).collect();
-    let game = std::iter::once("alegreya-sc".to_owned())
-        .chain(regular.iter().cloned())
-        .collect();
-    f.families.insert(FontFamily::Proportional, regular);
-    f.families.insert(FontFamily::Name("semibold".into()), semi);
-    f.families.insert(FontFamily::Name("game".into()), game);
+            .insert(name.to_owned(), FontData::from_static(bytes).tweak(tweak).into());
+        let chain = std::iter::once(name.to_owned()).chain(fallback.iter().cloned());
+        f.families.insert(family, chain.collect());
+    }
     f
 }
 
@@ -860,7 +855,7 @@ pub fn visuals() -> Visuals {
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
 
     let w = &mut v.widgets;
-    let r = CornerRadius::same(R_MD);
+    let r = CornerRadius::same(control_radius());
     w.noninteractive.bg_fill = skin().bg2;
     w.noninteractive.weak_bg_fill = skin().bg2;
     w.noninteractive.bg_stroke = Stroke::new(1.0, skin().border_soft);

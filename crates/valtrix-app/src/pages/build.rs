@@ -894,7 +894,7 @@ impl BuildPage {
             ui.add_space(6.0);
             let mut keep = true;
             ui.horizontal(|ui| {
-                let w = (ui.available_width() - 250.0).max(200.0);
+                let w = (ui.available_width() - 160.0).max(200.0);
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut edit)
                         .hint_text(s.folder_hint)
@@ -902,9 +902,7 @@ impl BuildPage {
                         .margin(vec2(10.0, 6.0)),
                 );
                 let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if let Some(text) = paste_button(ui, t.btn_paste) {
-                    edit = text;
-                }
+                paste_menu(&r, t.btn_paste);
                 if primary_button(ui, s.use_folder).clicked() || enter {
                     cfg.build.pob_dir = edit.trim().to_owned();
                     changed = true;
@@ -963,7 +961,7 @@ impl BuildPage {
         ui.label(sb(s.code_title, 13.5).color(skin().text));
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let field_w = (ui.available_width() - 190.0).max(200.0);
+            let field_w = (ui.available_width() - 100.0).max(200.0);
             let r = ui.add(
                 egui::TextEdit::singleline(&mut self.code)
                     .hint_text(t.build_code_hint)
@@ -978,9 +976,7 @@ impl BuildPage {
                 let text = std::mem::take(&mut self.code);
                 changed |= self.apply_text(&text, cfg, false);
             }
-            if let Some(text) = paste_button(ui, t.btn_paste) {
-                changed |= self.apply_text(text.trim(), cfg, false);
-            }
+            paste_menu(&r, t.btn_paste);
             if primary_button(ui, t.build_import).clicked() || (enter && !self.code.trim().is_empty()) {
                 let text = self.code.clone();
                 if self.apply_text(&text, cfg, false) || self.input_error.is_none() {
@@ -1016,9 +1012,7 @@ impl BuildPage {
                 changed |= self.apply_text(&text, cfg, true);
             }
             let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if let Some(text) = paste_button(ui, t.btn_paste) {
-                changed |= self.apply_text(text.trim(), cfg, true);
-            }
+            paste_menu(&r, t.btn_paste);
             let can = self.profile().is_some() && !self.offline;
             let resp = ui.add_enabled_ui(can, |ui| icon_text_button(ui, Icon::Refresh, s.copy_code_flow, true));
             if resp.inner.on_hover_text(t.build_refresh_tip).clicked() || (enter && can) {

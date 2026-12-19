@@ -30,16 +30,18 @@ impl ValtrixApp {
             row(ui, s.s_path, |ui| {
                 ui.add_enabled_ui(log.enabled, |ui| {
                     // Leave room for the buttons: the card never grows wider.
-                    let reserve = if log.path.is_empty() { 210.0 } else { 280.0 };
+                    let reserve = if log.path.is_empty() { 120.0 } else { 190.0 };
                     let w = (ui.available_width() - reserve).clamp(140.0, 300.0);
-                    ui.add(
+                    let r = ui.add(
                         egui::TextEdit::singleline(&mut log.path)
                             .hint_text(s.s_path_auto)
                             .desired_width(w)
                             .margin(egui::vec2(10.0, 6.0)),
                     );
-                    if let Some(p) = paste_button(ui, btn_paste) {
-                        log.path = p.trim_matches('"').to_owned();
+                    paste_menu(&r, btn_paste);
+                    // Explorer copies a path in quotes.
+                    if r.changed() && log.path.contains('"') {
+                        log.path.retain(|c| c != '"');
                     }
                     if ghost_button(ui, s.s_detect).clicked()
                         && let Some(p) = valtrix_clientlog::detect()

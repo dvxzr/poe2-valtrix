@@ -29,3 +29,7 @@ name / stat reference and the matcher order) and tools/client_text.py; nothing i
 downloaded at run time.
 
 Valtrix is not affiliated with or endorsed by Grinding Gear Games.
+
+item_words.tsv.gz: the words rare and magic item names are made of, with their
+grammatical gender, in the five interface languages besides English. From the same
+game tables (Words, Mods, BaseItemTypes), built by tools/item_words.py.

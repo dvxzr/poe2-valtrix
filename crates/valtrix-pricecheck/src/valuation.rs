@@ -425,6 +425,8 @@ fn to_query(filters: &SearchFilters, step: &PlannedStep, limit: usize) -> Search
         name: filters.unique_name.clone(),
         item_stats: filters.stats.iter().map(|s| (s.template.clone(), s.kind)).collect(),
         single_mod: filters.only_single_mod(),
+        props: filters.enabled_props().cloned().collect(),
+        totals: filters.enabled_totals().cloned().collect(),
     }
 }
 

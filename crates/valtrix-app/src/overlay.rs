@@ -80,12 +80,14 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
     let compact = style != OverlayStyle::Detailed;
     // The game-like card brings its own colours and type, for the price check only.
     let game = style == OverlayStyle::Game && sh.craft_peek.is_none();
+    let caps = matches!(style, OverlayStyle::Minimal | OverlayStyle::Game) && sh.craft_peek.is_none();
     let _flat = FlatScope::new(compact);
     let _game = GameScope::new(game);
-    if game {
+    let _caps = CapsScope::new(caps);
+    if caps {
         *ui.visuals_mut() = visuals();
         for font in ui.style_mut().text_styles.values_mut() {
-            *font = game_font(font.size);
+            *font = regular(font.size);
         }
     }
 
@@ -154,7 +156,7 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
         .stroke(Stroke::new(1.0, skin().border))
         .corner_radius(CornerRadius::same(match style {
             OverlayStyle::Detailed => R_LG,
-            _ if game => 2,
+            _ if caps => 3,
             _ => R_SM,
         }))
         .inner_margin(Margin {

@@ -111,78 +111,115 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData) {
     }
 }
 
-/// The search's main limits in one line (dense overlays): base or class, listing age and,
-/// with `ilvl`, the item level.
-pub(super) fn quick_row(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData, ilvl: bool) {
-    let class = item.item_class.as_deref().map(|c| super::class_label(sh, c));
-    let Some(f) = sh.session.filters.as_mut() else {
-        return;
-    };
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        if let (Some(base), Some(class)) = (f.base_type.clone(), class) {
-            let base = crate::game_text::name(&base).to_owned();
-            dropdown(
-                ui,
-                "q-base",
-                150.0,
-                &mut f.use_base_type,
-                &[(true, base), (false, class)],
-            );
-        }
-        dropdown(ui, "q-age", 78.0, &mut f.max_age_days, &ages(t));
-        if ilvl && let Some(level) = f.item_level_min.as_mut() {
-            ui.checkbox(
-                &mut f.use_item_level,
-                RichText::new(t.filter_ilvl).size(12.5).color(skin().text_dim),
-            );
-            ui.add_enabled(f.use_item_level, DragValue::new(level).range(1..=100).speed(0.2));
-        }
-    });
-}
-
-/// The rarely changed limits, closed behind one line (dense overlays).
-pub(super) fn more_filters(ui: &mut Ui, sh: &mut Shared, t: &Tr, title: &str) {
+/// The rarely changed limits (minimal and game-like overlays, behind one line there).
+/// `roll`: with the roll slider.
+pub(super) fn more_limits(ui: &mut Ui, sh: &mut Shared, t: &Tr, with_roll: bool) {
     let mut roll = sh.roll_multiplier;
     let lang = sh.config.general.language;
     let Some(f) = sh.session.filters.as_mut() else {
         return;
     };
-    section(ui, "sec-more-filters", title, None, false, |ui| {
-        ui.horizontal(|ui| {
-            let dim = |ui: &mut Ui, s: &str| ui.label(RichText::new(s).size(12.5).color(skin().text_dim));
-            dim(ui, t.filter_corrupted);
-            corrupted_dropdown(ui, t, f, 92.0);
-            if !matches!(f.rarity, RarityFilter::Any | RarityFilter::Unique) {
-                dim(ui, t.filter_rarity);
-                rarity_dropdown(ui, t, f, lang, 92.0);
-            }
-        });
-        single_mod_box(ui, t, f);
-        if roll_slider(ui, t, &mut roll) {
-            f.apply_roll_multiplier(roll);
+    ui.horizontal(|ui| {
+        let dim = |ui: &mut Ui, s: &str| ui.label(RichText::new(s).size(12.5).color(skin().text_dim));
+        dim(ui, t.filter_corrupted);
+        corrupted_dropdown(ui, t, f, 92.0);
+        if !matches!(f.rarity, RarityFilter::Any | RarityFilter::Unique) {
+            dim(ui, t.filter_rarity);
+            rarity_dropdown(ui, t, f, lang, 92.0);
         }
     });
+    single_mod_box(ui, t, f);
+    if with_roll && roll_slider(ui, t, &mut roll) {
+        f.apply_roll_multiplier(roll);
+    }
     sh.roll_multiplier = roll;
 }
 
-/// Every modifier as one tight line: checkbox, tier, text, min, max.
-pub(super) fn flat_rows(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
-    let lang = data_lang(sh.config.general.language);
-    let Some(f) = sh.session.filters.as_mut() else {
-        return;
-    };
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = 1.0;
-        ui.spacing_mut().interact_size.y = 22.0;
-        ui.spacing_mut().button_padding.y = 2.0;
-        for (i, s) in f.stats.iter_mut().enumerate() {
-            stat_row(ui, t, s, i, false, lang);
-        }
-    });
+/// Min and max of a filter in one dark field, as both reference overlays have them.
+/// An empty bound shows its name; a right click empties it. True when changed.
+pub(super) fn bounds(
+    ui: &mut Ui,
+    t: &Tr,
+    rect: egui::Rect,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    min: &mut Option<f64>,
+    max: Option<&mut Option<f64>>,
+    fallback: Option<f64>,
+) -> bool {
+    let p = ui.painter();
+    p.rect_filled(rect, egui::CornerRadius::same(2), skin().bg0);
+    let mut cells = vec![(min, t.min)];
+    cells.extend(max.map(|m| (m, t.max)));
+    let w = rect.width() / cells.len() as f32;
+    if cells.len() > 1 {
+        p.vline(
+            rect.center().x,
+            rect.y_range().shrink(2.0),
+            egui::Stroke::new(1.0, skin().border_soft),
+        );
+    }
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(id).max_rect(rect));
+    child.spacing_mut().button_padding = vec2(2.0, 1.0);
+    let v = &mut child.visuals_mut().widgets;
+    for (state, fill) in [
+        (&mut v.inactive, egui::Color32::TRANSPARENT),
+        (&mut v.hovered, skin().bg4),
+        (&mut v.active, skin().bg4),
+    ] {
+        state.bg_stroke = egui::Stroke::NONE;
+        state.weak_bg_fill = fill;
+        state.bg_fill = fill;
+    }
+    let mut changed = false;
+    for (i, (value, name)) in cells.into_iter().enumerate() {
+        let cell = egui::Rect::from_min_size(rect.min + vec2(w * i as f32, 0.0), vec2(w, rect.height()));
+        changed |= bound(&mut child, cell, value, fallback, name);
+    }
+    changed
 }
 
-fn ages(t: &Tr) -> Vec<(u32, String)> {
+fn bound(ui: &mut Ui, cell: egui::Rect, v: &mut Option<f64>, fallback: Option<f64>, name: &str) -> bool {
+    let Some(x) = v else {
+        let empty = egui::Button::new(RichText::new(name).size(12.0).color(skin().text_faint))
+            .wrap_mode(egui::TextWrapMode::Extend);
+        if ui.put(cell, empty).clicked() {
+            *v = fallback.or(Some(0.0));
+            return true;
+        }
+        return false;
+    };
+    let speed = (x.abs() * 0.01).max(0.01);
+    let small = x.abs() < 20.0 && x.fract() != 0.0;
+    let drag = DragValue::new(x)
+        .speed(if small { speed } else { speed.max(0.1) })
+        .max_decimals(if small { 2 } else { 1 })
+        .custom_formatter(|n, _| value(n));
+    let resp = ui.put(cell, drag).on_hover_text(name);
+    if resp.secondary_clicked() {
+        *v = None;
+        return true;
+    }
+    resp.changed()
+}
+
+/// Trade name of a property filter in the interface language.
+pub(super) fn prop_name<'a>(t: &'a Tr, s: &'a crate::pages::settings::strings::Ss, id: &'a str) -> &'a str {
+    match id {
+        "dps" => t.item_dps,
+        "pdps" => t.item_phys,
+        "edps" => t.item_elem,
+        "crit" => s.p_crit,
+        "aps" => s.p_aps,
+        "block" => s.p_block,
+        "ar" => s.p_armour,
+        "ev" => s.p_evasion,
+        "es" => s.p_es,
+        "spirit" => s.p_spirit,
+        other => other,
+    }
+}
+
+pub(super) fn ages(t: &Tr) -> Vec<(u32, String)> {
     [1u32, 3, 7, 14, 30, 60]
         .into_iter()
         .map(|d| (d, fmt1(t.days_fmt, d)))
@@ -346,7 +383,7 @@ pub(super) fn tier_tag(s: &StatFilter) -> String {
 
 /// Optional numeric bound: a drag value when set, a "—" button when empty.
 /// Right-click clears it. Returns true when changed.
-pub(super) fn opt_value(ui: &mut Ui, v: &mut Option<f64>, fallback: Option<f64>, hint: &str, width: f32) -> bool {
+fn opt_value(ui: &mut Ui, v: &mut Option<f64>, fallback: Option<f64>, hint: &str, width: f32) -> bool {
     let size = vec2(width, 20.0);
     match v {
         Some(x) => {
@@ -382,7 +419,7 @@ pub(super) fn opt_value(ui: &mut Ui, v: &mut Option<f64>, fallback: Option<f64>,
     }
 }
 
-fn tri_text(t: &Tr, v: Option<bool>) -> &'static str {
+pub(super) fn tri_text(t: &Tr, v: Option<bool>) -> &'static str {
     match v {
         None => t.any,
         Some(true) => t.yes,

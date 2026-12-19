@@ -53,7 +53,7 @@ strings! {
     style_game: "Игровой", "Game";
     tip_detailed: "Всё о предмете, карточка оценки, фильтры, лоты и объяснение цены.", "Everything about the item, the estimate card, filters, listings and why the price is what it is.";
     tip_compact: "Одна строка цены и лоты, моды свёрнуты.", "One price line and the listings; the modifiers are closed.";
-    tip_minimal: "Как Exiled Exchange 2: моды сразу открыты для правки, ниже строка цены и лоты.", "Like Exiled Exchange 2: the modifiers are open for quick edits, then the price line and the listings.";
+    tip_minimal: "Как Exiled Exchange 2: моды сразу открыты для правки, ниже плотный список цен.", "Like Exiled Exchange 2: the modifiers are open for quick edits, then a dense list of prices.";
     tip_game: "Предмет как в игре: клик по моду включает его в поиск. Только лоты, без оценки.", "The item as in the game: click a modifier to search by it. Listings only, no estimate.";
     estimate_off: "В игровом виде не показывается.", "Not shown in the Game look.";
     preview_show: "Показать пример", "Show an example";
@@ -87,4 +87,25 @@ strings! {
     p_block: "Шанс блока", "Block chance";
     p_quality: "Качество", "Quality";
     p_spirit: "Дух", "Spirit";
+    matched_fmt: "Найдено: {}", "Matched: {}";
+    category_fmt: "Категория: {}", "Category: {}";
+    in_search_fmt: "В поиске {} из {}", "{} of {} in search";
+    collapse: "Свернуть", "Collapse";
+    expand: "Показать моды", "Show modifiers";
+    results_from: "Результаты с", "Results from";
+    rarity: "Редкость", "Item Rarity";
+    r_normal: "Обычный", "Normal";
+    r_magic: "Волшебный", "Magic";
+    r_rare: "Редкий", "Rare";
+    r_unique: "Уникальный", "Unique";
+    roll_usual: "Обычный поиск", "Quick price";
+    roll_broad_fmt: "Шире (−{}%)", "Broad (−{}%)";
+    total_hint: "Сумма этих модов. Клик: искать по сумме вместо каждого мода", "The sum of these modifiers. Click: search by it instead of each one";
+    edit_bounds: "Клик: изменить границы", "Click: edit the bounds";
+    tag_explicit: "Явный", "Explicit";
+    tag_implicit: "Неявный", "Implicit";
+    tag_rune: "Руна", "Rune";
+    tag_enchant: "Зачарование", "Enchant";
+    tag_crafted: "Мастеровой", "Crafted";
+    prop_filter_hint: "Клик: искать от этого числа или нет", "Click: search from this number or not";
 }

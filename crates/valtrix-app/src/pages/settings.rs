@@ -156,12 +156,9 @@ impl ValtrixApp {
                         .desired_width(240.0)
                         .margin(egui::vec2(10.0, 6.0)),
                 );
-                let pasted = paste_button(ui, t.btn_paste);
-                if let Some(text) = &pasted {
-                    self.cfg.build.account = text.clone();
-                }
+                paste_menu(&r, t.btn_paste);
                 // A pasted poe.ninja profile link becomes `Name#1234`.
-                if (r.changed() || pasted.is_some())
+                if r.changed()
                     && self.cfg.build.account.contains("poe.ninja/")
                     && let Some(link) = valtrix_build::profile::parse_link(&self.cfg.build.account)
                 {

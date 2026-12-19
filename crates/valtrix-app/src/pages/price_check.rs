@@ -172,7 +172,7 @@ impl ValtrixApp {
             if let Some(b) = &h.base {
                 sub = format!("{} · {sub}", crate::game_text::name(b));
             }
-            let name = crate::game_text::name(&h.name);
+            let name = &crate::game_text::item_line(&h.name);
             let resp = list_row(ui, rarity_color(h.rarity.as_ref()), name, &sub, |ui| {
                 if let Some(c) = h.confidence {
                     status_pill(ui, confidence_text(t, c), confidence_color(c));

@@ -69,7 +69,7 @@ pub fn banner(ui: &mut Ui, accent: Color32, title: &str, text: &str) {
     let resp = Frame::new()
         .fill(accent.gamma_multiply(0.07))
         .stroke(Stroke::new(1.0, accent.gamma_multiply(0.22)))
-        .corner_radius(CornerRadius::same(R_MD))
+        .corner_radius(CornerRadius::same(control_radius()))
         .inner_margin(Margin {
             left: 18,
             right: 12,
@@ -154,7 +154,7 @@ fn button_impl(ui: &mut Ui, icon: Option<Icon>, text: &str, primary: bool) -> Re
     let enabled = ui.is_enabled();
     let h = if enabled { hover_t(ui, &resp) } else { 0.0 };
     let p = ui.painter();
-    let radius = CornerRadius::same(R_MD);
+    let radius = CornerRadius::same(control_radius());
     let fg = if primary {
         skin().bg0
     } else {
@@ -852,7 +852,7 @@ pub fn dropdown<T: PartialEq + Clone>(
         let p = ui.painter();
         p.rect(
             rect,
-            CornerRadius::same(R_MD),
+            CornerRadius::same(control_radius()),
             lerp_color(skin().bg3, skin().bg4, h),
             Stroke::new(
                 1.0,
@@ -898,7 +898,7 @@ pub fn dropdown<T: PartialEq + Clone>(
                 Frame::new()
                     .fill(skin().bg2)
                     .stroke(Stroke::new(1.0, skin().border))
-                    .corner_radius(CornerRadius::same(R_MD))
+                    .corner_radius(CornerRadius::same(control_radius()))
                     .inner_margin(Margin::same(4))
                     .shadow(egui::epaint::Shadow {
                         offset: [0, 8],
@@ -962,12 +962,87 @@ pub fn dropdown<T: PartialEq + Clone>(
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Small "Paste" button placed next to a text field: returns the trimmed clipboard
-/// text when clicked (the clipboard is read only on that click).
+/// Right-click menu of a text field with "Paste" in it. The text arrives as an ordinary
+/// paste on the next frame, so the field reports `changed()` just like after Ctrl+V.
+pub fn paste_menu(field: &egui::Response, label: &str) {
+    field.context_menu(|ui| {
+        if ui.button(label).clicked() {
+            field.request_focus();
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            ui.close();
+        }
+    });
+}
+
+/// Whether something was pasted during this frame.
+pub fn pasted(ui: &Ui) -> bool {
+    ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))))
+}
+
+/// Button for a place without a text field: returns the trimmed clipboard text when
+/// clicked (the clipboard is read only on that click). Text fields have [`paste_menu`].
 pub fn paste_button(ui: &mut Ui, label: &str) -> Option<String> {
     if ghost_button(ui, label).clicked() {
         valtrix_platform::capture::read_clipboard_text().map(|s| s.trim().to_owned())
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, PointerButton, Pos2, ViewportCommand};
+
+    /// Right click, "Paste", then the text the window system answers with.
+    #[test]
+    fn right_click_menu_pastes_into_the_field() {
+        let ctx = egui::Context::default();
+        let mut text = String::new();
+        let mut frame = |events: Vec<Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 300.0))),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(200.0));
+                paste_menu(&r, "Paste");
+            });
+            let label = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Paste" => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            });
+            let asked = out
+                .viewport_output
+                .values()
+                .any(|v| v.commands.contains(&ViewportCommand::RequestPaste));
+            out.drop_without_applying_deltas();
+            (label, asked)
+        };
+        let click = |pos, button| {
+            [true, false].map(|pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Default::default(),
+            })
+        };
+        let field = Pos2::new(50.0, 10.0);
+        frame(vec![]);
+        frame(vec![Event::PointerMoved(field)]);
+        for e in click(field, PointerButton::Secondary) {
+            frame(vec![e]);
+        }
+        frame(vec![]);
+        let item = frame(vec![]).0.expect("the menu is open");
+        frame(vec![Event::PointerMoved(item)]);
+        let mut asked = false;
+        for e in click(item, PointerButton::Primary) {
+            asked |= frame(vec![e]).1;
+        }
+        assert!(asked);
+        frame(vec![Event::Paste("Name#1234".into())]);
+        assert_eq!(text, "Name#1234");
     }
 }

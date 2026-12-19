@@ -8,6 +8,7 @@ pub mod format;
 mod game;
 mod item_info;
 mod listings;
+mod minimal;
 
 use std::time::Duration;
 
@@ -143,7 +144,7 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     match sh.config.overlay.style {
         OverlayStyle::Detailed => {}
         OverlayStyle::Compact => return show_compact(ui, sh, t),
-        OverlayStyle::Minimal => return show_minimal(ui, sh, t),
+        OverlayStyle::Minimal => return minimal::show(ui, sh, t),
         OverlayStyle::Game => {
             return match sh.session.item.clone() {
                 Some(item) => game::show(ui, sh, t, &item),
@@ -366,41 +367,6 @@ fn no_item(ui: &mut Ui, sh: &Shared, t: &Tr) {
     }
 }
 
-/// Minimal layout (Exiled Exchange 2-like): every modifier open in one dense list, the
-/// search buttons, one price line and the listings. No sections to open.
-fn show_minimal(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
-    let Some(item) = sh.session.item.clone() else {
-        no_item(ui, sh, t);
-        return Vec::new();
-    };
-    let s = crate::pages::settings::strings::ss(sh.config.general.language);
-    state_chips(ui, sh, t);
-    if sh.session.phase == Phase::Unsupported {
-        price_line(ui, sh, t, PriceLine::Slim);
-        ui.add_space(4.0);
-        if !exchange::actions(ui, sh, t) {
-            action_row(ui, sh, t);
-        }
-        return Vec::new();
-    }
-    filters::quick_row(ui, sh, t, &item, true);
-    ui.add_space(2.0);
-    filters::flat_rows(ui, sh, t);
-    ui.add_space(2.0);
-    filters::more_filters(ui, sh, t, s.more_filters);
-    action_row(ui, sh, t);
-    price_line(ui, sh, t, PriceLine::Slim);
-    if let Some(result) = sh.session.listings_view().cloned() {
-        if listings::show(ui, sh, t, &result, listings::Table::Dense) {
-            sh.session.load_more();
-        }
-        if !is_partial(sh) {
-            footer(ui, sh, t, &result);
-        }
-    }
-    Vec::new()
-}
-
 /// Compact layout: one price line, closed filters, short listings table.
 fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     chips(ui, sh, t);
@@ -595,8 +561,14 @@ pub fn header(ui: &mut Ui, sh: &mut Shared, t: &Tr, actions: &mut Vec<CardAction
                 _ if game => {
                     let lang = data_lang(sh.config.general.language);
                     let league = crate::i18n::league_name(&sh.config.price_check.league, lang);
-                    ui.add_space(3.0);
-                    ui.label(RichText::new(league).size(12.5).color(skin().text_faint));
+                    let demo = if sh.session.is_demo() { t.demo_chip } else { "" };
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        ui.label(RichText::new("Valtrix").size(13.0).color(skin().text_dim));
+                        ui.label(RichText::new(format!("({league})")).size(13.0).color(skin().text));
+                        ui.label(RichText::new(demo).size(12.0).color(WARN));
+                    });
                 }
                 (Some(p), _) => {
                     let (title, base) = assist::peek_title(p);
@@ -648,8 +620,7 @@ pub fn header(ui: &mut Ui, sh: &mut Shared, t: &Tr, actions: &mut Vec<CardAction
     if game && let Some(i) = item {
         let (title, base) = crate::game_text::item_title(i);
         ui.add_space(2.0);
-        game::nameplate(ui, title, base, rarity);
-        state_chips(ui, sh, t);
+        game::nameplate(ui, &title, base, rarity);
     }
     // Drag handle covering the title area.
     let title_rect = egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right() - buttons_w, ui.cursor().min.y));
@@ -891,33 +862,51 @@ fn action_row(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
             sh.roll_multiplier = 1.0;
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let (Some(item), Some(filters)) = (sh.session.item.as_ref(), sh.session.filters.as_ref()) else {
-                return;
-            };
-            let lang = data_lang(sh.config.general.language);
-            let link = valtrix_pricecheck::trade_url::build(filters, item, lang, &sh.config.price_check.league);
-            let mut tip = fmt1(t.trade_link_fmt, lang.trade_host());
-            if link.unmapped > 0 {
-                tip = format!("{tip}\n{}", fmt1(t.trade_link_partial_fmt, link.unmapped));
-            }
-            // Long labels on the left leave no room for the text: the icon alone then.
-            let text_w = ui
-                .painter()
-                .layout_no_wrap(t.btn_open_trade.to_owned(), semibold(13.0), skin().text)
-                .size()
-                .x;
-            let button = if ui.available_width() < text_w + 46.0 {
-                icon_text_button(ui, Icon::External, "", false)
-            } else {
-                icon_text_button(ui, Icon::External, t.btn_open_trade, false)
-            };
-            if button.on_hover_text(tip).clicked()
-                && let Err(e) = open::that(&link.url)
-            {
-                tracing::warn!("opening trade link failed: {e}");
-            }
+            trade_button(ui, sh, t);
         });
     });
+}
+
+/// Opens the current search on the trade site.
+fn trade_button(ui: &mut Ui, sh: &Shared, t: &Tr) {
+    let (Some(item), Some(filters)) = (sh.session.item.as_ref(), sh.session.filters.as_ref()) else {
+        return;
+    };
+    let lang = data_lang(sh.config.general.language);
+    let link = valtrix_pricecheck::trade_url::build(filters, item, lang, &sh.config.price_check.league);
+    let mut tip = fmt1(t.trade_link_fmt, lang.trade_host());
+    if link.unmapped > 0 {
+        tip = format!("{tip}\n{}", fmt1(t.trade_link_partial_fmt, link.unmapped));
+    }
+    // Long labels on the left leave no room for the text: the icon alone then.
+    let text_w = ui
+        .painter()
+        .layout_no_wrap(t.btn_open_trade.to_owned(), semibold(13.0), skin().text)
+        .size()
+        .x;
+    let button = if ui.available_width() < text_w + 46.0 {
+        icon_text_button(ui, Icon::External, "", false)
+    } else {
+        icon_text_button(ui, Icon::External, t.btn_open_trade, false)
+    };
+    if button.on_hover_text(tip).clicked()
+        && let Err(e) = open::that(&link.url)
+    {
+        tracing::warn!("opening trade link failed: {e}");
+    }
+}
+
+/// The wider searches as a quiet line under the listings; says what it spends.
+fn widen_link(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
+    let wider = sh.session.wider_searches();
+    if wider == 0 {
+        return;
+    }
+    let label = format!("{} · {}", t.btn_widen, fmt1(t.req_cost_fmt, format!("≤{}", wider * 2)));
+    let link = egui::Button::new(RichText::new(label).size(12.5).color(skin().text_dim)).frame(false);
+    if ui.add(link).on_hover_text(fmt1(t.widen_tip_fmt, wider)).clicked() {
+        sh.session.widen();
+    }
 }
 
 fn footer(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult) {
@@ -1084,5 +1073,140 @@ mod tests {
             out.drop_without_applying_deltas();
         }
         assert_eq!(clicks, 1);
+    }
+
+    /// A demo check drawn without a window: finds words on the card and clicks them.
+    struct Bench {
+        ctx: egui::Context,
+        sh: Shared,
+        game: bool,
+    }
+
+    impl Bench {
+        fn new(style: OverlayStyle) -> Self {
+            let ctx = egui::Context::default();
+            crate::theme::apply(&ctx, 1.0, crate::theme::Palette::from_config(&Default::default()));
+            let mut config = valtrix_core::config::AppConfig::default();
+            config.price_check.demo_mode = true;
+            config.overlay.style = style;
+            config.general.language = valtrix_core::config::Language::En;
+            let trade = valtrix_pricecheck::trade::TradeMarket::new("test", std::sync::Arc::new(|_: &str| None));
+            let dir = std::env::temp_dir().join("valtrix-card-test");
+            let economy = valtrix_economy::EconomyService::new(dir, "test".into(), std::sync::Arc::new(|| {}));
+            let engine = crate::engine::EngineService::new(&ctx, false);
+            let mut sh = Shared::new(config, trade.into(), engine, economy.into());
+            let item = include_str!("../../../../tests/fixtures/items/ee2/RareItem.txt");
+            sh.session.check_text(item).unwrap();
+            let started = std::time::Instant::now();
+            while sh.session.phase != Phase::Ready && started.elapsed().as_secs() < 20 {
+                std::thread::sleep(Duration::from_millis(20));
+                sh.session.poll();
+            }
+            assert_eq!(sh.session.phase, Phase::Ready);
+            let game = style == OverlayStyle::Game;
+            Self { ctx, sh, game }
+        }
+
+        /// Draws one frame and returns every text on it with its place.
+        fn frame(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
+            let _game = GameScope::new(self.game);
+            let _caps = CapsScope::new(true);
+            let size = vec2(390.0, 1600.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let t = crate::i18n::tr(valtrix_core::config::Language::En);
+            let sh = &mut self.sh;
+            let out = self.ctx.run_ui(input, |ui| {
+                show(ui, sh, t);
+            });
+            let mut texts = Vec::new();
+            for s in &out.shapes {
+                if let egui::Shape::Text(x) = &s.shape {
+                    texts.push((x.galley.text().to_owned(), x.visual_bounding_rect()));
+                }
+            }
+            out.drop_without_applying_deltas();
+            texts
+        }
+
+        fn sees(&mut self, text: &str) -> bool {
+            self.frame(Vec::new()).iter().any(|(x, _)| x == text)
+        }
+
+        fn click(&mut self, text: &str) {
+            use egui::{Event, PointerButton};
+            let all = self.frame(Vec::new());
+            let found = all.iter().find(|(x, _)| x == text);
+            let at = found.unwrap_or_else(|| panic!("no {text:?} in {all:?}")).1.center();
+            let button = |pressed| Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            for events in [
+                vec![Event::PointerMoved(at)],
+                vec![],
+                vec![button(true)],
+                vec![button(false)],
+                vec![Event::PointerGone],
+            ] {
+                self.frame(events);
+            }
+        }
+
+        fn filters(&self) -> &valtrix_pricecheck::filters::SearchFilters {
+            self.sh.session.filters.as_ref().unwrap()
+        }
+    }
+
+    const ACCURACY: usize = 3;
+
+    #[test]
+    fn minimal_rows_switch_fold_and_search_again() {
+        let mut b = Bench::new(OverlayStyle::Minimal);
+        assert!(!b.filters().stats[ACCURACY].enabled);
+        b.click("+57 to Accuracy Rating");
+        assert!(b.filters().stats[ACCURACY].enabled);
+        b.click("DPS: 161.4");
+        assert!(b.filters().props[0].enabled);
+        b.click("Item Level: 80");
+        assert!(b.filters().use_item_level);
+        b.click("Rider Bow");
+        assert!(!b.filters().use_base_type);
+        b.click("Corrupted: Any");
+        assert_eq!(b.filters().corrupted, Some(false));
+        b.click("Collapse");
+        assert!(!b.sees("DPS: 161.4"));
+        b.click("Show modifiers");
+        assert!(b.sees("DPS: 161.4"));
+        b.click("Filters changed — refresh");
+        assert!(matches!(b.sh.session.phase, Phase::Searching { .. }));
+    }
+
+    #[test]
+    fn game_lines_switch_and_open_their_bounds() {
+        let mut b = Bench::new(OverlayStyle::Game);
+        assert!(b.filters().stats[0].enabled);
+        b.click("Adds 5 to 82 Lightning Damage");
+        assert!(!b.filters().stats[0].enabled);
+        b.click("+57 to Accuracy Rating");
+        assert!(b.filters().stats[ACCURACY].enabled);
+        b.click("DPS: 161.4");
+        assert!(b.filters().props[0].enabled);
+        let before = b.filters().stats[1].min.unwrap();
+        b.click("Broad (−20%)");
+        assert!(b.filters().stats[1].min.unwrap() < before);
+        b.click("Quick price");
+        assert_eq!(b.filters().stats[1].min, Some(before));
+        let shown = format!("{}+", format::value(before));
+        assert!(!b.sees("max"));
+        b.click(&shown);
+        assert!(b.sees("max"));
+        b.click("max");
+        assert!(b.filters().stats[1].max.is_some());
     }
 }

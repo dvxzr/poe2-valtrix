@@ -287,6 +287,13 @@ impl PriceCheckSession {
         self.filters = self.original_filters.clone();
     }
 
+    /// The bounds of the item's first search, lowered to `factor` (1.0: as they were).
+    pub fn scale_bounds(&mut self, factor: f64) {
+        if let (Some(f), Some(original)) = (self.filters.as_mut(), self.original_filters.as_ref()) {
+            f.scale_bounds(original, factor);
+        }
+    }
+
     /// True when filters differ from the ones used for the displayed result.
     pub fn filters_dirty(&self) -> bool {
         self.result_filters.is_some() && self.filters != self.result_filters

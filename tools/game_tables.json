@@ -7,6 +7,8 @@
 {"name":"GrantedEffects","columns":["Id","ActiveSkill"]},
 {"name":"GemTags","columns":["Id","Name"]},
 {"name":"Ascendancy","columns":["Id","Name"]},
-{"name":"BaseItemTypes","columns":["Id","Name"]},
+{"name":"BaseItemTypes","columns":["Id","Name","Inflection"]},
+{"name":"Words","columns":["Wordlist","Text","Text2","Inflection"]},
+{"name":"Mods","columns":["Id","Name","GenerationType","Domain"]},
 {"name":"SkillGems","columns":["BaseItemType","GemEffects"]}
 ]}

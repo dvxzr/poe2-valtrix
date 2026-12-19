@@ -66,6 +66,7 @@ fn build_inner(
         }
     }
 
+    stats.extend(filters.enabled_totals().map(total_json));
     let mapped = stats.len();
     if filters.only_single_mod() {
         stats.push(single_mod_json());
@@ -93,13 +94,12 @@ fn build_inner(
 
     let mut groups = serde_json::Map::new();
     groups.insert("type_filters".into(), json!({ "filters": type_filters }));
-    if !scope.equipment.is_empty() {
-        let f: serde_json::Map<String, Value> = scope
-            .equipment
-            .iter()
-            .map(|(id, min)| ((*id).to_owned(), json!({ "min": min })))
-            .collect();
-        groups.insert("equipment_filters".into(), json!({ "filters": f }));
+    let mut equipment = props_json(filters.enabled_props());
+    for (id, min) in &scope.equipment {
+        equipment["filters"][*id] = json!({ "min": min });
+    }
+    if equipment["filters"].as_object().is_some_and(|f| !f.is_empty()) {
+        groups.insert("equipment_filters".into(), equipment);
     }
     if let Some(c) = filters.corrupted {
         groups.insert(
@@ -141,6 +141,23 @@ fn build_inner(
         encode(&q)
     );
     TradeLink { url, mapped, unmapped }
+}
+
+/// The `stats[].filters[]` entry of a total.
+pub(crate) fn total_json(t: &crate::filters::TotalFilter) -> Value {
+    json!({ "id": format!("pseudo.{}", t.id), "value": range_json(t.min, t.max), "disabled": false })
+}
+
+fn range_json(min: Option<f64>, max: Option<f64>) -> Value {
+    let given = [("min", min), ("max", max)];
+    let set = given.into_iter().filter_map(|(k, v)| Some((k.to_owned(), json!(v?))));
+    Value::Object(set.collect())
+}
+
+/// The `equipment_filters` group for the item's own numbers.
+pub(crate) fn props_json<'a>(props: impl Iterator<Item = &'a crate::filters::PropFilter>) -> Value {
+    let filters: serde_json::Map<String, Value> = props.map(|p| (p.id.clone(), range_json(p.min, p.max))).collect();
+    json!({ "filters": filters })
 }
 
 /// The `stats[].filters[]` entry for "one modifier": prefixes and suffixes together.

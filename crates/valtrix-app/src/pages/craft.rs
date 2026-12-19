@@ -556,19 +556,20 @@ impl CraftPage {
     fn paste_start(&mut self, ui: &mut Ui, t: &Tr, s: &Ct) {
         ui.label(RichText::new(s.paste_hint).size(12.0).color(skin().text_faint));
         ui.add_space(6.0);
-        ui.add(
+        let r = ui.add(
             egui::TextEdit::multiline(&mut self.paste)
                 .desired_rows(9)
                 .desired_width(ui.available_width())
                 .font(egui::FontId::monospace(11.0))
                 .hint_text("Item Class: …"),
         );
+        paste_menu(&r, t.btn_paste);
+        // A pasted item is read right away.
+        if r.changed() && pasted(ui) {
+            self.import();
+        }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            if let Some(text) = paste_button(ui, t.btn_paste) {
-                self.paste = text;
-                self.import();
-            }
             let can = !self.paste.trim().is_empty();
             if ui
                 .add_enabled_ui(can, |ui| primary_button(ui, s.import_btn))

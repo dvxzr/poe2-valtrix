@@ -6,6 +6,7 @@
 
 pub mod client_lang;
 pub mod item;
+pub mod item_names;
 pub mod item_stats;
 pub mod l10n;
 pub mod modline;

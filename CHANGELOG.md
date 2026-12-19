@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.14]
+
+### Added
+
+- **Search by the item's own numbers** (Minimal and Game looks): DPS, crit chance, attack
+  speed, armour, evasion, energy shield, block and spirit are rows like the modifiers. They
+  start switched off.
+- **Totals** (Game look): modifiers of one kind added up, such as all life or all elemental
+  resistances with the base's own. A click searches by the sum instead of each line.
+- **Item names** of rare and magic items in the interface language, put together from the
+  game's own words (Russian, German, French, Spanish, Portuguese).
+- **Game look**: a quick price or a broader one (bounds lowered by 10 or 20%) in one click.
+
+### Changed
+
+- **Minimal look** is laid out like Exiled Exchange 2: the base, item level and corruption
+  are switches on top, every row has its bounds in one field, and prices follow in a tight
+  list. The quality is no longer a column there.
+- **Game look** is closer to the in-game tooltip: the modifiers you search by are marked in
+  the text, their bounds stand at the right edge and open with a click, and the listings are
+  a framed table. A currency picked above it converts the prices in place.
+- **Text** is set in Fira Sans across the app, and in Alegreya Sans SC in the Minimal and
+  Game looks. Both come with Valtrix.
+
+- **Text fields** have a right-click menu with "Paste"; the separate Paste buttons next to
+  them are gone.
+
+### Fixed
+
+- The Game look showed only the first damage range of a weapon with several elements.
+
 ## [0.2.13]
 
 ### Added
@@ -457,7 +488,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.13...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.14...HEAD
+[0.2.14]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.13...v0.2.14
 [0.2.13]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.12...v0.2.13
 [0.2.12]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.11...v0.2.12
 [0.2.11]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.10...v0.2.11

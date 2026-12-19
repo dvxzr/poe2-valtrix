@@ -24,7 +24,7 @@ use crate::currency::{Currency, Price, Rates};
 use crate::filters::ListingStatus;
 use crate::market::{Listing, ListingStat, MarketError, MarketSource, MoreListings, SearchQuery, SearchResponse};
 use crate::ratelimit::{Endpoint, RateLimiter};
-use crate::trade_url::{encode, indexed_option, single_mod_json, stat_filter_json};
+use crate::trade_url::{encode, indexed_option, props_json, single_mod_json, stat_filter_json, total_json};
 
 const API: &str = "https://www.pathofexile.com/api/trade2";
 const SITE: &str = "https://www.pathofexile.com/trade2/search/poe2";
@@ -410,6 +410,7 @@ pub(crate) fn api_query(q: &SearchQuery) -> Value {
             .collect()
     };
     let mut required = to_json(&q.stats);
+    required.extend(q.totals.iter().map(total_json));
     if q.single_mod {
         required.push(single_mod_json());
     }
@@ -437,6 +438,9 @@ pub(crate) fn api_query(q: &SearchQuery) -> Value {
     }
     let mut groups = serde_json::Map::new();
     groups.insert("type_filters".into(), json!({ "filters": type_filters }));
+    if !q.props.is_empty() {
+        groups.insert("equipment_filters".into(), props_json(q.props.iter()));
+    }
     if let Some(c) = q.corrupted {
         groups.insert(
             "misc_filters".into(),
@@ -775,7 +779,40 @@ mod tests {
             name: None,
             item_stats: item_stats.iter().map(|(t, k)| ((*t).to_owned(), *k)).collect(),
             single_mod: false,
+            props: Vec::new(),
+            totals: Vec::new(),
         }
+    }
+
+    #[test]
+    fn totals_are_required_as_pseudo_stats() {
+        let item = valtrix_poe_data::parse_item("Item Class: Rings\nRarity: Rare\nRune Loop\nRuby Ring\n--------\nItem Level: 79\n--------\n+60 to maximum Life\n+40 to maximum Life\n").unwrap().item;
+        let mut f = crate::filters::SearchFilters::from_item(&item, &Default::default());
+        f.switch_total(0, true);
+        let mut q = query(&[]);
+        q.stats.clear();
+        q.totals = f.enabled_totals().cloned().collect();
+        let sent = &api_query(&q)["query"]["stats"][0]["filters"];
+        assert_eq!(sent[0]["id"], "pseudo.pseudo_total_life");
+        assert_eq!(sent[0]["value"], json!({ "min": 95.0 }));
+    }
+
+    #[test]
+    fn item_numbers_become_equipment_filters() {
+        let mut q = query(&[]);
+        assert!(api_query(&q)["query"]["filters"]["equipment_filters"].is_null());
+        q.props.push(crate::filters::PropFilter {
+            id: "pdps".into(),
+            enabled: true,
+            value: 240.0,
+            min: Some(216.0),
+            max: None,
+        });
+        let sent = api_query(&q);
+        assert_eq!(
+            sent["query"]["filters"]["equipment_filters"]["filters"],
+            json!({ "pdps": { "min": 216.0 } })
+        );
     }
 
     #[test]

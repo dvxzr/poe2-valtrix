@@ -515,7 +515,7 @@ impl DashboardPage {
                     money(ui, &a, cur, 12.5, accent_hi(), None);
                     ui.add(
                         egui::Label::new(
-                            RichText::new(crate::game_text::name(&c.name))
+                            RichText::new(crate::game_text::item_line(&c.name))
                                 .size(12.0)
                                 .color(rarity_color(c.rarity.as_ref())),
                         )
@@ -1623,7 +1623,7 @@ fn check_row(ui: &mut Ui, c: &Check, rates: &Rates, forced: Option<Currency>, no
     let p = ui.painter();
     p.circle_filled(pos2(r.left() + 4.0, r.center().y), 3.0, color);
     let mut job = egui::text::LayoutJob::single_section(
-        crate::game_text::name(&c.name).to_owned(),
+        crate::game_text::item_line(&c.name).into_owned(),
         egui::TextFormat::simple(FontId::proportional(12.5), color),
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width((name_right - (r.left() + 14.0)).max(20.0));

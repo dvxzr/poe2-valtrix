@@ -131,7 +131,13 @@ impl EconomyPage {
             None => String::new(),
         };
         ui.horizontal(|ui| {
-            ui.label(RichText::new(fmt1(t.econ_subtitle_fmt, league)).color(skin().text_dim));
+            ui.label(
+                RichText::new(fmt1(
+                    t.econ_subtitle_fmt,
+                    crate::i18n::league_name(league, crate::game_text::lang()),
+                ))
+                .color(skin().text_dim),
+            );
             if !updated.is_empty() {
                 ui.label(RichText::new(format!("·  {updated}")).color(skin().text_faint));
             }

@@ -11,9 +11,22 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use valtrix_core::config::Language;
 use valtrix_poe_data::trade_data::Lang;
-use valtrix_poe_data::{ItemData, Rarity, l10n};
+use valtrix_poe_data::{ItemData, Rarity, item_names, l10n};
 
+#[cfg(not(test))]
 static LANG: AtomicU8 = AtomicU8::new(0);
+// Tests run side by side: each thread has its own language.
+#[cfg(test)]
+thread_local!(static LANG: AtomicU8 = const { AtomicU8::new(0) });
+
+#[cfg(not(test))]
+fn with_lang<R>(f: impl FnOnce(&AtomicU8) -> R) -> R {
+    f(&LANG)
+}
+#[cfg(test)]
+fn with_lang<R>(f: impl FnOnce(&AtomicU8) -> R) -> R {
+    LANG.with(f)
+}
 
 const LANGS: [Lang; 6] = [Lang::En, Lang::Ru, Lang::De, Lang::Fr, Lang::Es, Lang::Pt];
 
@@ -21,12 +34,12 @@ const LANGS: [Lang; 6] = [Lang::En, Lang::Ru, Lang::De, Lang::Fr, Lang::Es, Lang
 pub fn set_lang(lang: Language) {
     let data = crate::i18n::data_lang(lang);
     let i = LANGS.iter().position(|l| *l == data).unwrap_or(0);
-    LANG.store(i as u8, Ordering::Relaxed);
+    with_lang(|l| l.store(i as u8, Ordering::Relaxed));
 }
 
 /// Current game language.
 pub fn lang() -> Lang {
-    LANGS[(LANG.load(Ordering::Relaxed) as usize).min(LANGS.len() - 1)]
+    LANGS[(with_lang(|l| l.load(Ordering::Relaxed)) as usize).min(LANGS.len() - 1)]
 }
 
 /// Item, unique, gem or currency name.
@@ -78,8 +91,8 @@ pub fn stat_string(en: String) -> String {
 }
 
 /// An item as a trade whisper names it (`Exalted Orb`, `Astramentis Onyx Amulet`):
-/// the whole name, or a unique name followed by its base. Rare names (random words)
-/// stay as the game wrote them.
+/// the whole name, a unique or rare name with or without its base, or a magic name around
+/// its base. What the game's words do not cover stays as written.
 pub fn item_line(en: &str) -> Cow<'_, str> {
     let lang = lang();
     if lang == Lang::En || l10n::has_name(en, lang) {
@@ -90,18 +103,39 @@ pub fn item_line(en: &str) -> Cow<'_, str> {
         if l10n::has_name(base, lang) && l10n::is_name(head) {
             return Cow::Owned(format!("{} {}", name(head), name(base)));
         }
+        if l10n::has_name(base, lang)
+            && let Some(rare) = item_names::rare_name(head, lang)
+        {
+            return Cow::Owned(format!("{rare} {}", name(base)));
+        }
+    }
+    if let Some(rare) = item_names::rare_name(en, lang) {
+        return Cow::Owned(rare);
+    }
+    // A magic name: the longest base type inside it.
+    let words: Vec<&str> = en.split(' ').collect();
+    for len in (1..words.len()).rev() {
+        for base in words.windows(len).map(|w| w.join(" ")) {
+            if l10n::has_name(&base, lang)
+                && let Some(magic) = item_names::magic_name(en, &base, lang)
+            {
+                return Cow::Owned(magic);
+            }
+        }
     }
     Cow::Borrowed(en)
 }
 
-/// Title and base line of a parsed item: unique, currency and gem names and base types translated,
-/// rare / magic names as the game wrote them.
-pub fn item_title(item: &ItemData) -> (&str, Option<&str>) {
+/// Title and base line of a parsed item.
+pub fn item_title(item: &ItemData) -> (Cow<'_, str>, Option<&str>) {
     let base = item.base_type.as_deref();
     let title = match (&item.rarity, item.name.as_deref()) {
-        (Some(Rarity::Unique | Rarity::Currency | Rarity::Gem), Some(n)) => name(n),
-        (_, Some(n)) => n,
-        (_, None) => base.map_or("?", name),
+        (Some(Rarity::Unique | Rarity::Currency | Rarity::Gem), Some(n)) => Cow::Borrowed(name(n)),
+        (Some(Rarity::Magic), Some(n)) => base
+            .and_then(|b| item_names::magic_name(n, b, lang()))
+            .map_or_else(|| item_line(n), Cow::Owned),
+        (_, Some(n)) => item_line(n),
+        (_, None) => Cow::Borrowed(base.map_or("?", name)),
     };
     let base = base.filter(|b| Some(*b) != item.name.as_deref()).map(name);
     (title, base)
@@ -118,9 +152,15 @@ mod tests {
         assert_eq!(name("Exalted Orb"), "Erhabene Sphäre");
         assert_eq!(item_line("Headhunter Heavy Belt"), "Kopfjäger Robuster Gürtel");
         assert_eq!(item_line("Ab Aeterno Grand Cuisses"), "Ab Aeterno Große Beinschienen");
-        assert_eq!(item_line("Doom Grip Vile Robe"), "Doom Grip Vile Robe");
+        assert_eq!(item_line("Doom Grip Of Nothing"), "Doom Grip Of Nothing");
         assert_eq!(gem("Fire Penetration"), "Durchdringendes Feuer");
         assert_eq!(gem("Fireball"), "Feuerball");
+        set_lang(Language::Ru);
+        assert_eq!(item_line("Doom Grip"), "Роковая цепкость");
+        assert_eq!(
+            item_line("Crackling Temple Maul of the Brute"),
+            "Пульсирующая Храмовая дубина силача"
+        );
         set_lang(Language::Pl);
         assert_eq!(lang(), Lang::En);
         assert_eq!(name("Exalted Orb"), "Exalted Orb");

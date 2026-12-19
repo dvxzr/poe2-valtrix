@@ -3,18 +3,18 @@
 //! no game art is used. Never shows an estimate.
 
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Align, Align2, Color32, CornerRadius, DragValue, Label, Layout, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align, Align2, Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use valtrix_core::config::DisplayCurrency;
 use valtrix_poe_data::trade_data::Lang;
-use valtrix_poe_data::{Affix, ItemData, ModKind};
+use valtrix_poe_data::{Affix, ItemData, ModKind, Rarity};
 use valtrix_pricecheck::currency::Currency;
-use valtrix_pricecheck::filters::StatFilter;
+use valtrix_pricecheck::filters::{SearchFilters, StatFilter};
 use valtrix_pricecheck::session::Phase;
 
-use super::filters::{more_filters, opt_value, quick_row, stat_color, stat_tip, tier_tag};
-use super::format::mod_text;
+use super::filters::{ages, bounds, more_limits, prop_name, stat_color, stat_tip, tier_tag};
+use super::format::{mod_text, value};
 use super::{CardAction, PriceLine, listings};
-use crate::i18n::{Tr, currency_name, data_lang, fmt2};
+use crate::i18n::{Tr, currency_name, data_lang, fmt1};
 use crate::pages::settings::strings::{Ss, ss};
 use crate::shared::Shared;
 use crate::theme::*;
@@ -24,28 +24,40 @@ const PREFIX: Color32 = Color32::from_rgb(0xe0, 0x7a, 0x72);
 const SUFFIX: Color32 = Color32::from_rgb(0x7c, 0xb0, 0xf0);
 const AUGMENTED: Color32 = Color32::from_rgb(0x9a, 0xa2, 0xff);
 const BLOOD: Color32 = Color32::from_rgb(0xe0, 0x30, 0x30);
-/// Width of the tier column left of a modifier.
-const TAG_W: f32 = 28.0;
-const INPUT_W: f32 = 42.0;
+/// Behind the words of a line that is searched by.
+const MARK: Color32 = Color32::from_rgb(0x3a, 0x38, 0x4a);
+/// Width of the columns beside a line: the tier on the left, the bounds on the right.
+const SIDE_W: f32 = 50.0;
+const SIZE: f32 = 14.5;
 
 /// The nameplate: name and base centred in the rarity colour between two gold lines.
 pub fn nameplate(ui: &mut Ui, title: &str, base: Option<&str>, rarity: Color32) {
     let h = if base.is_some() { 54.0 } else { 36.0 };
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(r, CornerRadius::ZERO, lerp_color(Color32::BLACK, rarity, 0.10));
+    p.rect_filled(r, CornerRadius::ZERO, lerp_color(Color32::BLACK, rarity, 0.07));
     // Light from the middle, dark ends.
     p.add(fading_band(r, rarity.gamma_multiply(0.14)));
-    let edge = Stroke::new(1.0, accent().gamma_multiply(0.85));
-    let inner = Stroke::new(1.0, accent().gamma_multiply(0.3));
-    for (y, d) in [(r.top(), 3.0), (r.bottom(), -3.0)] {
-        p.line_segment([pos2(r.left(), y), pos2(r.right(), y)], edge);
-        p.line_segment([pos2(r.left() + 12.0, y + d), pos2(r.right() - 12.0, y + d)], inner);
+    let inside = egui::StrokeKind::Inside;
+    p.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, accent()), inside);
+    let inner = Stroke::new(1.0, accent().gamma_multiply(0.35));
+    p.rect_stroke(r.shrink(3.0), CornerRadius::ZERO, inner, inside);
+    // Ornaments at the ends: a diamond between two short rays.
+    for (x, dir) in [(r.left() + 14.0, 1.0), (r.right() - 14.0, -1.0)] {
+        let c = pos2(x, r.center().y);
+        diamond(p, c, 5.0, accent());
+        diamond(p, c, 2.0, accent_hi());
+        for dy in [-1.0, 1.0] {
+            let ray = [
+                c + vec2(0.0, dy * 7.0),
+                c + vec2(-dir * 7.0, dy * (r.height() / 2.0 - 5.0)),
+            ];
+            p.line_segment(ray, Stroke::new(1.0, accent().gamma_multiply(0.6)));
+        }
+        let tail = [c + vec2(dir * 8.0, 0.0), c + vec2(dir * 18.0, 0.0)];
+        p.line_segment(tail, Stroke::new(1.0, accent().gamma_multiply(0.6)));
     }
-    for x in [r.left() + 9.0, r.right() - 9.0] {
-        diamond(p, pos2(x, r.center().y), 4.5, accent());
-    }
-    let max_w = r.width() - 44.0;
+    let max_w = r.width() - 76.0;
     let line = |text: &str| {
         // Long names shrink instead of running into the ornaments.
         let mut size = 20.0;
@@ -117,13 +129,13 @@ fn centered(ui: &mut Ui, mut job: LayoutJob) {
     job.halign = Align::Center;
     job.wrap.max_width = ui.available_width();
     let g = ui.fonts_mut(|f| f.layout_job(job));
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y), Sense::hover());
-    ui.painter().galley(pos2(r.center().x, r.top()), g, skin().text);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), g.size().y + 3.0), Sense::hover());
+    ui.painter().galley(pos2(r.center().x, r.top() + 1.5), g, skin().text);
 }
 
 fn line(ui: &mut Ui, text: &str, color: Color32) {
     let mut job = LayoutJob::default();
-    span(&mut job, text, 14.0, color);
+    span(&mut job, text, SIZE, color);
     centered(ui, job);
 }
 
@@ -160,61 +172,120 @@ fn prop_color(name: &str, augmented: bool) -> Color32 {
 }
 
 /// Property value without the game's notes: `82-142 (augmented)` → `82-142`.
-fn bare_value(v: &str) -> &str {
-    v.split(" (").next().unwrap_or(v).trim()
+/// Every range of a list stays: `27-36 (fire), 9-13 (cold)` → `27-36, 9-13`.
+fn bare_value(v: &str) -> String {
+    let parts = v.split(", ").map(|p| p.split(" (").next().unwrap_or(p).trim());
+    parts.collect::<Vec<_>>().join(", ")
 }
 
-fn properties(ui: &mut Ui, sh: &Shared, s: &Ss, item: &ItemData) {
-    if let Some(class) = &item.item_class {
-        line(ui, &super::class_label(sh, class), skin().text_dim);
+/// Trade filter of a printed property.
+fn prop_id(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Critical Hit Chance" => "crit",
+        "Attacks per Second" => "aps",
+        "Armour" => "ar",
+        "Evasion Rating" | "Evasion" => "ev",
+        "Energy Shield" => "es",
+        "Block chance" | "Block Chance" => "block",
+        "Spirit" => "spirit",
+        _ => return None,
+    })
+}
+
+/// Rarity, level, then the item's numbers; those the trade site can filter by are
+/// switches like the modifiers.
+fn properties(ui: &mut Ui, sh: &mut Shared, t: &Tr, s: &Ss, item: &ItemData) {
+    let rarity = match item.rarity {
+        Some(Rarity::Normal) => s.r_normal,
+        Some(Rarity::Magic) => s.r_magic,
+        Some(Rarity::Rare) => s.r_rare,
+        Some(Rarity::Unique) => s.r_unique,
+        _ => "",
+    };
+    if !rarity.is_empty() {
+        let color = rarity_color(item.rarity.as_ref());
+        pair(ui, s.rarity, rarity, color);
+    }
+    let mut no_filters = None;
+    let filters = sh.session.filters.as_mut();
+    let props = match filters {
+        Some(f) => {
+            if let (Some(level), Some(_)) = (item.item_level, f.item_level_min) {
+                let mut min = f.item_level_min.map(f64::from);
+                let line = Line {
+                    job: pair_job(s.p_ilvl, &level.to_string(), skin().text),
+                    tag: None,
+                    tip: s.prop_filter_hint.to_owned(),
+                    enabled: &mut f.use_item_level,
+                    min: &mut min,
+                    max: None,
+                    value: Some(f64::from(level)),
+                };
+                filter_line(ui, t, s, "ilvl", line);
+                f.item_level_min = Some(min.unwrap_or(1.0).clamp(1.0, 100.0) as u32);
+            }
+            f.props.as_mut_slice()
+        }
+        None => {
+            no_filters = item.item_level;
+            &mut []
+        }
+    };
+    if let Some(level) = no_filters {
+        pair(ui, s.p_ilvl, &level.to_string(), skin().text);
+    }
+    if item.properties.is_empty() {
+        return;
+    }
+    if !rarity.is_empty() {
+        separator(ui);
     }
     for p in &item.properties {
-        let mut job = LayoutJob::default();
         let label = prop_label(s, &p.name);
-        match p.value.as_deref() {
-            Some(v) => {
-                span(&mut job, &format!("{label}: "), 14.0, skin().text_dim);
-                let augmented = p.augmented || v.contains("augmented");
-                span(&mut job, bare_value(v), 14.0, prop_color(&p.name, augmented));
-            }
-            None => span(&mut job, label, 14.0, skin().text_dim),
+        let Some(v) = p.value.as_deref() else {
+            line(ui, label, skin().text_dim);
+            continue;
+        };
+        let augmented = p.augmented || v.contains("augmented");
+        let color = prop_color(&p.name, augmented);
+        let filter = prop_id(&p.name).and_then(|id| props.iter_mut().find(|f| f.id == id));
+        match filter {
+            Some(f) => prop_line(ui, t, s, f, pair_job(label, &bare_value(v), color)),
+            None => pair(ui, label, &bare_value(v), color),
         }
-        centered(ui, job);
+    }
+    // Not printed by the game.
+    for f in props.iter_mut().filter(|f| f.id.ends_with("dps")) {
+        let job = pair_job(prop_name(t, s, &f.id.clone()), &format!("{:.1}", f.value), AUGMENTED);
+        prop_line(ui, t, s, f, job);
     }
 }
 
-/// "Item Level: 58" as a switch of the item-level filter, then the requirements.
-fn level_and_requirements(ui: &mut Ui, sh: &mut Shared, t: &Tr, s: &Ss, item: &ItemData) {
-    if let Some(level) = item.item_level {
-        let mut job = LayoutJob::default();
-        span(&mut job, &format!("{}: ", s.p_ilvl), 14.0, skin().text_dim);
-        span(&mut job, &level.to_string(), 14.0, skin().text);
-        match sh.session.filters.as_mut().filter(|f| f.item_level_min.is_some()) {
-            Some(f) => {
-                let on = f.use_item_level;
-                let w = ui.available_width();
-                let g = ui.fonts_mut(|f| f.layout_job(job));
-                let (row, _) = ui.allocate_exact_size(vec2(w, g.size().y + 4.0), Sense::hover());
-                let chip = Rect::from_center_size(row.center(), g.size() + vec2(20.0, 4.0));
-                let resp = ui
-                    .interact(chip, ui.scope_id().with("game-ilvl"), Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(s.click_filter);
-                filter_back(ui, chip, on, resp.hovered());
-                ui.painter().galley(chip.min + vec2(10.0, 2.0), g, skin().text);
-                if resp.clicked() {
-                    f.use_item_level = !on;
-                }
-                if on && let Some(min) = f.item_level_min.as_mut() {
-                    let input =
-                        Rect::from_min_size(pos2(row.right() - INPUT_W, row.center().y - 10.0), vec2(INPUT_W, 20.0));
-                    ui.put(input, DragValue::new(min).range(1..=100).speed(0.2))
-                        .on_hover_text(t.min);
-                }
-            }
-            None => centered(ui, job),
-        }
-    }
+fn prop_line(ui: &mut Ui, t: &Tr, s: &Ss, f: &mut valtrix_pricecheck::filters::PropFilter, job: LayoutJob) {
+    let line = Line {
+        job,
+        tag: None,
+        tip: s.prop_filter_hint.to_owned(),
+        enabled: &mut f.enabled,
+        min: &mut f.min,
+        max: Some(&mut f.max),
+        value: Some(f.value),
+    };
+    filter_line(ui, t, s, &f.id, line);
+}
+
+fn pair_job(label: &str, value: &str, color: Color32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    span(&mut job, &format!("{label}: "), SIZE, skin().text_dim);
+    span(&mut job, value, SIZE, color);
+    job
+}
+
+fn pair(ui: &mut Ui, label: &str, value: &str, color: Color32) {
+    centered(ui, pair_job(label, value, color));
+}
+
+fn requirements(ui: &mut Ui, t: &Tr, item: &ItemData) {
     let r = &item.requirements;
     let mut req = Vec::new();
     if let Some(l) = r.level {
@@ -225,86 +296,197 @@ fn level_and_requirements(ui: &mut Ui, sh: &mut Shared, t: &Tr, s: &Ss, item: &I
             req.push(format!("{v} {name}"));
         }
     }
+    let sockets = item.sockets.filter(|n| *n > 0);
+    if req.is_empty() && sockets.is_none() {
+        return;
+    }
+    separator(ui);
     if !req.is_empty() {
         let text = format!("{} {}", t.item_requires, req.join(", "));
         line(ui, &text, skin().text_dim);
     }
-    if let Some(n) = item.sockets.filter(|n| *n > 0) {
+    if let Some(n) = sockets {
         line(ui, &format!("{} {n}", t.item_sockets), skin().text_dim);
     }
 }
 
-/// Background of a line that can be a filter: lit while it is one.
-fn filter_back(ui: &Ui, r: Rect, on: bool, hovered: bool) {
-    let a = match (on, hovered) {
-        (true, true) => 0.26,
-        (true, false) => 0.18,
-        (false, true) => 0.10,
-        (false, false) => return,
-    };
-    ui.painter()
-        .rect_filled(r, CornerRadius::same(2), accent().gamma_multiply(a));
+/// A line of the tooltip that switches a filter.
+struct Line<'a> {
+    job: LayoutJob,
+    tag: Option<(String, Color32)>,
+    tip: String,
+    enabled: &'a mut bool,
+    min: &'a mut Option<f64>,
+    /// `None`: the filter has only a minimum.
+    max: Option<&'a mut Option<f64>>,
+    value: Option<f64>,
 }
 
-/// One modifier: tier on the left, the text in the middle (a click switches the filter),
-/// the bounds on the right while it is one.
+/// "31+", "31–40", "≤40".
+fn bounds_text(min: Option<f64>, max: Option<f64>) -> String {
+    match (min, max) {
+        (Some(a), Some(b)) => format!("{}–{}", value(a), value(b)),
+        (Some(a), None) => format!("{}+", value(a)),
+        (None, Some(b)) => format!("≤{}", value(b)),
+        (None, None) => "…".to_owned(),
+    }
+}
+
+/// The words in the middle, marked while they are searched by (a click switches that),
+/// the tier on the left, and on the right the bounds: a click there opens them for
+/// editing in the line below.
+fn filter_line(ui: &mut Ui, t: &Tr, s: &Ss, id: impl std::hash::Hash + std::fmt::Debug, mut l: Line) {
+    let id = ui.scope_id().with(("game-line", id));
+    let w = ui.available_width();
+    l.job.halign = Align::Center;
+    l.job.wrap.max_width = w - 2.0 * SIDE_W - 8.0;
+    let g = ui.fonts_mut(|f| f.layout_job(l.job));
+    let (row, _) = ui.allocate_exact_size(vec2(w, g.size().y + 3.0), Sense::hover());
+    let words = row.shrink2(vec2(SIDE_W, 0.0));
+    let resp = ui
+        .interact(words, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let at = pos2(row.center().x, row.top() + 1.5);
+    let p = ui.painter();
+    if *l.enabled || resp.hovered() {
+        let k = if *l.enabled { 1.0 } else { 0.45 };
+        for line in &g.rows {
+            let r = line.rect().translate(at.to_vec2());
+            p.rect_filled(r.expand2(vec2(5.0, 0.5)), CornerRadius::same(1), MARK.gamma_multiply(k));
+        }
+    }
+    p.galley(at, g, skin().text);
+    if let Some((tag, color)) = l.tag {
+        p.text(
+            pos2(row.left() + 4.0, row.center().y),
+            Align2::LEFT_CENTER,
+            tag,
+            semibold(SIZE),
+            color,
+        );
+    }
+    let clicked = resp.clicked();
+    resp.on_hover_text(l.tip);
+    if clicked {
+        *l.enabled = !*l.enabled;
+    }
+    if !*l.enabled || l.value.is_none() {
+        return;
+    }
+    let edit_id = egui::Id::unique("game-edit");
+    let open = ui.ctx().data(|d| d.get_temp::<egui::Id>(edit_id)) == Some(id);
+    let side = Rect::from_min_max(pos2(row.right() - SIDE_W, row.top()), row.max);
+    let hit = ui
+        .interact(side, id.with("bounds"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let color = if hit.hovered() || open {
+        accent_hi()
+    } else {
+        skin().text_faint
+    };
+    let text = bounds_text(*l.min, l.max.as_deref().copied().flatten());
+    ui.painter().text(
+        pos2(side.right() - 4.0, side.center().y),
+        Align2::RIGHT_CENTER,
+        text,
+        regular(13.0),
+        color,
+    );
+    if hit.on_hover_text(s.edit_bounds).clicked() {
+        ui.ctx().data_mut(|d| {
+            if open {
+                d.remove::<egui::Id>(edit_id);
+            } else {
+                d.insert_temp(edit_id, id);
+            }
+        });
+    }
+    if open {
+        let (r, _) = ui.allocate_exact_size(vec2(w, 27.0), Sense::hover());
+        let width = if l.max.is_some() { 136.0 } else { 68.0 };
+        let field = Rect::from_center_size(r.center(), vec2(width, 22.0));
+        let frame = Stroke::new(1.0, skin().border);
+        bounds(ui, t, field, id.with("edit"), l.min, l.max, l.value);
+        ui.painter()
+            .rect_stroke(field, CornerRadius::same(2), frame, egui::StrokeKind::Outside);
+    }
+}
+
+/// One modifier as a switch.
 fn modifier(ui: &mut Ui, t: &Tr, s: &Ss, f: &mut StatFilter, i: usize, lang: Lang) {
     let shown = mod_text(&f.template, &f.text, lang);
     let color = match f.kind {
         ModKind::Explicit | ModKind::Unique | ModKind::Implicit if !f.fractured && !f.desecrated => AUGMENTED,
         _ => stat_color(f),
     };
-    let color = if f.enabled { color } else { color.gamma_multiply(0.62) };
-    let w = ui.available_width();
-    // The text keeps its place and width when the bounds appear.
-    let side = 2.0 * INPUT_W + 6.0;
+    let color = if f.enabled { color } else { color.gamma_multiply(0.85) };
     let mut job = LayoutJob::default();
-    span(&mut job, &shown, 14.0, color);
-    job.halign = Align::Center;
-    job.wrap.max_width = w - TAG_W - side - 8.0;
-    let g = ui.fonts_mut(|f| f.layout_job(job));
-    let h = (g.size().y + 3.0).max(22.0);
-    let (row, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
-    let click = Rect::from_min_max(row.min, pos2(row.right() - side, row.bottom()));
-    let resp = ui
-        .interact(click, ui.scope_id().with(("game-mod", i)), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    filter_back(ui, click, f.enabled, resp.hovered());
-    if f.tier.is_some() || matches!(f.kind, ModKind::Rune | ModKind::Enchant) {
-        let tag_color = match f.affix {
+    span(&mut job, &shown, SIZE, color);
+    let tag = (f.tier.is_some() || matches!(f.kind, ModKind::Rune | ModKind::Enchant)).then(|| {
+        let color = match f.affix {
             Some(Affix::Prefix) => PREFIX,
             Some(Affix::Suffix) => SUFFIX,
             _ => skin().text_faint,
         };
-        let at = pos2(row.left() + 4.0, row.center().y);
-        ui.painter()
-            .text(at, Align2::LEFT_CENTER, tier_tag(f), regular(14.0), tag_color);
-    }
-    let cx = (row.left() + TAG_W + click.right() - 4.0) / 2.0;
-    let top = row.center().y - g.size().y / 2.0;
-    ui.painter().galley(pos2(cx, top), g, color);
+        (tier_tag(f), color)
+    });
     let mut tip = stat_tip(t, f, &shown);
     if !tip.is_empty() {
         tip.push('\n');
     }
     tip.push_str(s.click_filter);
-    if resp.on_hover_text(tip).clicked() {
-        f.enabled = !f.enabled;
+    let line = Line {
+        job,
+        tag,
+        tip,
+        enabled: &mut f.enabled,
+        min: &mut f.min,
+        max: Some(&mut f.max),
+        value: f.item_value,
+    };
+    filter_line(ui, t, s, i, line);
+}
+
+/// Several modifiers of one kind as one sum, marked with a joining arrow.
+fn totals(ui: &mut Ui, t: &Tr, s: &Ss, f: &mut SearchFilters, lang: Lang) {
+    if f.totals.is_empty() {
+        return;
     }
-    if f.enabled && f.item_value.is_some() {
-        let area = Rect::from_min_max(
-            pos2(row.right() - side + 4.0, row.center().y - 10.0),
-            pos2(row.right(), row.center().y + 10.0),
-        );
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .id_salt(("game-bounds", i))
-                .max_rect(area)
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        child.spacing_mut().item_spacing.x = 2.0;
-        opt_value(&mut child, &mut f.min, f.item_value, t.min, INPUT_W);
-        opt_value(&mut child, &mut f.max, f.item_value, t.max, INPUT_W);
+    separator(ui);
+    for i in 0..f.totals.len() {
+        let parts = f.totals[i].parts.iter().map(|p| &f.stats[*p]);
+        let parts: Vec<String> = parts.map(|p| mod_text(&p.template, &p.text, lang)).collect();
+        let total = &mut f.totals[i];
+        let text = valtrix_poe_data::l10n::stat_text(&total.text, lang);
+        let color = if total.enabled { skin().text } else { skin().text_dim };
+        let mut job = LayoutJob::default();
+        span(&mut job, &text, SIZE, color);
+        let mut on = total.enabled;
+        let row = ui.cursor().min;
+        let line = Line {
+            job,
+            tag: None,
+            tip: format!("{}\n{}", parts.join("\n"), s.total_hint),
+            enabled: &mut on,
+            min: &mut total.min,
+            max: Some(&mut total.max),
+            value: Some(total.value),
+        };
+        filter_line(ui, t, s, ("total", i), line);
+        joining_arrow(ui.painter(), row + vec2(11.0, 11.0), skin().text_dim);
+        f.switch_total(i, on);
+    }
+}
+
+/// Two strokes running into one.
+fn joining_arrow(p: &egui::Painter, c: egui::Pos2, color: Color32) {
+    let stroke = Stroke::new(1.4, color);
+    for x in [-4.5, 4.5] {
+        p.line_segment([c + vec2(x, 5.5), c + vec2(0.0, 0.5)], stroke);
+    }
+    p.line_segment([c + vec2(0.0, 0.5), c + vec2(0.0, -5.5)], stroke);
+    for x in [-2.5, 2.5] {
+        p.line_segment([c + vec2(x, -3.0), c + vec2(0.0, -5.5)], stroke);
     }
 }
 
@@ -330,6 +512,7 @@ fn modifiers(ui: &mut Ui, sh: &mut Shared, t: &Tr, s: &Ss, item: &ItemData) {
                 modifier(ui, t, s, &mut f.stats[i], i, lang);
             }
         }
+        totals(ui, t, s, f, lang);
         return;
     }
     // Nothing to search by (currency, gems): the texts only.
@@ -368,52 +551,176 @@ fn flags(ui: &mut Ui, t: &Tr, item: &ItemData) {
     }
 }
 
-/// DPS of a weapon in one bar under the tooltip.
-fn dps_bar(ui: &mut Ui, t: &Tr, item: &ItemData) {
-    let Some(w) = item.weapon_stats().filter(|w| w.total_dps() > 0.0) else {
+/// Quick price or a broader one: diamonds as radio buttons.
+fn rolls(ui: &mut Ui, sh: &mut Shared, s: &Ss) {
+    let mut options = [(1.0, 0), (0.9, 10), (0.8, 20)]
+        .map(|(k, pct)| {
+            let text = if pct == 0 {
+                s.roll_usual.to_owned()
+            } else {
+                fmt1(s.roll_broad_fmt, pct)
+            };
+            (k, ui.painter().layout_no_wrap(text, regular(13.5), skin().text))
+        })
+        .to_vec();
+    let (gap, mark) = (16.0, 17.0);
+    let width =
+        |o: &[(f64, std::sync::Arc<egui::Galley>)]| o.iter().map(|(_, g)| g.size().x + mark + gap).sum::<f32>() - gap;
+    // A narrow card or a long language keeps the first two.
+    if width(&options) > ui.available_width() {
+        options.pop();
+    }
+    let total = width(&options);
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+    let mut x = row.center().x - total / 2.0;
+    for (i, (k, g)) in options.into_iter().enumerate() {
+        let w = g.size().x + mark;
+        let r = Rect::from_min_size(pos2(x, row.top()), vec2(w, row.height()));
+        x += w + gap;
+        let resp = ui
+            .interact(r, ui.scope_id().with(("rolls", i)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let on = (sh.roll_multiplier - k).abs() < 0.01;
+        let color = if on || resp.hovered() {
+            skin().text
+        } else {
+            skin().text_dim
+        };
+        let p = ui.painter();
+        let c = pos2(r.left() + 6.0, r.center().y);
+        diamond(p, c, 5.5, if on { accent() } else { skin().text_faint });
+        if on {
+            diamond(p, c, 2.5, accent_hi());
+        }
+        p.galley_with_override_text_color(pos2(r.left() + mark, r.center().y - g.size().y / 2.0), g, color);
+        if resp.clicked() {
+            sh.roll_multiplier = k;
+            sh.session.scale_bounds(k);
+        }
+    }
+}
+
+/// "More filters" as a quiet centred line.
+fn more(ui: &mut Ui, sh: &mut Shared, t: &Tr, s: &Ss) {
+    let id = egui::Id::unique("game-more");
+    let open = ui
+        .ctx()
+        .data(|d| d.get_temp(id))
+        .unwrap_or_else(crate::devshot::expand_all);
+    let text = format!("{} {}", if open { "–" } else { "+" }, s.more_filters);
+    let link = egui::Button::new(RichText::new(text).size(13.0).color(skin().text_faint)).frame(false);
+    if ui.vertical_centered(|ui| ui.add(link)).inner.clicked() {
+        ui.ctx().data_mut(|d| d.insert_temp(id, !open));
+    }
+    if open {
+        more_limits(ui, sh, t, false);
+        if sh.session.filters_modified() && ghost_button(ui, t.btn_reset_filters).clicked() {
+            sh.session.reset_filters();
+            sh.roll_multiplier = 1.0;
+        }
+    }
+}
+
+/// "10/31 · Results from pathofexile.com/trade" and the refresh button.
+fn results_line(ui: &mut Ui, sh: &mut Shared, t: &Tr, s: &Ss) {
+    let Some(r) = sh.session.result.as_ref() else {
         return;
     };
-    let cells: Vec<(&str, f64, Color32)> = [
-        (t.item_dps, w.total_dps(), AUGMENTED),
-        (t.item_phys, w.physical_dps, skin().text),
-        (t.item_elem, w.elemental_dps, skin().text),
-        (t.item_chaos, w.chaos_dps, skin().text),
-    ]
-    .into_iter()
-    .filter(|c| c.1 > 0.0)
-    .collect();
-    ui.add_space(6.0);
-    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::same(2), skin().bg3);
-    let cell_w = r.width() / cells.len() as f32;
-    for (i, (label, v, color)) in cells.into_iter().enumerate() {
-        let mut job = LayoutJob::default();
-        span(&mut job, &format!("{label} "), 13.0, skin().text_dim);
-        span(&mut job, &format!("{v:.1}"), 14.0, color);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(cell_w - 4.0);
-        let g = ui.fonts_mut(|f| f.layout_job(job));
-        let c = pos2(r.left() + cell_w * (i as f32 + 0.5), r.center().y);
-        ui.painter().galley(c - g.size() / 2.0, g, color);
+    let count = format!("{}/{}", r.listings.len(), r.total_found);
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    ui.painter().text(
+        pos2(row.left() + 2.0, row.center().y),
+        Align2::LEFT_CENTER,
+        count,
+        regular(13.0),
+        skin().text_faint,
+    );
+    let lang = data_lang(sh.config.general.language);
+    let link = match (sh.session.filters.as_ref(), sh.session.item.as_ref()) {
+        (Some(f), Some(item)) => Some(valtrix_pricecheck::trade_url::build(
+            f,
+            item,
+            lang,
+            &sh.config.price_check.league,
+        )),
+        _ => None,
+    };
+    let from = ui
+        .painter()
+        .layout_no_wrap(format!("{} ", s.results_from), regular(13.0), skin().text_faint);
+    let host = format!("{}/trade", lang.trade_host().trim_start_matches("www."));
+    let site = ui.painter().layout_no_wrap(host, semibold(13.0), skin().text);
+    let x = row.center().x - (from.size().x + site.size().x) / 2.0;
+    let y = row.center().y;
+    let site_rect = Rect::from_min_size(pos2(x + from.size().x, y - site.size().y / 2.0), site.size());
+    ui.painter()
+        .galley(pos2(x, y - from.size().y / 2.0), from, skin().text_faint);
+    let resp = ui
+        .interact(site_rect.expand(3.0), ui.scope_id().with("trade-site"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let color = if resp.hovered() { accent_hi() } else { skin().text };
+    ui.painter().galley_with_override_text_color(site_rect.min, site, color);
+    ui.painter().hline(
+        site_rect.x_range(),
+        site_rect.bottom() - 1.0,
+        Stroke::new(1.0, color.gamma_multiply(0.6)),
+    );
+    if let Some(link) = link {
+        let mut tip = fmt1(t.trade_link_fmt, lang.trade_host());
+        if link.unmapped > 0 {
+            tip = format!("{tip}\n{}", fmt1(t.trade_link_partial_fmt, link.unmapped));
+        }
+        if resp.on_hover_text(tip).clicked()
+            && let Err(e) = open::that(&link.url)
+        {
+            tracing::warn!("opening trade link failed: {e}");
+        }
     }
+    let button = Rect::from_min_max(pos2(row.right() - 26.0, row.top()), row.max);
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt("game-refresh").max_rect(button));
+    if icon_button(&mut child, Icon::Refresh, false)
+        .on_hover_text(t.btn_research)
+        .clicked()
+    {
+        sh.session.search();
+    }
+}
+
+/// Currency of the prices, base or class, listing age: three equal lists in a row.
+fn pickers(ui: &mut Ui, sh: &mut Shared, t: &Tr, s: &Ss, item: &ItemData) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        let w = (ui.available_width() - 12.0) / 3.0;
+        currency_picker(ui, sh, t, s, w);
+        let class = item.item_class.as_deref().map(|c| super::class_label(sh, c));
+        let Some(f) = sh.session.filters.as_mut() else {
+            return;
+        };
+        if let (Some(base), Some(class)) = (f.base_type.clone(), class) {
+            let base = crate::game_text::name(&base).to_owned();
+            dropdown(
+                ui,
+                "game-base",
+                w,
+                &mut f.use_base_type,
+                &[(true, base), (false, class)],
+            );
+        }
+        dropdown(ui, "game-age", w, &mut f.max_age_days, &ages(t));
+    });
 }
 
 /// Card body (the nameplate is the window's title bar).
 pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData) -> Vec<CardAction> {
     let s = ss(sh.config.general.language);
     ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.y = 1.0;
-        ui.spacing_mut().interact_size.y = 20.0;
-        ui.spacing_mut().button_padding = vec2(4.0, 1.0);
-        properties(ui, sh, s, item);
-        if item.item_level.is_some() || !item.requirements.is_empty() {
-            separator(ui);
-            level_and_requirements(ui, sh, t, s, item);
-        }
+        ui.spacing_mut().item_spacing.y = 0.0;
+        properties(ui, sh, t, s, item);
+        requirements(ui, t, item);
         modifiers(ui, sh, t, s, item);
         flags(ui, t, item);
-        dps_bar(ui, t, item);
     });
-    ui.add_space(8.0);
+    ui.add_space(6.0);
 
     if sh.session.phase == Phase::Unsupported {
         super::price_line(ui, sh, t, PriceLine::Count);
@@ -424,42 +731,33 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData) -> Vec<CardAc
         super::action_row(ui, sh, t);
         return Vec::new();
     }
-    super::action_row(ui, sh, t);
-    ui.add_space(4.0);
-    quick_row(ui, sh, t, item, false);
-    ui.add_space(2.0);
-    more_filters(ui, sh, t, s.more_filters);
-    // Once the listings are in, their number stands next to the currency.
-    if sh.session.phase != Phase::Ready {
+    ui.spacing_mut().item_spacing.y = 4.0;
+    more(ui, sh, t, s);
+    rolls(ui, sh, s);
+    if sh.session.phase == Phase::Ready {
+        if sh.session.filters_dirty() && super::minimal::wide_button(ui, t.btn_research_dirty) {
+            sh.session.search();
+        }
+        results_line(ui, sh, t, s);
+    } else {
         super::price_line(ui, sh, t, PriceLine::Count);
     }
+    pickers(ui, sh, t, s, item);
     let Some(result) = sh.session.listings_view().cloned() else {
         return Vec::new();
     };
-    let partial = super::is_partial(sh);
-    ui.horizontal(|ui| {
-        currency_picker(ui, sh, t, s);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let found = if partial {
-                result.listings.len().to_string()
-            } else {
-                fmt2(t.sample_fmt, result.listings.len(), result.total_found)
-            };
-            ui.add(Label::new(egui::RichText::new(found).size(13.0).color(skin().text_dim)).truncate());
-        });
-    });
-    ui.add_space(2.0);
-    if listings::show(ui, sh, t, &result, listings::Table::Plain) {
+    if listings::show(ui, sh, t, &result, listings::Table::Game) {
         sh.session.load_more();
     }
-    if !partial {
+    super::widen_link(ui, sh, t);
+    if !super::is_partial(sh) {
         super::footer(ui, sh, t, &result);
     }
     Vec::new()
 }
 
 /// The currency other prices are compared in. Only a view: it changes no search.
-fn currency_picker(ui: &mut Ui, sh: &mut Shared, t: &Tr, s: &Ss) {
+fn currency_picker(ui: &mut Ui, sh: &mut Shared, t: &Tr, s: &Ss, width: f32) {
     let configured = sh.config.price_check.display_currency;
     let before = sh.overlay.currency.or(super::forced_currency(configured));
     let mut value = before;
@@ -469,7 +767,7 @@ fn currency_picker(ui: &mut Ui, sh: &mut Shared, t: &Tr, s: &Ss) {
     }
     let main = Currency::MAIN.into_iter();
     options.extend(main.map(|c| (Some(c), currency_name(t, c).to_owned())));
-    dropdown(ui, "game-currency", 150.0, &mut value, &options);
+    dropdown(ui, "game-currency", width, &mut value, &options);
     if value != before {
         sh.overlay.currency = value;
     }
@@ -484,5 +782,9 @@ mod tests {
         assert_eq!(bare_value("288-534 (augmented)"), "288-534");
         assert_eq!(bare_value("+20% (augmented)"), "+20%");
         assert_eq!(bare_value("1.20"), "1.20");
+        assert_eq!(
+            bare_value("27-36 (fire), 9-13 (cold), 5-82 (lightning)"),
+            "27-36, 9-13, 5-82"
+        );
     }
 }

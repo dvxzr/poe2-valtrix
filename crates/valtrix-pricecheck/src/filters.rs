@@ -62,6 +62,166 @@ pub struct StatFilter {
     pub user_added: bool,
 }
 
+/// One of the item's own numbers (DPS, armour, …) as a filter row; off until switched on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PropFilter {
+    /// Trade filter id (`equipment_filters`): `dps`, `ar`, …
+    pub id: String,
+    pub enabled: bool,
+    pub value: f64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+}
+
+/// The item's numbers the trade site can filter by, in the order the game prints them.
+fn prop_filters(item: &ItemData, defaults: &FilterDefaults) -> Vec<PropFilter> {
+    let mut rows: Vec<(&str, Option<f64>)> = Vec::new();
+    if let Some(w) = item.weapon_stats() {
+        // A single damage type is the total already.
+        let mixed = w.physical_dps > 0.0 && w.elemental_dps > 0.0;
+        rows.extend([
+            ("dps", Some(w.total_dps())),
+            ("pdps", mixed.then_some(w.physical_dps)),
+            ("edps", mixed.then_some(w.elemental_dps)),
+            ("crit", w.crit),
+            ("aps", w.aps),
+        ]);
+    }
+    let d = item.defence_stats();
+    rows.extend([
+        ("block", d.block),
+        ("ar", d.armour),
+        ("ev", d.evasion),
+        ("es", d.energy_shield),
+        ("spirit", d.spirit),
+    ]);
+    rows.into_iter()
+        .filter_map(|(id, v)| Some((id, v.filter(|v| *v > 0.0)?)))
+        .map(|(id, value)| PropFilter {
+            id: id.to_owned(),
+            enabled: false,
+            value,
+            min: Some(scaled_prop(value, defaults.damage_defence_pct)),
+            max: None,
+        })
+        .collect()
+}
+
+/// Several modifiers of one kind added up, the trade site's "total" stats: two lines of
+/// life, or fire and cold resistance together. Off until switched on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TotalFilter {
+    /// Trade stat id without its category (`pseudo_total_life`).
+    pub id: String,
+    /// English text with the item's own sum.
+    pub text: String,
+    pub enabled: bool,
+    pub value: f64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    /// The modifiers it adds up (indices into [`SearchFilters::stats`]).
+    pub parts: Vec<usize>,
+    /// Those of them that were searched by when the total took over.
+    pub replaced: Vec<usize>,
+}
+
+/// How often the modifier `template` counts into each total: fire, cold, lightning,
+/// chaos, life, mana, energy shield, strength, dexterity, intelligence.
+fn total_shares(template: &str) -> Option<[bool; 10]> {
+    let mut on = [false; 10];
+    if let Some(what) = template.strip_prefix("+#% to ") {
+        let what = what.strip_suffix(" Resistances").or(what.strip_suffix(" Resistance"))?;
+        match what {
+            "all Elemental" => on[..3].fill(true),
+            "all" => on[..4].fill(true),
+            _ => {
+                for part in what.split(" and ") {
+                    on[["Fire", "Cold", "Lightning", "Chaos"].iter().position(|e| *e == part)?] = true;
+                }
+            }
+        }
+        return Some(on);
+    }
+    match template.strip_prefix("+# to ")? {
+        "maximum Life" => on[4] = true,
+        "maximum Mana" => on[5] = true,
+        "maximum Energy Shield" => on[6] = true,
+        "all Attributes" => on[7..].fill(true),
+        what => {
+            for part in what.split(" and ") {
+                on[7 + ["Strength", "Dexterity", "Intelligence"]
+                    .iter()
+                    .position(|a| *a == part)?] = true;
+            }
+        }
+    }
+    Some(on)
+}
+
+/// The totals worth a row: those that add up at least two modifiers. Runes are left out
+/// (they can be swapped), and so is the life that strength gives: a total that is too
+/// high would hide matching listings, one that is too low only shows more of them.
+fn total_filters(stats: &[StatFilter], defaults: &FilterDefaults) -> Vec<TotalFilter> {
+    const TOTALS: [(&str, &str, std::ops::Range<usize>); 11] = [
+        ("pseudo_total_life", "+# total maximum Life", 4..5),
+        ("pseudo_total_mana", "+# total maximum Mana", 5..6),
+        ("pseudo_total_energy_shield", "+# total maximum Energy Shield", 6..7),
+        ("pseudo_total_fire_resistance", "+#% total to Fire Resistance", 0..1),
+        ("pseudo_total_cold_resistance", "+#% total to Cold Resistance", 1..2),
+        (
+            "pseudo_total_lightning_resistance",
+            "+#% total to Lightning Resistance",
+            2..3,
+        ),
+        (
+            "pseudo_total_elemental_resistance",
+            "+#% total Elemental Resistance",
+            0..3,
+        ),
+        ("pseudo_total_chaos_resistance", "+#% total to Chaos Resistance", 3..4),
+        ("pseudo_total_strength", "+# total to Strength", 7..8),
+        ("pseudo_total_dexterity", "+# total to Dexterity", 8..9),
+        ("pseudo_total_intelligence", "+# total to Intelligence", 9..10),
+    ];
+    let shares: Vec<(usize, f64, [bool; 10])> = stats
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| !matches!(s.kind, ModKind::Rune | ModKind::Enchant))
+        .filter_map(|(i, s)| Some((i, s.item_value?, total_shares(&s.template)?)))
+        .collect();
+    let total = |(id, text, range): &(&str, &str, std::ops::Range<usize>)| {
+        let mut value = 0.0;
+        let mut parts = Vec::new();
+        for (i, v, on) in &shares {
+            let times = on[range.clone()].iter().filter(|x| **x).count();
+            if times > 0 {
+                value += v * times as f64;
+                parts.push(*i);
+            }
+        }
+        (parts.len() > 1 && value > 0.0).then(|| TotalFilter {
+            id: (*id).to_owned(),
+            text: text.replacen('#', &format!("{value:.0}"), 1),
+            enabled: false,
+            value,
+            min: Some(scaled_min(value, defaults.core_stat_pct)),
+            max: None,
+            parts,
+            replaced: Vec::new(),
+        })
+    };
+    TOTALS.iter().filter_map(total).collect()
+}
+
+/// Minimum of a property filter. Attack speed and crit are small numbers: two decimals.
+fn scaled_prop(value: f64, factor: f64) -> f64 {
+    if value < 20.0 {
+        (value * factor * 100.0).floor() / 100.0
+    } else {
+        (value * factor).floor()
+    }
+}
+
 /// Which rarities a search covers (the trade site's "Item Rarity" filter).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum RarityFilter {
@@ -123,6 +283,12 @@ pub struct SearchFilters {
     /// `None`: the item has none or several, so there is nothing to limit.
     #[serde(default)]
     pub single_mod: Option<bool>,
+    /// The item's own numbers (DPS, armour, …).
+    #[serde(default)]
+    pub props: Vec<PropFilter>,
+    /// Modifiers of one kind added up (total life, total resistance, …).
+    #[serde(default)]
+    pub totals: Vec<TotalFilter>,
 }
 
 impl SearchFilters {
@@ -176,6 +342,7 @@ impl SearchFilters {
                 });
             }
         }
+        let totals = total_filters(&stats, defaults);
         Self {
             base_type: item.base_type.clone(),
             item_class: item.item_class.clone(),
@@ -196,6 +363,8 @@ impl SearchFilters {
             stats,
             unique_name: item.name.clone().filter(|_| item.rarity == Some(Rarity::Unique)),
             single_mod: has_single_mod(item).then_some(true),
+            props: prop_filters(item, defaults),
+            totals,
         }
     }
 
@@ -206,6 +375,60 @@ impl SearchFilters {
 
     pub fn enabled_stats(&self) -> impl Iterator<Item = &StatFilter> {
         self.stats.iter().filter(|s| s.enabled)
+    }
+
+    /// The enabled property filters as the trade site's `equipment_filters`.
+    pub fn enabled_props(&self) -> impl Iterator<Item = &PropFilter> {
+        self.props
+            .iter()
+            .filter(|p| p.enabled && (p.min.is_some() || p.max.is_some()))
+    }
+
+    /// The enabled totals.
+    pub fn enabled_totals(&self) -> impl Iterator<Item = &TotalFilter> {
+        self.totals
+            .iter()
+            .filter(|t| t.enabled && (t.min.is_some() || t.max.is_some()))
+    }
+
+    /// Switches a total. While it is on, the modifiers it adds up are not searched by
+    /// one by one: that would be stricter than the sum.
+    pub fn switch_total(&mut self, index: usize, on: bool) {
+        let Some(t) = self.totals.get_mut(index).filter(|t| t.enabled != on) else {
+            return;
+        };
+        t.enabled = on;
+        if on {
+            t.replaced = t.parts.iter().copied().filter(|i| self.stats[*i].enabled).collect();
+            for i in &t.replaced {
+                self.stats[*i].enabled = false;
+            }
+            return;
+        }
+        let back = std::mem::take(&mut t.replaced);
+        // Another total may still stand for the same modifier.
+        for i in back {
+            match self.totals.iter_mut().find(|t| t.enabled && t.parts.contains(&i)) {
+                Some(other) => other.replaced.push(i),
+                None => self.stats[i].enabled = true,
+            }
+        }
+    }
+
+    /// Takes the minimums of `original` lowered to `factor`, and its maximums.
+    pub fn scale_bounds(&mut self, original: &Self, factor: f64) {
+        for (s, o) in self.stats.iter_mut().zip(&original.stats) {
+            s.min = o.min.map(|m| if factor < 1.0 { scaled_min(m, factor) } else { m });
+            s.max = o.max;
+        }
+        for (t, o) in self.totals.iter_mut().zip(&original.totals) {
+            t.min = o.min.map(|m| if factor < 1.0 { scaled_min(m, factor) } else { m });
+            t.max = o.max;
+        }
+        for (p, o) in self.props.iter_mut().zip(&original.props) {
+            p.min = o.min.map(|m| if factor < 1.0 { scaled_prop(m, factor) } else { m });
+            p.max = o.max;
+        }
     }
 
     /// Applies a global roll-range multiplier to every stat minimum (EE2/ePOE style slider).
@@ -412,6 +635,77 @@ mod tests {
         f.stats[0].min = Some(1.0);
         f.stats[0].enabled = false;
         assert_eq!(it, before);
+    }
+
+    #[test]
+    fn the_items_numbers_are_filters_that_start_off() {
+        let it = item("RareItem");
+        let mut f = SearchFilters::from_item(&it, &FilterDefaults::default());
+        let ids: Vec<&str> = f.props.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["dps", "pdps", "edps", "crit", "aps"]);
+        assert_eq!(f.enabled_props().count(), 0);
+        f.props[0].enabled = true;
+        assert_eq!(f.enabled_props().count(), 1);
+    }
+
+    /// Two lines of life, a resistance in the base, a double one and a rune.
+    const RING: &str = "Item Class: Rings
+Rarity: Rare
+Rune Loop
+Ruby Ring
+--------
+Item Level: 79
+--------
++25% to Fire Resistance (implicit)
+--------
++60 to maximum Life
++47 to maximum Life
++12% to Cold and Lightning Resistances
++10% to Chaos Resistance
++9 to Strength
+";
+
+    #[test]
+    fn totals_add_up_lines_of_one_kind() {
+        let item = parse_item(RING).unwrap().item;
+        let mut f = SearchFilters::from_item(&item, &FilterDefaults::default());
+        let seen: Vec<&str> = f.totals.iter().map(|t| t.text.as_str()).collect();
+        // One source (chaos, strength, each single element) needs no total.
+        assert_eq!(seen, ["+107 total maximum Life", "+49% total Elemental Resistance"]);
+        let life: Vec<usize> = f.totals[0].parts.clone();
+        assert!(life.iter().all(|i| f.stats[*i].enabled));
+        let before = f.clone();
+        f.switch_total(0, true);
+        assert!(life.iter().all(|i| !f.stats[*i].enabled));
+        assert_eq!(f.enabled_totals().count(), 1);
+        f.switch_total(0, false);
+        assert_eq!(f, before);
+    }
+
+    #[test]
+    fn runes_do_not_count_into_totals() {
+        let item = parse_item(
+            &RING
+                .replace("+47 to maximum Life\n", "")
+                .replace("--------\n+25%", "--------\n+47 to maximum Life (rune)\n--------\n+25%"),
+        )
+        .unwrap()
+        .item;
+        let f = SearchFilters::from_item(&item, &FilterDefaults::default());
+        assert!(f.stats.iter().any(|s| s.kind == ModKind::Rune));
+        assert!(f.totals.iter().all(|t| t.id != "pseudo_total_life"), "{:?}", f.totals);
+    }
+
+    #[test]
+    fn broad_search_starts_from_the_original_bounds() {
+        let original = SearchFilters::from_item(&item("RareItem"), &FilterDefaults::default());
+        let mut f = original.clone();
+        f.scale_bounds(&original, 0.8);
+        f.scale_bounds(&original, 0.9);
+        let i = f.stats.iter().position(|s| s.min.is_some_and(|m| m >= 20.0)).unwrap();
+        assert_eq!(f.stats[i].min, original.stats[i].min.map(|m| (m * 0.9).floor()));
+        f.scale_bounds(&original, 1.0);
+        assert_eq!(f, original);
     }
 
     #[test]

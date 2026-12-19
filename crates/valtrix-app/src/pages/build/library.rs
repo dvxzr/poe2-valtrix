@@ -272,7 +272,7 @@ impl BuildPage {
                 ui.scope_id().with(("lib-edit", self.edit.as_ref().map_or(0, |e| e.id))),
                 0.2,
             );
-            fade_in(ui, t_edit, |ui| self.edit_panel(ui, s, st));
+            fade_in(ui, t_edit, |ui| self.edit_panel(ui, t, s, st));
             ui.add_space(6.0);
         }
         self.undo_bar(ui, s);
@@ -641,7 +641,7 @@ impl BuildPage {
             ui.add_space(8.0);
             let mut submit = false;
             ui.horizontal(|ui| {
-                let field_w = (ui.available_width() - 90.0).max(200.0);
+                let field_w = ui.available_width().max(200.0);
                 let r = ui.add(
                     egui::TextEdit::singleline(&mut self.add.code)
                         .hint_text(s.add_code_hint)
@@ -652,10 +652,7 @@ impl BuildPage {
                     self.read_code();
                 }
                 submit |= r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if let Some(text) = paste_button(ui, t.btn_paste) {
-                    self.add.code = text;
-                    self.read_code();
-                }
+                paste_menu(&r, t.btn_paste);
             });
             ui.add_space(6.0);
             self.preview_line(ui, t, s);
@@ -785,7 +782,7 @@ impl BuildPage {
     // Edit
     // -----------------------------------------------------------------------
 
-    fn edit_panel(&mut self, ui: &mut Ui, s: &Bt, st: &BuildState) {
+    fn edit_panel(&mut self, ui: &mut Ui, t: &Tr, s: &Bt, st: &BuildState) {
         let Some(id) = self.edit.as_ref().map(|e| e.id) else {
             return;
         };
@@ -842,6 +839,7 @@ impl BuildPage {
                     .desired_width(ui.available_width())
                     .margin(vec2(10.0, 6.0)),
             );
+            paste_menu(&r, t.btn_paste);
             if std::mem::take(&mut form.focus_link) {
                 r.request_focus();
                 r.scroll_to_me(Some(Align::Center));

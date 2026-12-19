@@ -49,6 +49,12 @@ pub struct SearchQuery {
     /// Only items with one modifier (prefix or suffix).
     #[serde(default)]
     pub single_mod: bool,
+    /// Bounds of the item's numbers (DPS, armour, …); local sources ignore them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub props: Vec<crate::filters::PropFilter>,
+    /// Totals of several modifiers; local sources ignore them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub totals: Vec<crate::filters::TotalFilter>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -245,6 +251,8 @@ mod tests {
             name: None,
             item_stats: Vec::new(),
             single_mod: false,
+            props: Vec::new(),
+            totals: Vec::new(),
         };
         // b passes, c is too low, d is missing: 1 of 3.
         assert!(!q.stats_match(&listing));
