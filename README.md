@@ -146,6 +146,8 @@ database.
   repeat until one appears.
 - **For your build**: what the item at the current step changes on your saved build.
 
+<img src="docs/screenshots/crafting-assistant.png" alt="Crafting assistant: the item, what to do next and what can roll" width="860">
+
 **Assistant.** Paste an item from the game and pick the modifiers you want:
 
 - every modifier's tier and roll, and where the item level caps the tier;

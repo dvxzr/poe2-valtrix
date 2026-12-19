@@ -82,6 +82,8 @@ $pages = @(
     @{ name = "build"; readme = "build"; vars = @{ VALTRIX_DEV_PAGE = "build" } },
     @{ name = "compare"; readme = "build-compare"; site = $false; vars = @{ VALTRIX_DEV_PAGE = "build"; VALTRIX_DEV_BUILD = "compare" } },
     @{ name = "craft"; readme = "crafting"; vars = @{ VALTRIX_DEV_PAGE = "craft" } },
+    # The assistant with a pasted item and two goals, down to the "usable now" row.
+    @{ name = "assist"; readme = "crafting-assistant"; site = $false; height = 990; vars = @{ VALTRIX_DEV_PAGE = "craft"; VALTRIX_DEV_TAB = "assist"; VALTRIX_DEV_TALL = "1" } },
     @{ name = "mechanics"; readme = "mechanics"; vars = @{ VALTRIX_DEV_PAGE = "mechanics" } },
     @{ name = "nord"; readme = "theme-nord"; site = $false; vars = @{ VALTRIX_DEV_PAGE = "dashboard"; VALTRIX_DEV_THEME = "nord" } }
 )
