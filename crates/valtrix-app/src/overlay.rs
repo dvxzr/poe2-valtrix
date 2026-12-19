@@ -83,7 +83,7 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
     let caps = matches!(style, OverlayStyle::Minimal | OverlayStyle::Game) && sh.craft_peek.is_none();
     let _flat = FlatScope::new(compact);
     let _game = GameScope::new(game);
-    let _caps = CapsScope::new(caps);
+    let _square = SquareScope::new(caps);
     if caps {
         *ui.visuals_mut() = visuals();
         for font in ui.style_mut().text_styles.values_mut() {

@@ -590,11 +590,16 @@ fn parse_listing(r: &Value, map: &StatMap, now_unix: i64) -> Option<Listing> {
                     if stats.iter().any(|s| s.template == template) {
                         continue;
                     }
+                    let ends = match parsed.values.as_slice() {
+                        [a, b] if template.contains("# to #") => Some((a.value, b.value)),
+                        _ => None,
+                    };
                     stats.push(ListingStat {
                         template,
                         value,
                         tier,
                         range,
+                        ends,
                     });
                 }
             }

@@ -406,10 +406,9 @@ Valtrix is written by **Artem Stasiuk**. It builds on the work of the community:
   that read the Expedition rewards panel, and test pictures (MIT, see
   `crates/valtrix-expedition/data/LICENSE-RuneHelper`).
 - [PoE2DB](https://poe2db.tw): names of the Expedition islands and rumours in six languages.
-- Fonts: [Onest](https://github.com/googlefonts/onest), and
-  [Alegreya Sans SC](https://github.com/huertatipografica/Alegreya-Sans) in the Minimal and
-  Game overlay looks (both SIL OFL 1.1, see `crates/valtrix-app/assets/fonts/`; bundled as
-  subsets with lining figures).
+- Fonts: [Alegreya Sans SC](https://github.com/huertatipografica/Alegreya-Sans) for Latin and
+  [Philosopher](https://github.com/alexeiva/philosopher) for Cyrillic (both SIL OFL 1.1, see
+  `crates/valtrix-app/assets/fonts/`; bundled as subsets with lining figures).
 - Item, gem and currency art is © Grinding Gear Games, bundled in downscaled form for
   display only (see the `SOURCE.txt` files in `crates/valtrix-app/assets/`). It will be
   removed on request.

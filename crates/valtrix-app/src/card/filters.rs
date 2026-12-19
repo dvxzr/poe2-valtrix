@@ -1,7 +1,7 @@
 //! Filter editor: toggle mods, edit min/max, item-level filters. Edits only
 //! `SearchFilters`; the original `ItemData` is never touched.
 
-use egui::{DragValue, Label, RichText, Ui, vec2};
+use egui::{DragValue, RichText, Ui, vec2};
 use valtrix_poe_data::trade_data::Lang;
 use valtrix_poe_data::{Affix, ItemData, ModKind};
 use valtrix_pricecheck::filters::{RarityFilter, SearchFilters, StatFilter};
@@ -307,10 +307,21 @@ fn stat_row(ui: &mut Ui, t: &Tr, s: &mut StatFilter, i: usize, advanced: bool, l
     } else {
         mod_color.gamma_multiply(0.45)
     };
+    // Fixed-width text column so the inputs line up in one column: the checkbox and the
+    // tier tag before it, the roll meter and two inputs after it.
+    let gap = 5.0;
+    let check_w = ui.spacing().interact_size.y;
+    let text_w = (ui.available_width() - check_w - 26.0 - 26.0 - 2.0 * 52.0 - 5.0 * gap).max(80.0);
+    let shown = mod_text(&s.template, &s.text, lang);
+    let text = ui.fonts_mut(|f| f.layout_job(mod_job(&shown, text_color, 13.0, text_w)));
+    // The height is set before anything is placed: a row that grows while it is filled
+    // centres each item differently.
+    let height = text.size().y.max(BOUND_H);
+    let size = vec2(ui.available_width(), height);
     ui.push_id(i, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            ui.checkbox(&mut s.enabled, "");
+        ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.add_sized(vec2(check_w, height), egui::Checkbox::without_text(&mut s.enabled));
             let tag = tier_tag(s);
             let tag_color = match s.tier {
                 Some(1) => accent_hi(),
@@ -334,19 +345,12 @@ fn stat_row(ui: &mut Ui, t: &Tr, s: &mut StatFilter, i: usize, advanced: bool, l
                     tag_color,
                 );
             }
-            // Fixed-width text column so the inputs line up in one column.
-            let inputs_w = 2.0 * 52.0 + 26.0 + 3.0 * 5.0;
-            let text_w = (ui.available_width() - inputs_w).max(80.0);
-            ui.allocate_ui(vec2(text_w, 18.0), |ui| {
-                ui.set_min_width(text_w);
-                let shown = mod_text(&s.template, &s.text, lang);
-                let job = mod_job(&shown, text_color, 13.0, text_w);
-                let resp = ui.add(Label::new(job).wrap());
-                let tip = stat_tip(t, s, &shown);
-                if !tip.is_empty() {
-                    resp.on_hover_text(tip);
-                }
-            });
+            let (rect, resp) = ui.allocate_exact_size(vec2(text_w, text.size().y), egui::Sense::hover());
+            ui.painter().galley(rect.min, text, text_color);
+            let tip = stat_tip(t, s, &shown);
+            if !tip.is_empty() {
+                resp.on_hover_text(tip);
+            }
             // Roll position inside the tier range (advanced format only).
             match (advanced, s.item_value, s.item_range) {
                 (true, Some(v), Some((lo, hi))) if hi > lo => {
@@ -381,10 +385,13 @@ pub(super) fn tier_tag(s: &StatFilter) -> String {
     }
 }
 
+/// Height of a bound's field.
+const BOUND_H: f32 = 30.0;
+
 /// Optional numeric bound: a drag value when set, a "—" button when empty.
 /// Right-click clears it. Returns true when changed.
 fn opt_value(ui: &mut Ui, v: &mut Option<f64>, fallback: Option<f64>, hint: &str, width: f32) -> bool {
-    let size = vec2(width, 20.0);
+    let size = vec2(width, BOUND_H);
     match v {
         Some(x) => {
             let speed = (x.abs() * 0.01).max(0.1);

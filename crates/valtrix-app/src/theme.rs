@@ -1,5 +1,5 @@
 //! Visual language: graphite near-black surfaces, one neon accent gradient used
-//! sparingly, soft glows instead of hard borders, Onest typography.
+//! sparingly, soft glows instead of hard borders, small capitals like the game's own.
 //!
 //! The accent gradient and glow strength are user-editable at runtime
 //! ([`set_palette`]); read them through [`accent`], [`accent2`], ….
@@ -257,33 +257,33 @@ thread_local! {
 }
 
 thread_local! {
-    /// Small-capitals type and squarer controls (minimal and game-like overlays).
-    static CAPS_LOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Squarer controls (minimal and game-like overlays).
+    static SQUARE_LOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// True while an overlay set in small capitals is being drawn (see [`CapsScope`]).
-pub fn caps_look() -> bool {
-    CAPS_LOOK.with(|c| c.get())
+/// True while an overlay with squarer controls is being drawn (see [`SquareScope`]).
+pub fn square_look() -> bool {
+    SQUARE_LOOK.with(|c| c.get())
 }
 
-/// Small capitals for the current pass; goes back on drop.
-pub struct CapsScope(bool);
+/// Squarer controls for the current pass; goes back on drop.
+pub struct SquareScope(bool);
 
-impl CapsScope {
+impl SquareScope {
     pub fn new(on: bool) -> Self {
-        Self(CAPS_LOOK.with(|c| c.replace(on)))
+        Self(SQUARE_LOOK.with(|c| c.replace(on)))
     }
 }
 
-impl Drop for CapsScope {
+impl Drop for SquareScope {
     fn drop(&mut self) {
-        CAPS_LOOK.with(|c| c.set(self.0));
+        SQUARE_LOOK.with(|c| c.set(self.0));
     }
 }
 
 /// Corner radius of buttons and fields in the look being drawn.
 pub fn control_radius() -> u8 {
-    if caps_look() { 2 } else { R_MD }
+    if square_look() { 2 } else { R_MD }
 }
 
 /// True while the game-like overlay is being drawn (see [`GameScope`]).
@@ -348,18 +348,13 @@ pub const R_SM: u8 = 6;
 pub const R_MD: u8 = 9;
 pub const R_LG: u8 = 14;
 
-/// Semibold text (egui has no weight axis; bold text uses this family). Follows the
-/// look being drawn: small capitals in a [`CapsScope`].
+/// Semibold text (egui has no weight axis; bold text uses this family).
 pub fn semibold(size: f32) -> FontId {
-    let family = if caps_look() { "caps-bold" } else { "semibold" };
-    FontId::new(size, FontFamily::Name(family.into()))
+    FontId::new(size, FontFamily::Name("semibold".into()))
 }
 
-/// Regular text for painted labels: follows the overlay's look, as [`semibold`] does.
+/// Regular text for painted labels.
 pub fn regular(size: f32) -> FontId {
-    if caps_look() {
-        return FontId::new(size, FontFamily::Name("caps".into()));
-    }
     FontId::proportional(size)
 }
 
@@ -698,50 +693,46 @@ fn gradient_image() -> ColorImage {
 // Style
 // ---------------------------------------------------------------------------
 
-/// Onest for the app, Alegreya Sans SC (close to the game's own small capitals) for
-/// the minimal and game-like overlays. Both cover every interface language; their digits
-/// are the lining ones of equal width.
+/// Small capitals close to the game's own (Alegreya Sans SC) for Latin letters and digits,
+/// Philosopher for Cyrillic, as Exiled Exchange 2 pairs them. Digits are lining and of
+/// equal width.
 fn fonts() -> FontDefinitions {
     let mut f = FontDefinitions::default();
     // Keep egui's defaults as fallbacks (symbols such as ✕).
     let fallback = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let faces: [(&str, FontFamily, &'static [u8], f32); 4] = [
-        (
-            "onest",
-            FontFamily::Proportional,
-            include_bytes!("../assets/fonts/onest-400.ttf"),
-            1.0,
-        ),
-        (
-            "onest-sb",
-            FontFamily::Name("semibold".into()),
-            include_bytes!("../assets/fonts/onest-600.ttf"),
-            1.0,
-        ),
+    let faces: [(&str, &'static [u8], f32); 4] = [
         // Its letters are small for the point size.
         (
-            "caps",
-            FontFamily::Name("caps".into()),
+            "latin",
             include_bytes!("../assets/fonts/alegreya-sans-sc-500.ttf"),
             1.16,
         ),
         (
-            "caps-bold",
-            FontFamily::Name("caps-bold".into()),
+            "latin-bold",
             include_bytes!("../assets/fonts/alegreya-sans-sc-700.ttf"),
             1.16,
         ),
+        ("cyrillic", include_bytes!("../assets/fonts/philosopher-400.ttf"), 1.12),
+        (
+            "cyrillic-bold",
+            include_bytes!("../assets/fonts/philosopher-700.ttf"),
+            1.12,
+        ),
     ];
-    for (name, family, bytes, scale) in faces {
+    for (name, bytes, scale) in faces {
         let tweak = egui::FontTweak {
             scale,
-            // Without grid fitting the curves of Onest stay smooth.
-            hinting: name.starts_with("onest").then_some(false),
             ..Default::default()
         };
         f.font_data
             .insert(name.to_owned(), FontData::from_static(bytes).tweak(tweak).into());
-        let chain = std::iter::once(name.to_owned()).chain(fallback.iter().cloned());
+    }
+    let semibold = FontFamily::Name("semibold".into());
+    for (family, own) in [
+        (FontFamily::Proportional, ["latin", "cyrillic"]),
+        (semibold, ["latin-bold", "cyrillic-bold"]),
+    ] {
+        let chain = own.iter().map(|n| (*n).to_owned()).chain(fallback.iter().cloned());
         f.families.insert(family, chain.collect());
     }
     f

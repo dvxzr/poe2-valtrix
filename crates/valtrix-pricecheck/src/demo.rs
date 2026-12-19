@@ -120,11 +120,15 @@ impl DemoMarket {
                 let q = ((value - lo) / span).clamp(0.0, 1.2);
                 // Multiplicative (synergy-like) value model, deliberately not additive.
                 value_ex *= 1.0 + f64::from(*w) * (0.4 + 1.4 * q);
+                let ends = template
+                    .contains("# to #")
+                    .then(|| ((value * 0.7).round(), (value * 1.3).round()));
                 listing_stats.push(ListingStat {
                     template: template.clone(),
-                    value: (value * 10.0).round() / 10.0,
+                    value: ends.map_or((value * 10.0).round() / 10.0, |(a, b)| (a + b) / 2.0),
                     tier: None,
                     range: None,
+                    ends,
                 });
             }
             for _ in 0..(rng.next_u64() % 3) {
@@ -139,6 +143,7 @@ impl DemoMarket {
                     value,
                     tier: None,
                     range: None,
+                    ends: None,
                 });
             }
             if !same_base {

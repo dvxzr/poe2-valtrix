@@ -5,12 +5,13 @@
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align2, CornerRadius, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use valtrix_pricecheck::currency::Currency;
+use valtrix_pricecheck::market::ListingStat;
 use valtrix_pricecheck::session::Phase;
 use valtrix_pricecheck::valuation::{Exclusion, ScoredListing, ValuationResult};
 
 use super::format::{age, mod_text, value};
 use super::{chosen_currency, price_currency};
-use crate::i18n::{Tr, currency_name, data_lang, fmt1};
+use crate::i18n::{Tr, data_lang, fmt1};
 use crate::shared::Shared;
 use crate::theme::*;
 use crate::widgets::*;
@@ -459,73 +460,115 @@ fn game_table(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, rows: &[&Sc
     });
 }
 
+/// What the listing is and how its modifiers differ from the checked item's.
 fn tooltip(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, s: &ScoredListing) {
     let lang = data_lang(sh.config.general.language);
-    ui.set_max_width(340.0);
-    ui.label(sb(crate::game_text::name(&s.listing.base_type), 13.0));
-    ui.label(
-        RichText::new(format!("{} {}", t.col_seller, s.listing.seller))
-            .size(12.0)
-            .color(skin().text_dim),
+    let l = &s.listing;
+    let estimates = !game_look();
+    ui.set_width(330.0);
+    ui.spacing_mut().item_spacing.y = 4.0;
+    tip_row(
+        ui,
+        sb(crate::game_text::name(&l.base_type), 14.0).color(skin().text),
+        |ui| {
+            let (icon, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+            currency_icon(ui.painter(), icon, l.price.currency);
+            ui.label(sb(value(l.price.amount), 15.0).color(skin().text));
+        },
     );
-    let listed = s.listing.price;
-    let mut price = format!("{} {}", value(listed.amount), currency_name(t, listed.currency));
-    let unit = price_currency(sh, r);
-    if listed.currency != unit {
-        let v = r.rates.from_exalted(s.price_ex, unit);
-        let v = if v >= 100.0 { v.round() } else { v };
-        price.push_str(&format!(" ≈ {} {}", value(v), unit.short()));
-    }
-    ui.label(RichText::new(price).size(12.0).color(currency_color(listed.currency)));
-    if let Some(ex) = s.excluded {
-        let why = match ex {
-            Exclusion::LowSimilarity => t.excl_low_similarity,
-            Exclusion::SellerCap => t.excl_seller_cap,
-            Exclusion::Outlier => t.excl_outlier,
-        };
-        ui.label(RichText::new(why).size(12.0).color(WARN));
-    }
-    if (s.similarity.roll_factor - 1.0).abs() >= 0.03 {
-        let (a, cur) = price_parts(&r.rates, s.adjusted_ex, Some(price_currency(sh, r)));
-        ui.label(
-            RichText::new(fmt1(t.listing_adjusted_fmt, format!("{a} {}", currency_name(t, cur))))
-                .size(12.0)
-                .color(skin().text_dim),
-        );
+    let level = l
+        .item_level
+        .map(|v| format!("{} {v} · ", t.col_ilvl))
+        .unwrap_or_default();
+    let about = format!("{level}{} · {}", l.seller, age(t, l.indexed_hours_ago));
+    tip_row(ui, RichText::new(about).size(12.0).color(skin().text_dim), |ui| {
+        let unit = price_currency(sh, r);
+        if l.price.currency != unit {
+            let v = r.rates.from_exalted(s.price_ex, unit);
+            let v = if v >= 100.0 { v.round() } else { v };
+            let worth = format!("≈ {} {}", value(v), unit.short());
+            ui.label(RichText::new(worth).size(12.0).color(skin().text_faint));
+        }
+    });
+    if estimates {
+        let mut like = format!("{} {:.0}%", t.col_match, s.similarity.score * 100.0);
+        if let Some(ex) = s.excluded {
+            like.push_str(" · ");
+            like.push_str(match ex {
+                Exclusion::LowSimilarity => t.excl_low_similarity,
+                Exclusion::SellerCap => t.excl_seller_cap,
+                Exclusion::Outlier => t.excl_outlier,
+            });
+        }
+        ui.label(RichText::new(like).size(12.0).color(score_color(s.similarity.score)));
     }
     ui.separator();
-    caption(ui, t.listing_stats_header);
-    let filters = sh.session.filters.as_ref();
-    for st in &s.listing.stats {
-        let ours = filters
-            .and_then(|f| f.stats.iter().find(|x| x.template == st.template))
-            .and_then(|x| x.item_value);
-        let color = match ours {
-            Some(v) if st.value >= v => OK,
-            Some(_) => ORANGE,
-            None => skin().text_faint,
+    tip_row(
+        ui,
+        RichText::new(t.listing_stats_header)
+            .size(12.0)
+            .color(skin().text_faint),
+        |ui| {
+            ui.label(RichText::new(t.tip_diff).size(12.0).color(skin().text_faint));
+        },
+    );
+    let ours: &[_] = sh.session.filters.as_ref().map_or(&[], |f| &f.stats);
+    let line = |st: &ListingStat| {
+        let en = match st.ends {
+            Some((a, b)) => st.template.replacen('#', &value(a), 1).replacen('#', &value(b), 1),
+            None => st.template.replacen('#', &value(st.value), 1),
         };
-        // Listings carry one number per stat; for "# to #" ranges it is the average.
-        let en = if st.template.contains("# to #") {
-            st.template.replacen("# to #", &format!("~{}", value(st.value)), 1)
-        } else {
-            st.template.replacen('#', &value(st.value), 1)
+        mod_text(&st.template, &en, lang)
+    };
+    // The item's own order: what both have with the difference, what only yours has …
+    for f in ours {
+        let Some(own) = f.item_value else {
+            continue;
         };
-        ui.label(RichText::new(mod_text(&st.template, &en, lang)).size(12.0).color(color));
+        let (text, color, diff, mark) = match l.stat(&f.template) {
+            Some(st) => {
+                let d = ((st.value - own) * 10.0).round() / 10.0;
+                let (diff, mark) = if d > 0.0 {
+                    (format!("+{}", value(d)), OK)
+                } else if d < 0.0 {
+                    (format!("−{}", value(-d)), ORANGE)
+                } else {
+                    ("=".to_owned(), skin().text_faint)
+                };
+                (line(st), skin().text, diff, mark)
+            }
+            None => (
+                mod_text(&f.template, &f.text, lang),
+                skin().text_faint,
+                t.tip_absent.to_owned(),
+                DANGER,
+            ),
+        };
+        tip_row(ui, RichText::new(text).size(12.5).color(color), |ui| {
+            ui.label(RichText::new(diff).size(12.5).color(mark));
+        });
     }
-    if let Some(f) = filters {
-        for missing in f
-            .stats
-            .iter()
-            .filter(|x| x.item_value.is_some() && s.listing.stat(&x.template).is_none())
-        {
-            ui.label(
-                RichText::new(format!("× {}", mod_text(&missing.template, &missing.text, lang)))
-                    .size(12.0)
-                    .color(DANGER.gamma_multiply(0.8)),
-            );
+    // … and what only the listing has.
+    for st in &l.stats {
+        if ours.iter().any(|f| f.item_value.is_some() && f.template == st.template) {
+            continue;
         }
+        tip_row(ui, RichText::new(line(st)).size(12.5).color(skin().text_dim), |ui| {
+            ui.label(RichText::new(t.tip_extra).size(12.5).color(skin().text_faint));
+        });
     }
-    ui.add_space(4.0);
-    ui.label(RichText::new(t.listing_open_hint).size(11.0).color(skin().text_faint));
+    ui.separator();
+    ui.label(RichText::new(t.listing_open_hint).size(11.5).color(skin().text_faint));
+}
+
+/// Wrapping text on the left, a short value at the right edge on its first line.
+fn tip_row(ui: &mut Ui, left: RichText, right: impl FnOnce(&mut Ui)) {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        right(ui);
+        ui.add_space(6.0);
+        ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.add(egui::Label::new(left).wrap());
+        });
+    });
 }

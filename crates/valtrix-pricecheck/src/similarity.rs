@@ -281,6 +281,7 @@ mod tests {
                     value: *v,
                     tier: None,
                     range: None,
+                    ends: None,
                 })
                 .collect(),
         }
@@ -319,6 +320,7 @@ Item Level: 82
                 value: *v,
                 tier: Some(*tier),
                 range: Some(*r),
+                ends: None,
             })
             .collect();
         l
@@ -394,6 +396,7 @@ Item Level: 82
             value,
             tier,
             range,
+            ends: None,
         };
         // Same tier range → same tier, whatever the roll.
         assert_eq!(tier_gap(life, &ls(110.0, Some(2), Some((110.0, 124.0)))), 0.0);

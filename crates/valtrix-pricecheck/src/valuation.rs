@@ -1116,6 +1116,7 @@ mod tests {
                 value: s.item_value.unwrap(),
                 tier: None,
                 range: None,
+                ends: None,
             })
             .collect();
         let mk = |id: usize, seller: &str, ex: f64| Listing {
@@ -1166,6 +1167,7 @@ mod tests {
                 value: s.item_value.unwrap() * k,
                 tier: None,
                 range: None,
+                ends: None,
             })
             .collect()
     }
@@ -1317,6 +1319,7 @@ Item Level: 82
             value,
             tier: Some(tier),
             range: Some(range),
+            ends: None,
         };
         let mut l = listing_of(
             id,

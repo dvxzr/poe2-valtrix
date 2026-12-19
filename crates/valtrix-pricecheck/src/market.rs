@@ -67,6 +67,9 @@ pub struct ListingStat {
     /// as `value`. Lets similarity compare tiers without relying on tier numbers.
     #[serde(default)]
     pub range: Option<(f64, f64)>,
+    /// Both numbers of a "# to #" line, whose `value` is their average.
+    #[serde(default)]
+    pub ends: Option<(f64, f64)>,
 }
 
 /// An active listing (an asking price, never a confirmed sale).
@@ -231,6 +234,7 @@ mod tests {
                     value: *v,
                     tier: None,
                     range: None,
+                    ends: None,
                 })
                 .collect(),
         };

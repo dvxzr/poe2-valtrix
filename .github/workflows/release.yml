@@ -67,7 +67,7 @@ jobs:
           Copy-Item target/x86_64-pc-windows-msvc/release/valtrix.exe "$stage/valtrix.exe"
           Copy-Item README.md, CHANGELOG.md, LICENSE $stage
           # Third-party attribution for what is bundled in the exe.
-          Copy-Item crates/valtrix-app/assets/fonts/Onest-OFL.txt "$stage/licenses/Onest-OFL.txt"
+          Copy-Item crates/valtrix-app/assets/fonts/Philosopher-OFL.txt "$stage/licenses/Philosopher-OFL.txt"
           Copy-Item crates/valtrix-app/assets/fonts/AlegreyaSansSC-OFL.txt "$stage/licenses/AlegreyaSansSC-OFL.txt"
           Copy-Item crates/valtrix-app/assets/icons/SOURCE.txt "$stage/licenses/icons-SOURCE.txt"
           Copy-Item crates/valtrix-app/assets/currency/SOURCE.txt "$stage/licenses/currency-SOURCE.txt"

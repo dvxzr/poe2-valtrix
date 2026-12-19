@@ -1110,7 +1110,7 @@ mod tests {
         /// Draws one frame and returns every text on it with its place.
         fn frame(&mut self, events: Vec<egui::Event>) -> Vec<(String, egui::Rect)> {
             let _game = GameScope::new(self.game);
-            let _caps = CapsScope::new(true);
+            let _square = SquareScope::new(true);
             let size = vec2(390.0, 1600.0);
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),

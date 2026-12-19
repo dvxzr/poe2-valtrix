@@ -11,15 +11,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Text** of the app and of the Detailed and Compact price check looks is set in Onest
-  instead of Fira Sans: wider letters, lighter bold text and smoother edges. It comes with
+- **Text** everywhere is set like in Exiled Exchange 2: small capitals close to the game's
+  own for Latin letters (Alegreya Sans SC) and Philosopher for Cyrillic. Both come with
   Valtrix.
 - **Listings** of the Detailed look have an item level column. The column on the right with
   "dissimilar" and converted prices is gone from the Detailed and Compact looks: unlike
   listings are still dimmed, and the reason is in the tooltip.
+- **Tooltip of a listing** is laid out anew: price, seller and similarity on top, then every
+  modifier with its difference from your item, and what one of the two lacks.
 
 ### Fixed
 
+- The bounds of a modifier in the Detailed look stood at different heights.
+- Damage ranges in the tooltip of a listing were shown as an average and in English.
 - An item without a name of its own (unidentified or normal) showed its base twice.
 - The base of an unidentified item with quality is searched without the word "Superior".
 
