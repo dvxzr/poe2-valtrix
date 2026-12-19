@@ -290,7 +290,7 @@ pub static TR: Tr = Tr {
     s_source: "Źródło danych",
     source_demo: "Demo (dane generowane)",
     source_trade: "Oficjalny handel (pathofexile.com)",
-    source_trade_hint: "Bez logowania i ciasteczek. Zapytania mieszczą się z zapasem w limitach GGG; to samo wyszukiwanie jest używane ponownie przez 3 minuty. Kursy walut pochodzą z poe.ninja.",
+    source_trade_hint: "Bez logowania. Anonimowa sesja strony handlu (ciasteczko odwiedzającego) jest trzymana tylko w pamięci i znika po zamknięciu Valtrix. Zapytania mieszczą się z zapasem w limitach GGG; to samo wyszukiwanie jest używane ponownie przez 5 minut. Kursy walut pochodzą z poe.ninja.",
     err_rate_limited_fmt: "Limit zapytań GGG — ponów za {} s",
     err_maintenance: "pathofexile.com ma przerwę techniczną — ceny wrócą, gdy strona zacznie działać.",
     err_server_fmt: "Strona handlu chwilowo nie odpowiada (HTTP {}). Problem jest po stronie serwisu, nie u ciebie. Spróbuj ponownie za minutę.",

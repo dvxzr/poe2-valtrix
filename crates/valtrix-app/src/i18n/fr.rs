@@ -291,7 +291,7 @@ pub static TR: Tr = Tr {
     s_source: "Source des données",
     source_demo: "Démo (données générées)",
     source_trade: "Échange officiel (pathofexile.com)",
-    source_trade_hint: "Sans connexion ni cookies. Les requêtes restent sous les limites de GGG avec de la marge\u{a0}; une même recherche est réutilisée pendant 3 minutes. Les taux de change viennent de poe.ninja.",
+    source_trade_hint: "Sans connexion. La session anonyme du site d’échange (le cookie d’un visiteur) reste uniquement en mémoire et disparaît à la fermeture de Valtrix. Les requêtes restent sous les limites de GGG avec de la marge\u{a0}; une même recherche est réutilisée pendant 5 minutes. Les taux de change viennent de poe.ninja.",
     err_rate_limited_fmt: "Limite de requêtes GGG — réessayez dans {} s",
     err_maintenance: "pathofexile.com est en maintenance — les prix reviendront avec le site.",
     err_server_fmt: "Le site d’échange ne répond pas pour le moment (HTTP {}). Le problème vient du site, pas de vous. Réessayez dans une minute.",

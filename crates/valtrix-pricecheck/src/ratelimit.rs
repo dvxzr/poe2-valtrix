@@ -14,10 +14,17 @@
 //! not when we send it). It trusts the server's own counters: requests from other tools
 //! or a browser on the same IP count against our budget too. It never retries a 429
 //! on its own: it waits out `Retry-After` and reports the wait instead.
+//!
+//! One block is not announced anywhere: a client the site does not take for a visitor
+//! (it sends no session cookie back) is stopped for ten minutes at its 31st request,
+//! search and fetch counted together, with a 429 that has no rate-limit headers (seen in
+//! December 2026). The trade source sends the cookie back, so this should not come; if
+//! such a 429 arrives anyway, [`RateLimiter::caution`] keeps all requests together well
+//! below that count for the rest of the session.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::market::MarketError;
@@ -75,6 +82,9 @@ pub struct LimitState {
     pub blocked_for: Duration,
     /// Rules came from the server's headers (else the built-in ones).
     pub from_server: bool,
+    /// After an unannounced block (see [`RateLimiter::caution`]): requests, search and
+    /// fetch together, still allowed right now. The same number for every endpoint.
+    pub shared_left: Option<u32>,
 }
 
 /// How many price checks (one search and one fetch each) fit into every window
@@ -86,11 +96,14 @@ pub fn checks_available(states: &[LimitState]) -> u32 {
             if !s.blocked_for.is_zero() {
                 return 0;
             }
-            s.windows
+            let own = s
+                .windows
                 .iter()
                 .map(|w| w.allowed.saturating_sub(w.used))
                 .min()
-                .unwrap_or(0)
+                .unwrap_or(0);
+            // A check is a search and a fetch out of the shared budget.
+            s.shared_left.map_or(own, |left| own.min(left / 2))
         })
         .min()
         .unwrap_or(0)
@@ -128,6 +141,18 @@ fn floor_rules(e: Endpoint) -> Vec<Rule> {
 /// tab the user may have open on the same IP.
 const HEADROOM: u32 = 1;
 
+/// The unannounced block struck at the request after this many, search and fetch
+/// counted together.
+const UNANNOUNCED_MAX: u32 = 30;
+
+/// Windows of the shared limit kept after an unannounced block: the first such block
+/// brings the first one, another block the second. The site's own window is not known;
+/// what was seen puts it between 5 and 13 minutes.
+const CAUTION_WINDOWS: [Duration; 2] = [Duration::from_secs(300), Duration::from_secs(900)];
+
+/// What the shared limit allows: one check (a search and its fetch) below the count.
+const SHARED_ALLOWED: u32 = UNANNOUNCED_MAX - 2;
+
 /// Every window is counted this much longer than announced: the server's window
 /// starts when a request arrives, ours when it leaves (Exiled Exchange 2 pads its
 /// windows the same way, by 2 s by default).
@@ -152,6 +177,8 @@ fn in_window(p: &Policy, r: &Rule, now: Instant) -> Vec<Instant> {
 pub struct RateLimiter {
     policies: Mutex<HashMap<Endpoint, Policy>>,
     spacing: Mutex<Spacing>,
+    /// Unannounced blocks met in this session (see [`RateLimiter::caution`]).
+    cautions: AtomicUsize,
 }
 
 /// Optional random gap between any two requests (all endpoints together), for batch
@@ -229,7 +256,51 @@ impl RateLimiter {
 
     /// How long a request to `e` has to wait right now.
     pub fn wait_time(&self, e: Endpoint, now: Instant) -> Duration {
-        self.with(e, |p| wait_for(p, now))
+        let shared = self.shared_wait(now);
+        self.with(e, |p| wait_for(p, now)).max(shared)
+    }
+
+    /// The site blocked a request outside its announced limits. From now on all requests
+    /// together stay below the count that block struck at: [`UNANNOUNCED_MAX`] minus one
+    /// check, per five minutes, and per fifteen after a second block. Returns that limit.
+    /// It lasts until the app closes.
+    pub fn caution(&self) -> (u32, Duration) {
+        let met = self.cautions.fetch_add(1, Ordering::Relaxed) + 1;
+        (SHARED_ALLOWED, CAUTION_WINDOWS[met.min(CAUTION_WINDOWS.len()) - 1])
+    }
+
+    /// The shared limit's window, once [`caution`](Self::caution) was called.
+    fn shared_window(&self) -> Option<Duration> {
+        let met = self.cautions.load(Ordering::Relaxed);
+        (met > 0).then(|| CAUTION_WINDOWS[met.min(CAUTION_WINDOWS.len()) - 1])
+    }
+
+    /// When the requests of every endpoint that count for the shared limit were sent,
+    /// oldest first; `None` without that limit.
+    fn shared_sent(&self, now: Instant) -> Option<(Duration, Vec<Instant>)> {
+        let window = self.shared_window()? + WINDOW_PAD;
+        let g = self.policies.lock().unwrap_or_else(|p| p.into_inner());
+        let mut times: Vec<Instant> = g
+            .values()
+            .flat_map(|p| p.sent.iter())
+            .filter(|t| now.duration_since(**t) < window)
+            .copied()
+            .collect();
+        times.sort();
+        Some((window, times))
+    }
+
+    /// How long any request has to wait for the shared limit.
+    fn shared_wait(&self, now: Instant) -> Duration {
+        let Some((window, times)) = self.shared_sent(now) else {
+            return Duration::ZERO;
+        };
+        let allowed = SHARED_ALLOWED as usize;
+        if times.len() < allowed {
+            return Duration::ZERO;
+        }
+        // The request that has to leave the window before another one fits.
+        (times[times.len() - allowed] + window).saturating_duration_since(now)
     }
 
     /// Blocks until a request to `e` is allowed, then records it.
@@ -240,7 +311,7 @@ impl RateLimiter {
                 return Err(MarketError::Cancelled);
             }
             let now = Instant::now();
-            let gap = self.spacing_wait(now);
+            let gap = self.spacing_wait(now).max(self.shared_wait(now));
             let wait = self.with(e, |p| {
                 let w = wait_for(p, now).max(gap);
                 if w.is_zero() {
@@ -340,6 +411,9 @@ impl RateLimiter {
 
     /// How full every window of `e` is right now (read only).
     pub fn snapshot(&self, e: Endpoint, now: Instant) -> LimitState {
+        let shared_left = self
+            .shared_sent(now)
+            .map(|(_, times)| SHARED_ALLOWED.saturating_sub(times.len() as u32));
         self.with(e, |p| {
             let mut windows: Vec<WindowState> = Vec::new();
             for r in &p.rules {
@@ -370,6 +444,7 @@ impl RateLimiter {
                     .blocked_until
                     .map_or(Duration::ZERO, |b| b.saturating_duration_since(now)),
                 from_server: p.from_server,
+                shared_left,
             }
         })
     }
@@ -377,6 +452,10 @@ impl RateLimiter {
     /// Whether one more request to `e` now still leaves at least half of every window
     /// free (a wider ladder step is worth it only then).
     pub fn spare(&self, e: Endpoint, now: Instant) -> bool {
+        // After an unannounced block nothing is spent on wider searches.
+        if self.shared_window().is_some() {
+            return false;
+        }
         self.with(e, |p| {
             if p.blocked_until.is_some_and(|b| b > now) {
                 return false;
@@ -445,6 +524,58 @@ mod tests {
                 .find(|(k, _)| k.eq_ignore_ascii_case(name))
                 .map(|(_, v)| (*v).to_owned())
         }
+    }
+
+    #[test]
+    fn an_unannounced_block_brings_a_shared_limit() {
+        let l = RateLimiter::new();
+        let both = |l: &RateLimiter, now| vec![l.snapshot(Endpoint::Search, now), l.snapshot(Endpoint::Fetch, now)];
+        let t0 = Instant::now();
+        // 14 checks, one every ten seconds: no announced rule is near.
+        let start = t0 - Duration::from_secs(130);
+        for i in 0..14 {
+            let at = start + Duration::from_secs(10 * i);
+            l.with(Endpoint::Search, |p| p.sent.push_back(at));
+            l.with(Endpoint::Fetch, |p| p.sent.push_back(at));
+        }
+        assert!(l.wait_time(Endpoint::Search, t0).is_zero());
+        assert_eq!(l.snapshot(Endpoint::Search, t0).shared_left, None);
+        assert!(checks_available(&both(&l, t0)) > 0);
+
+        // The site blocked us outside its rules: 28 requests per five minutes, all together.
+        assert_eq!(l.caution(), (28, Duration::from_secs(300)));
+        assert_eq!(l.snapshot(Endpoint::Fetch, t0).shared_left, Some(0));
+        assert_eq!(checks_available(&both(&l, t0)), 0);
+        assert!(!l.spare(Endpoint::Search, t0));
+        // Until the first check leaves the window (counted 2 s longer).
+        let wait = Duration::from_secs(300 + 2 - 130);
+        assert_eq!(l.wait_time(Endpoint::Search, t0), wait);
+        assert_eq!(l.wait_time(Endpoint::Fetch, t0), wait);
+        let later = t0 + wait;
+        assert!(l.wait_time(Endpoint::Search, later).is_zero());
+        assert_eq!(l.snapshot(Endpoint::Search, later).shared_left, Some(2));
+        assert_eq!(checks_available(&both(&l, later)), 1);
+
+        // Blocked again all the same: the window grows, and stays there.
+        assert_eq!(l.caution(), (28, Duration::from_secs(900)));
+        assert_eq!(l.caution(), (28, Duration::from_secs(900)));
+        assert_eq!(l.wait_time(Endpoint::Search, later), Duration::from_secs(600));
+    }
+
+    #[test]
+    fn the_shared_limit_holds_a_request_back() {
+        let l = RateLimiter::new();
+        l.caution();
+        let now = Instant::now();
+        for i in 0..14 {
+            let at = now - Duration::from_secs(10 * i + 20);
+            l.with(Endpoint::Search, |p| p.sent.push_back(at));
+            l.with(Endpoint::Fetch, |p| p.sent.push_back(at));
+        }
+        let err = l
+            .acquire(Endpoint::Fetch, &AtomicBool::new(false), Duration::from_secs(20))
+            .unwrap_err();
+        assert!(matches!(err, MarketError::RateLimited { retry_after_secs } if retry_after_secs > 100));
     }
 
     #[test]

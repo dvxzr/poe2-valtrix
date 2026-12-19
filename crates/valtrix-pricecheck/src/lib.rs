@@ -7,6 +7,7 @@
 //! * [`valuation`] — search ladder, robust price range, confidence.
 //! * [`session`] — UI-facing session running valuations on a worker thread.
 
+mod cookies;
 pub mod currency;
 pub mod demo;
 pub mod filters;

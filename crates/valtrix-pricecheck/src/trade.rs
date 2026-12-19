@@ -1,7 +1,9 @@
 //! Official trade site (`/api/trade2`) as a market source.
 //!
 //! Account-safety rules:
-//! * no login and no cookies: requests are anonymous (ureq keeps no cookie store);
+//! * no login: requests are anonymous. The cookies the site itself sets for a visitor
+//!   who is not logged in are sent back from memory and gone when the app closes (see
+//!   the `cookies` module); nothing comes from the user's browser;
 //! * an honest User-Agent with a contact link;
 //! * every request goes through [`RateLimiter`], which follows GGG's announced limits
 //!   with headroom and never retries a 429 on its own;
@@ -17,6 +19,7 @@ use serde_json::{Value, json};
 use valtrix_poe_data::modline::parse_mod_line;
 use valtrix_poe_data::trade_data;
 
+use crate::cookies::CookieJar;
 use crate::currency::{Currency, Price, Rates};
 use crate::filters::ListingStatus;
 use crate::market::{Listing, ListingStat, MarketError, MarketSource, MoreListings, SearchQuery, SearchResponse};
@@ -47,6 +50,9 @@ pub type RatesProvider = Arc<dyn Fn(&str) -> Option<Rates> + Send + Sync>;
 
 pub struct TradeMarket {
     agent: ureq::Agent,
+    /// The site's cookies for this run of the app. In memory only.
+    cookies: CookieJar,
+    api: String,
     limiter: RateLimiter,
     league: Mutex<String>,
     rates: RatesProvider,
@@ -66,10 +72,14 @@ impl TradeMarket {
             .user_agent(user_agent)
             .max_idle_age(KEEP_CONNECTION)
             .http_status_as_error(false)
+            // The API does not redirect; a cookie must never follow one to another address.
+            .max_redirects(0)
             .build()
             .into();
         let mut market = Self {
             agent,
+            cookies: CookieJar::default(),
+            api: API.to_owned(),
             limiter: RateLimiter::new(),
             league: Mutex::new(trade_data::latest_league().id.to_owned()),
             rates,
@@ -82,6 +92,12 @@ impl TradeMarket {
         .with_random_spacing(MIN_GAP, MAX_GAP);
         market.fetch_at_once = true;
         market
+    }
+
+    /// Tests and dev tools: a local stand-in for the trade API (`http://127.0.0.1:port/api/trade2`).
+    pub fn with_api_base(mut self, base: &str) -> Self {
+        self.api = base.trim_end_matches('/').to_owned();
+        self
     }
 
     /// Batch tools: space requests further apart than GGG's rules require.
@@ -106,7 +122,7 @@ impl TradeMarket {
 
     /// Raw search: `(query id, total, listing ids)` for a full search body.
     pub fn search_ids(&self, body: &Value, cancel: &AtomicBool) -> Result<(String, usize, Vec<String>), MarketError> {
-        let url = format!("{API}/search/poe2/{}", encode(&self.league()));
+        let url = format!("{}/search/poe2/{}", self.api, encode(&self.league()));
         let text = self.request(Endpoint::Search, &url, Some(&body.to_string()), cancel)?;
         let found: Value = serde_json::from_str(&text).map_err(|e| MarketError::BadResponse(e.to_string()))?;
         let ids = found["result"]
@@ -122,7 +138,7 @@ impl TradeMarket {
 
     /// Raw fetch of up to 10 listings (JSON objects as the API returns them).
     pub fn fetch_raw(&self, ids: &[String], query_id: &str, cancel: &AtomicBool) -> Result<Vec<Value>, MarketError> {
-        let url = format!("{API}/fetch/{}?query={}", ids.join(","), encode(query_id));
+        let url = format!("{}/fetch/{}?query={}", self.api, ids.join(","), encode(query_id));
         let text = self.request(Endpoint::Fetch, &url, None, cancel)?;
         let v: Value = serde_json::from_str(&text).map_err(|e| MarketError::BadResponse(e.to_string()))?;
         Ok(v["result"].as_array().cloned().unwrap_or_default())
@@ -156,7 +172,8 @@ impl TradeMarket {
     ) -> Result<(Vec<Listing>, Option<MoreListings>), MarketError> {
         let n = more.ids.len().min(FETCH_CHUNK);
         let url = format!(
-            "{API}/fetch/{}?query={}",
+            "{}/fetch/{}?query={}",
+            self.api,
             more.ids[..n].join(","),
             encode(&more.query_id)
         );
@@ -179,17 +196,35 @@ impl TradeMarket {
     ) -> Result<String, MarketError> {
         let _one_at_a_time = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
         self.limiter.acquire(endpoint, cancel, self.max_wait)?;
+        let cookies = self.cookies.header();
         let sent = match body {
-            Some(b) => self
-                .agent
-                .post(url)
-                .header("Content-Type", "application/json")
-                .header("Accept", "application/json")
-                .send(b),
-            None => self.agent.get(url).header("Accept", "application/json").call(),
+            Some(b) => {
+                let mut req = self
+                    .agent
+                    .post(url)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json");
+                if let Some(c) = &cookies {
+                    req = req.header("Cookie", c);
+                }
+                req.send(b)
+            }
+            None => {
+                let mut req = self.agent.get(url).header("Accept", "application/json");
+                if let Some(c) = &cookies {
+                    req = req.header("Cookie", c);
+                }
+                req.call()
+            }
         };
         let mut resp = sent.map_err(|e| MarketError::Network(e.to_string()))?;
         let headers = resp.headers().clone();
+        // Names only in the log: a cookie's value goes back to the site and nowhere else.
+        for set in headers.get_all("set-cookie").iter().filter_map(|v| v.to_str().ok()) {
+            if let Some(name) = self.cookies.absorb(set) {
+                tracing::info!("the trade site set the cookie {name}: kept in memory until the app closes");
+            }
+        }
         let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
         let status = resp.status().as_u16();
         tracing::debug!(
@@ -229,6 +264,16 @@ impl TradeMarket {
                         limits.join("; ")
                     }
                 );
+                if limits.is_empty() {
+                    // Not one of the announced rules: the block for clients the site
+                    // does not take for a visitor. It should not come with the session
+                    // cookie sent back; if it does, stay well below where it struck.
+                    let (max, window) = self.limiter.caution();
+                    tracing::warn!(
+                        "trade API: a block outside the announced limits; at most {max} requests per {}s until restart",
+                        window.as_secs()
+                    );
+                }
                 Err(MarketError::RateLimited { retry_after_secs: secs })
             }
             400 | 404 => Err(MarketError::BadResponse(
@@ -312,7 +357,7 @@ impl MarketSource for TradeMarket {
             return Ok(cached.clone());
         }
 
-        let url = format!("{API}/search/poe2/{}", encode(&league));
+        let url = format!("{}/search/poe2/{}", self.api, encode(&league));
         let text = self.request(Endpoint::Search, &url, Some(&body), cancel)?;
         let found: Value = serde_json::from_str(&text).map_err(|e| MarketError::BadResponse(e.to_string()))?;
         let id = found["id"].as_str().unwrap_or_default().to_owned();

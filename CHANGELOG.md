@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.12]
+
+### Fixed
+
+- **Price check**: the trade site no longer stops Valtrix for ten minutes after about 15
+  checks in a row. The site blocks a client that never sends back the session cookie it
+  hands every visitor, at the 31st request and far below its announced limits. Valtrix now
+  sends that cookie back, so up to 29 checks fit into five minutes, as the announced
+  limits allow.
+
+### Changed
+
+- **Account safety**: the trade site's cookie for an anonymous visitor is kept in memory
+  while Valtrix runs and forgotten on exit. It is never written to disk or to the log, it
+  goes nowhere but the trade site, nothing is read from your browser, and there is still no
+  login. The app, the README and the site say so instead of "no cookies".
+- **Trade limits**: if the trade site blocks requests outside its announced limits all the
+  same, Valtrix keeps to 28 requests per five minutes until it is restarted. Trade requests
+  no longer follow redirects.
+- The trade source's hint said identical searches are reused for 3 minutes; it is 5.
+
 ## [0.2.11]
 
 ### Fixed
@@ -405,7 +426,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.11...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.12...HEAD
+[0.2.12]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.11...v0.2.12
 [0.2.11]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.10...v0.2.11
 [0.2.10]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.9...v0.2.10
 [0.2.9]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.8...v0.2.9

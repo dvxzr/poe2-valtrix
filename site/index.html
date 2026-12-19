@@ -200,7 +200,7 @@
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Reads game memory</b> or inspects network packets.</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Injects anything</b> into the game client.</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Automates input in the game.</b> No macros, no chained actions.</li>
-          <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Asks for a login.</b> No Path of Exile account, no <code>POESESSID</code>, no cookies.</li>
+          <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Asks for a login.</b> No Path of Exile account, and nothing is read from your browser. The only cookie is the anonymous one the trade site gives every visitor, kept in memory until Valtrix closes.</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Writes to game files.</b> The one file it can read is opened read-only.</li>
           <li><svg viewBox="0 0 16 16" fill="none" stroke="#ff4d4d" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg><span class="vh">Never: </span><b>Works around a refusal.</b> A request the trade site refuses is reported to you, not retried in a loop.</li>
         </ul>
@@ -301,7 +301,7 @@
       </details>
       <details>
         <summary>Does it need my Path of Exile account?</summary>
-        <div class="answer"><p>No. There is no login, no <code>POESESSID</code> and no cookies. Trade searches are anonymous.</p></div>
+        <div class="answer"><p>No. There is no login, and nothing is read from your browser. Trade searches are anonymous: the trade site gives every visitor a session cookie, and Valtrix sends it back so the site does not block it after 30 requests. That cookie stays in memory, is never written to disk, and is forgotten when Valtrix closes. No account is behind it.</p></div>
       </details>
       <details>
         <summary>Is it free?</summary>
