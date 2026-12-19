@@ -296,7 +296,10 @@ fn skill_card_body(
                                 };
                                 #[cfg(test)]
                                 DPS_RECTS.with_borrow_mut(|v| v.push(resp.rect));
-                                smooth_tooltip(ui, &resp, 300.0, |ui| dps_tooltip(ui, s, lang, v, &shares));
+                                let facts = g.engine.as_ref().map(|e| e.facts);
+                                smooth_tooltip(ui, &resp, 300.0, |ui| {
+                                    dps_tooltip(ui, s, lang, v, &shares, facts.as_ref())
+                                });
                             }
                             // A damaging skill without a number: say why.
                             None if !elements.is_empty() => {
@@ -518,8 +521,33 @@ fn pct(share: f64) -> String {
 
 /// The DPS number's tooltip: the exact number and, from the engine, each damage type's
 /// share of the hit as a bar.
-fn dps_tooltip(ui: &mut Ui, s: &Bt, lang: Language, dps: f64, shares: &[(Element, f64)]) {
+fn dps_tooltip(
+    ui: &mut Ui,
+    s: &Bt,
+    lang: Language,
+    dps: f64,
+    shares: &[(Element, f64)],
+    facts: Option<&valtrix_build::SkillFacts>,
+) {
     ui.label(sb(format!("{} DPS", group_int(dps, lang)), 13.0).color(skin().text));
+    let rows = facts.map(|f| fact_rows(s, lang, f)).unwrap_or_default();
+    if !rows.is_empty() {
+        ui.add_space(6.0);
+        ui.label(sb(s.facts_title.to_uppercase(), 11.0).color(skin().text_faint));
+        ui.add_space(2.0);
+        egui::Grid::new("skill-facts")
+            .num_columns(2)
+            .spacing(vec2(18.0, 2.0))
+            .show(ui, |ui| {
+                for (label, value) in &rows {
+                    ui.label(RichText::new(*label).size(12.0).color(skin().text_dim));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(sb(value, 12.0).color(skin().text));
+                    });
+                    ui.end_row();
+                }
+            });
+    }
     if shares.is_empty() {
         return;
     }
@@ -571,6 +599,42 @@ fn dps_tooltip(ui: &mut Ui, s: &Bt, lang: Language, dps: f64, shares: &[(Element
     ui.add_space(4.0);
     ui.set_max_width(name_w + 8.0 + 120.0 + 34.0 + 32.0);
     ui.label(RichText::new(s.dmg_types_note).size(11.0).color(skin().text_faint));
+}
+
+/// The skill's numbers besides its damage, those it has.
+fn fact_rows(s: &Bt, lang: Language, f: &valtrix_build::SkillFacts) -> Vec<(&'static str, String)> {
+    let pct1 = |v: f64| format!("{}%", num1(v));
+    let secs = |v: f64| fmt1(s.seconds_fmt, format!("{v:.2}"));
+    let mut out = Vec::new();
+    let mut add = |label: &'static str, v: f64, text: &dyn Fn(f64) -> String| {
+        if v.is_finite() && v > 0.0 {
+            out.push((label, text(v)));
+        }
+    };
+    add(s.fact_average, f.average, &|v| group_int(v, lang));
+    add(s.speed, f.speed, &|v| fmt1(s.per_sec_fmt, format!("{v:.2}")));
+    add(s.crit_chance, f.crit_chance, &pct1);
+    if f.crit_chance > 0.0 {
+        add(s.crit_multi, f.crit_multi, &|v| pct1(v * 100.0));
+    }
+    if f.hit_chance < 99.95 {
+        add(s.hit_chance, f.hit_chance, &pct1);
+    }
+    add(s.fact_mana, f.mana_cost, &|v| group_int(v, lang));
+    add(s.fact_life, f.life_cost, &|v| group_int(v, lang));
+    add(s.fact_cooldown, f.cooldown, &secs);
+    add(s.fact_duration, f.duration, &secs);
+    add(s.fact_radius, f.radius, &|v| fmt1(s.metres_fmt, num1(v)));
+    if f.projectiles > 1.0 {
+        add(s.fact_projectiles, f.projectiles, &num1);
+    }
+    add(s.fact_ignite, f.ignite, &pct1);
+    add(s.fact_bleed, f.bleed, &pct1);
+    add(s.fact_poison, f.poison, &pct1);
+    add(s.fact_shock, f.shock, &pct1);
+    add(s.fact_freeze, f.freeze, &pct1);
+    add(s.fact_electrocute, f.electrocute, &pct1);
+    out
 }
 
 fn damage(ui: &mut Ui, s: &Bt, lang: Language, g: &SkillGroup) {

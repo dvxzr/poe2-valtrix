@@ -91,12 +91,45 @@ local function apply_config(changes)
 end
 
 function VX.load(xml, config)
+	VX.xml, VX.changes = xml, config
 	loadBuildFromXML(xml, "Valtrix")
 	if not build or not build.calcsTab then error("the build did not load") end
 	VX.mainGroup = build.mainSocketGroup
 	VX.weaponSet = build.itemsTab.activeItemSet.weaponSet
 	apply_config(config)
 	rebuild()
+end
+
+-- Loads the build again: undoes changes made to the tree for a "what if".
+local function reload()
+	loadBuildFromXML(VX.xml, "Valtrix")
+	apply_config(VX.changes)
+	rebuild()
+end
+
+-- What Path of Building shows about a skill besides its damage.
+local function skill_info(o)
+	local radius = num(o.AreaOfEffectRadiusMetres)
+	return {
+		speed = num(o.Speed),
+		crit_chance = num(o.CritChance),
+		crit_multi = num(o.CritMultiplier),
+		hit_chance = num(o.HitChance),
+		average = num(o.AverageDamage) > 0 and num(o.AverageDamage) or num(o.AverageHit),
+		mana_cost = num(o.ManaCost),
+		life_cost = num(o.LifeCost),
+		cooldown = num(o.Cooldown),
+		duration = num(o.Duration),
+		radius = radius,
+		projectiles = num(o.ProjectileCount),
+		ignite = num(o.IgniteChancePerHit),
+		bleed = num(o.BleedChancePerHit),
+		poison = num(o.PoisonChancePerHit),
+		shock = num(o.ShockChancePerHit),
+		freeze = num(o.FreezeChancePerHit),
+		electrocute = num(o.ElectrocuteChancePerHit),
+		stun = num(o.EnemyStunDuration),
+	}
 end
 
 -- The weapon sets with a weapon in them (set 1 always).
@@ -141,6 +174,7 @@ function VX.groups()
 					r.hit = hit_parts(o)
 					local minion = calcs().mainEnv and calcs().mainEnv.minion
 					r.minion = minion and minion.output and num(minion.output.TotalDPS) or 0
+					r.info = skill_info(o)
 				else
 					r.error = plain(err)
 				end
@@ -280,6 +314,26 @@ function VX.supports(index)
 			end
 		end
 	end
+	-- The active gem a level higher and with full quality.
+	local gemUp
+	for _, gem in ipairs(group.gemList) do
+		local ge = gem.gemData and gem.gemData.grantedEffect
+		if ge and not ge.support and gem.enabled ~= false then
+			local level, quality = tonumber(gem.level) or 1, tonumber(gem.quality) or 0
+			gemUp = { name = gem.gemData.name, level = level, quality = quality }
+			gem.level = level + 1
+			local ok, o = pcall(calcFunc, nil, false, fast)
+			gem.level = level
+			if ok then gemUp.level_up = snap(o) end
+			if quality < 20 then
+				gem.quality = 20
+				ok, o = pcall(calcFunc, nil, false, fast)
+				gem.quality = quality
+				if ok then gemUp.quality_max = snap(o) end
+			end
+			break
+		end
+	end
 	local candidates = {}
 	for gemId, gemData in pairs(build.data.gems) do
 		local ge = gemData.grantedEffect
@@ -306,7 +360,7 @@ function VX.supports(index)
 	end
 	build.mainSocketGroup = VX.mainGroup
 	rebuild()
-	return { base = snap(base), supports = supportCount, current = current, candidates = candidates }
+	return { base = snap(base), supports = supportCount, current = current, candidates = candidates, gem = gemUp }
 end
 
 -- The calculation options Path of Building shows for this build (yes/no and lists).
@@ -351,4 +405,302 @@ end
 function VX.set_config(changes)
 	apply_config(changes)
 	rebuild()
+end
+
+-- Every number of the character sheet (Path of Building's output for the main skill).
+function VX.sheet()
+	local o = calcs().mainOutput or {}
+	local out = {}
+	for k, v in pairs(o) do
+		if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then
+			out[#out + 1] = { k = k, v = v }
+		end
+	end
+	table.sort(out, function(a, b) return a.k < b.k end)
+	return out
+end
+
+-- Amulet anoints: every notable that can be anointed, allocated on its own on the build
+-- without its current anoint.
+function VX.anoints()
+	local items = build.itemsTab
+	local spec = build.spec
+	local calcFunc, base = calcs():GetMiscCalculator()
+	local slot = items.slots["Amulet"]
+	local amulet = slot and items.items[slot.selItemId]
+	local current
+	local override = {}
+	if amulet then
+		local copy = new("Item"):Item(amulet:BuildRaw())
+		copy.id = amulet.id
+		for i = #copy.enchantModLines, 1, -1 do
+			local name = copy.enchantModLines[i].line:match("^Allocates (.+)")
+			if name then
+				current = name
+				table.remove(copy.enchantModLines, i)
+			end
+		end
+		if current then
+			copy:BuildAndParseRaw()
+			override = { repSlotName = "Amulet", repItem = copy }
+		end
+	end
+	local function calc(node)
+		local ov = { repSlotName = override.repSlotName, repItem = override.repItem }
+		if node then ov.addNodes = { [node] = true } end
+		return calcFunc(ov, false)
+	end
+	local bare = current and snap(calc(nil)) or snap(base)
+	local out = { base = bare, with_current = snap(base), current = current, amulet = amulet ~= nil, nodes = {} }
+	-- The notables the trade site knows as "Allocates …" are the ones that can be anointed.
+	local known = LoadModule("Data/QueryMods").AllocatesXEnchant or {}
+	local cache = {}
+	for nodeId, entry in pairs(known) do
+		local id = tonumber(nodeId)
+		local node = id and spec.nodes[id]
+		if not node then
+			local name = entry.tradeMod and entry.tradeMod.text:match("^Allocates (.+)")
+			node = name and spec.tree.notableMap and spec.tree.notableMap[name:lower()]
+		end
+		if node and not node.alloc and not node.ascendancyName and node.modKey and node.modKey ~= ""
+			and plain(node.dn) ~= current then
+			local o = cache[node.modKey]
+			if o == nil then
+				local ok, r = pcall(calc, node)
+				o = ok and snap(r) or false
+				cache[node.modKey] = o
+			end
+			if o then
+				out.nodes[#out.nodes + 1] = { id = node.id, name = plain(node.dn), stats = o }
+			end
+		end
+	end
+	return out
+end
+
+-- Tree "what if": allocates (with the path) and refunds (with what depends on it) the
+-- given passives in order, calculates, then puts the build back.
+function VX.tree_whatif(actions)
+	local spec = build.spec
+	local _, base = calcs():GetMiscCalculator()
+	local before = snap(base)
+	local used_before = spec:CountAllocNodes()
+	local ok, err = pcall(function()
+		for _, a in ipairs(actions) do
+			local node = spec.nodes[a.id]
+			if node then
+				if a.alloc and not node.alloc then
+					spec:AllocNode(node)
+				elseif not a.alloc and node.alloc and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
+					spec:DeallocNode(node)
+				end
+			end
+		end
+		rebuild()
+	end)
+	local out
+	if ok then
+		local ids = {}
+		for id in pairs(spec.allocNodes) do ids[#ids + 1] = id end
+		table.sort(ids)
+		out = {
+			base = before, stats = snap(calcs().mainOutput), nodes = ids,
+			used_before = used_before, used = spec:CountAllocNodes(),
+		}
+	end
+	reload()
+	if not ok then error(err) end
+	return out
+end
+
+local function source_of(mod)
+	local src = tostring(mod.source or "")
+	local kind = src:match("^[^:]+") or src
+	if kind == "Item" then
+		local id = tonumber(src:match("^Item:(%d+)"))
+		local item = id and build.itemsTab.items[id]
+		return "Item", item and plain(item.name) or (src:match("^Item:%d+:(.+)") or "")
+	elseif kind == "Tree" then
+		local id = tonumber(src:match("^Tree:(%d+)"))
+		local node = id and (build.spec.nodes[id] or build.spec.tree.nodes[id])
+		local name = node and plain(node.dn) or ""
+		if name == "" then name = plain(src:match("^Tree:(.+)") or "") end
+		return "Tree", name
+	elseif kind == "Skill" then
+		local id = src:match("^Skill:(.+)")
+		local sk = id and build.data.skills[id]
+		return "Skill", sk and sk.name or id or ""
+	end
+	return kind, plain(src:match("^[^:]+:(.+)") or "")
+end
+
+-- Where a number comes from: the modifiers behind it, per source.
+function VX.breakdown()
+	local env = calcs().mainEnv
+	if not env then return {} end
+	local modDB = env.player.modDB
+	local o = calcs().mainOutput or {}
+	local list = {
+		{ key = "Life", names = { "Life" } },
+		{ key = "Mana", names = { "Mana" } },
+		{ key = "EnergyShield", names = { "EnergyShield", "Defences" } },
+		{ key = "Spirit", names = { "Spirit" } },
+		{ key = "Armour", names = { "Armour", "ArmourAndEvasion", "Defences" } },
+		{ key = "Evasion", names = { "Evasion", "ArmourAndEvasion", "Defences" } },
+		{ key = "FireResist", names = { "FireResist", "ElementalResist" } },
+		{ key = "ColdResist", names = { "ColdResist", "ElementalResist" } },
+		{ key = "LightningResist", names = { "LightningResist", "ElementalResist" } },
+		{ key = "ChaosResist", names = { "ChaosResist" } },
+		{ key = "Str", names = { "Str" } },
+		{ key = "Dex", names = { "Dex" } },
+		{ key = "Int", names = { "Int" } },
+		{ key = "MovementSpeed", names = { "MovementSpeed" } },
+	}
+	local skill = env.player.mainSkill
+	if skill and skill.skillModList and skill.skillCfg then
+		local dmg = { "Damage" }
+		local elemental = false
+		for _, t in ipairs(TYPES) do
+			local hit = num(o[t .. "HitAverage"])
+			if o.MainHand then hit = hit + num(o.MainHand[t .. "HitAverage"]) end
+			if hit > 0 then
+				dmg[#dmg + 1] = t .. "Damage"
+				if t ~= "Physical" and t ~= "Chaos" then elemental = true end
+			end
+		end
+		if elemental then dmg[#dmg + 1] = "ElementalDamage" end
+		list[#list + 1] = { key = "Damage", names = dmg, db = skill.skillModList, cfg = skill.skillCfg }
+		list[#list + 1] = { key = "Speed", names = { "Speed" }, db = skill.skillModList, cfg = skill.skillCfg }
+		list[#list + 1] = { key = "CritChance", names = { "CritChance" }, db = skill.skillModList, cfg = skill.skillCfg }
+		list[#list + 1] = { key = "CritMultiplier", names = { "CritMultiplier" }, db = skill.skillModList, cfg = skill.skillCfg }
+	end
+	local out = {}
+	for _, e in ipairs(list) do
+		local rows, index = {}, {}
+		for _, kind in ipairs({ "BASE", "INC", "MORE" }) do
+			local ok, tab = pcall(function() return (e.db or modDB):Tabulate(kind, e.cfg, unpack(e.names)) end)
+			if ok and tab then
+				for _, row in ipairs(tab) do
+					local v = tonumber(row.value)
+					if v and v == v and v ~= 0 then
+						local src, name = source_of(row.mod)
+						local k = kind .. "|" .. src .. "|" .. name
+						local at = kind ~= "MORE" and index[k]
+						if at then
+							rows[at].value = rows[at].value + v
+						else
+							rows[#rows + 1] = { kind = kind, source = src, name = name, value = v }
+							index[k] = #rows
+						end
+					end
+				end
+			end
+		end
+		if #rows > 0 then out[#out + 1] = { key = e.key, rows = rows } end
+	end
+	return out
+end
+
+-- Weighted trade search for the item in `slotName`, like Path of Building's "Find best
+-- item": every modifier the item category can roll is put on an empty item of the same
+-- base, and what it adds per point becomes its weight. `mode`: "damage", "defence" or
+-- anything else for both.
+function VX.weights(slotName, mode)
+	local items = build.itemsTab
+	local slot = items.slots[slotName]
+	if not slot then error("no such slot") end
+	local existing = items.items[slot.selItemId]
+	local tradeHelpers = LoadModule("Classes/TradeHelpers")
+	local queryStr, category = tradeHelpers.getTradeCategory(slotName, existing)
+	if not category or category == "Jewel" then error("this item type has no weighted search") end
+	local modData = LoadModule("Data/QueryMods")
+	local wd, we = 1, 0.5
+	if mode == "damage" then we = 0 elseif mode == "defence" then wd, we = 0, 1 end
+	local calcFunc, base = calcs():GetMiscCalculator()
+	local b = snap(base)
+	local function ratio(o)
+		local s = snap(o)
+		local r = 0
+		if wd > 0 then r = r + wd * math.min(s.dps / (b.dps ~= 0 and b.dps or 1), 2) end
+		if we > 0 then r = r + we * math.min(s.ehp / (b.ehp ~= 0 and b.ehp or 1), 2) end
+		return r * 1000
+	end
+	local test = new("Item"):Item("Rarity: RARE\nStat Tester\n" .. (existing and existing.baseName or "Diamond"))
+	if not test.base then error("Path of Building does not know this base") end
+	local function with(item) return calcFunc({ repSlotName = slotName, repItem = item }, false) end
+	local blank = ratio(with(test))
+	local weights, seen = {}, {}
+	local function swap(line)
+		if line:match("increased") then return (line:gsub("([^ ]+) increased", "%1 reduced")) end
+		if line:match("reduced") then return (line:gsub("([^ ]+) reduced", "%1 increased")) end
+		if line:match("more") then return (line:gsub("([^ ]+) more", "%1 less")) end
+		if line:match("less") then return (line:gsub("([^ ]+) less", "%1 more")) end
+		return line
+	end
+	local function run(mods)
+		for _, entry in pairs(mods or {}) do
+			local range = entry[category]
+			if range and not seen[entry.tradeMod.id] then
+				seen[entry.tradeMod.id] = true
+				local tradeValue = math.ceil((range.max - range.min) * 0.5 + range.min)
+				local value = tradeValue
+				local sc = entry.specialCaseData or {}
+				local line
+				if (value == 1 or value == -1) and sc.overrideModLineSingular then
+					line = sc.overrideModLineSingular
+				elseif (value ~= 1 and value ~= -1) and sc.overrideModLinePlural then
+					line = sc.overrideModLinePlural
+				elseif sc.overrideModLine then
+					line = sc.overrideModLine
+				else
+					line = entry.tradeMod.text
+				end
+				if entry.invertOnNegative and value < 0 then
+					line = swap(line)
+					value = -value
+				end
+				if line:find("+#") and value >= 0 then
+					line = line:gsub("#", value)
+				elseif entry.usePositiveSign and value >= 0 then
+					line = line:gsub("#", "+" .. tostring(value))
+				else
+					line = line:gsub("+?#", value)
+				end
+				line = line:gsub("%(Local%)", "")
+				test.explicitModLines[1] = { line = line, custom = true }
+				local ok, o = pcall(function()
+					test:BuildAndParseRaw()
+					return with(test)
+				end)
+				if ok and tradeValue ~= 0 then
+					local diff = ratio(o) - blank
+					if diff > 0.01 then
+						weights[#weights + 1] = {
+							id = entry.tradeMod.id, text = entry.tradeMod.text,
+							weight = diff / tradeValue, gain = diff,
+						}
+					end
+				end
+			end
+		end
+	end
+	run(modData.Explicit)
+	run(modData.Implicit)
+	-- The item worn now, as a starting minimum: half of what its own modifiers are worth.
+	local current = 0
+	if existing then
+		test.explicitModLines = {}
+		for _, l in ipairs(existing.explicitModLines) do table.insert(test.explicitModLines, l) end
+		for _, l in ipairs(existing.implicitModLines) do table.insert(test.explicitModLines, l) end
+		local ok, o = pcall(function()
+			test:BuildAndParseRaw()
+			return with(test)
+		end)
+		if ok then current = ratio(o) - blank end
+	end
+	table.sort(weights, function(x, y)
+		if x.gain == y.gain then return x.weight > y.weight end
+		return x.gain > y.gain
+	end)
+	return { category = queryStr, min = math.max(current * 0.5, 0), current = current, weights = weights }
 end

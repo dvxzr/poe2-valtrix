@@ -18,6 +18,9 @@ pub(super) struct TradeCtx {
     pub defaults: FilterDefaults,
     /// The item clicked this frame.
     pub picked: std::cell::RefCell<Option<Item>>,
+    /// The shown build's Path of Building XML: with it the popup offers a search
+    /// for an upgrade weighted for the build.
+    pub xml: Option<std::sync::Arc<str>>,
 }
 
 impl TradeCtx {

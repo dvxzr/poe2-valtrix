@@ -200,6 +200,44 @@ pub(crate) fn indexed_option(days: u32) -> &'static str {
     }
 }
 
+/// The most modifiers a weighted search takes: the trade site limits how complex a
+/// query may be (Path of Building counts 4 per weighted modifier, 200 in all).
+pub const MAX_WEIGHTS: usize = 32;
+
+/// A weighted-sum search (English site): non-unique items of trade category
+/// `category` (`accessory.ring`) with the sum of `weights` (trade stat id, weight per
+/// point) at least `min`, the best sum first. Only a link: nothing is requested.
+pub fn build_weighted(league: &str, category: &str, min: f64, weights: &[(String, f64)], max_age_days: u32) -> String {
+    let round = |v: f64| (v * 1000.0).round() / 1000.0;
+    let filters: Vec<Value> = weights
+        .iter()
+        .filter(|(_, w)| w.is_finite() && *w > 0.0)
+        .take(MAX_WEIGHTS)
+        .map(|(id, w)| json!({ "id": id, "value": { "weight": round(*w) }, "disabled": false }))
+        .collect();
+    let q = json!({
+        "query": {
+            "status": { "option": "securable" },
+            "stats": [{ "type": "weight", "value": { "min": round(min.max(0.0)) }, "filters": filters }],
+            "filters": {
+                "type_filters": { "filters": {
+                    "category": { "option": category },
+                    "rarity": { "option": "nonunique" },
+                } },
+                "trade_filters": { "filters": { "indexed": { "option": indexed_option(max_age_days) } } },
+            },
+        },
+        "sort": { "statgroup.0": "desc" },
+    })
+    .to_string();
+    format!(
+        "https://{}/trade2/search/poe2/{}?q={}",
+        Lang::En.trade_host(),
+        encode(valtrix_poe_data::trade_data::resolve_league(league)),
+        encode(&q)
+    )
+}
+
 /// Percent-encoding for a URL path segment / query value.
 pub(crate) fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len() * 3);

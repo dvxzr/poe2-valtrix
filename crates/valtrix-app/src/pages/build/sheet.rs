@@ -3,6 +3,9 @@
 use egui::{Color32, CornerRadius, FontId, Frame, Margin, Sense, Stroke, Ui, pos2, vec2};
 use valtrix_build::Character;
 use valtrix_core::config::Language;
+use valtrix_pobcalc::{SourceRow, StatSources};
+
+use crate::game_text as gt;
 
 use super::strings::Bt;
 use super::*;
@@ -12,18 +15,38 @@ const RES_CAP: f64 = 75.0;
 
 /// The character sheet card: grouped stats in balanced columns and every computed
 /// stat behind an expander.
-pub(super) fn sheet_card(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character, pair: Option<Pair>) {
+/// `sources`: where the numbers come from (the engine's answer), shown on hover.
+/// `waiting`: the numbers themselves are still being calculated.
+pub(super) fn sheet_card(
+    ui: &mut Ui,
+    s: &Bt,
+    lang: Language,
+    ch: &Character,
+    pair: Option<Pair>,
+    sources: Option<&[StatSources]>,
+    waiting: bool,
+) {
     let groups = sheet_groups(s, lang, ch);
+    let ctx = Sources { s, lang, list: sources };
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         let top = ui.cursor().top();
-        ui.horizontal(|ui| caption(ui, s.sheet_title));
+        ui.horizontal(|ui| {
+            caption(ui, s.sheet_title);
+            if sources.is_some() && !groups.is_empty() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(s.src_hover_hint).size(11.0).color(skin().text_faint));
+                });
+            }
+        });
         ui.add_space(10.0);
-        headline(ui, s, lang, ch);
-        if groups.is_empty() {
+        headline(ui, s, lang, ch, &ctx);
+        if groups.is_empty() && waiting {
+            super::power::running(ui, s.sheet_running);
+        } else if groups.is_empty() {
             ui.label(RichText::new(s.no_stats).size(12.0).color(skin().text_faint));
         } else {
-            groups_grid(ui, &groups);
+            groups_grid(ui, &groups, &ctx);
         }
         let all = &ch.stats.all;
         if !all.is_empty() {
@@ -55,6 +78,104 @@ struct Row {
     bad: bool,
     /// Bar under the row, 0..1 (hits against the biggest one, resistances against the cap).
     bar: Option<f32>,
+    /// The engine's name of the number, for "where it comes from".
+    key: Option<&'static str>,
+}
+
+/// Where the sheet's numbers come from, with what the tooltip needs.
+struct Sources<'a> {
+    s: &'a Bt,
+    lang: Language,
+    list: Option<&'a [StatSources]>,
+}
+
+impl Sources<'_> {
+    fn of(&self, key: Option<&str>) -> Option<&StatSources> {
+        let key = key?;
+        self.list?.iter().find(|x| x.key == key)
+    }
+}
+
+/// How many sources of a kind the tooltip lists.
+const SOURCES_SHOWN: usize = 10;
+
+/// A source's name: the item, the passive, the skill, or what Path of Building calls it.
+fn source_name(s: &Bt, r: &SourceRow) -> String {
+    match r.source.as_str() {
+        "Item" => r.name.clone(),
+        "Tree" => {
+            let tree = valtrix_build::data::passive_tree();
+            let name = r
+                .name
+                .parse::<u32>()
+                .ok()
+                .and_then(|id| tree.node(id))
+                .map_or(r.name.as_str(), |n| tree.name(n));
+            if name.is_empty() {
+                s.src_tree_node.to_owned()
+            } else {
+                format!("{} · {}", s.src_tree_node, gt::passive(name))
+            }
+        }
+        "Skill" => gt::gem(&r.name).to_owned(),
+        "Base" => s.src_base.to_owned(),
+        other if r.name.is_empty() => other.to_owned(),
+        other => format!("{other} · {}", r.name),
+    }
+}
+
+/// The tooltip of a number: its modifiers per source, the biggest first.
+fn sources_tooltip(ui: &mut Ui, c: &Sources<'_>, title: &str, st: &StatSources) {
+    let s = c.s;
+    ui.set_max_width(360.0);
+    ui.label(sb(fmt1(s.src_title_fmt, title), 13.0).color(skin().text));
+    for (kind, label, pct) in [
+        ("BASE", s.src_flat, false),
+        ("INC", s.src_increased, true),
+        ("MORE", s.src_more, true),
+    ] {
+        let mut rows: Vec<&SourceRow> = st.rows.iter().filter(|r| r.kind == kind).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        rows.sort_by(|a, b| b.value.abs().total_cmp(&a.value.abs()));
+        let total: f64 = rows.iter().map(|r| r.value).sum();
+        let text = |v: f64| {
+            let n = if v.fract().abs() < 0.05 {
+                group_int(v.abs(), c.lang)
+            } else {
+                format!("{:.1}", v.abs())
+            };
+            format!("{}{n}{}", if v < 0.0 { "−" } else { "+" }, if pct { "%" } else { "" })
+        };
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.label(sb(label.to_uppercase(), 11.0).color(skin().text_faint));
+            if kind != "MORE" {
+                ui.label(sb(text(total), 11.0).color(skin().text_dim));
+            }
+        });
+        egui::Grid::new(("sources", kind))
+            .num_columns(2)
+            .spacing(vec2(12.0, 1.0))
+            .show(ui, |ui| {
+                for r in rows.iter().take(SOURCES_SHOWN) {
+                    let color = if r.value < 0.0 { DANGER } else { skin().text };
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(sb(text(r.value), 12.0).color(color));
+                    });
+                    ui.label(RichText::new(source_name(s, r)).size(12.0).color(skin().text_dim));
+                    ui.end_row();
+                }
+            });
+        if rows.len() > SOURCES_SHOWN {
+            ui.label(
+                RichText::new(fmt1(s.src_more_rows_fmt, rows.len() - SOURCES_SHOWN))
+                    .size(11.0)
+                    .color(skin().text_faint),
+            );
+        }
+    }
 }
 
 struct Group {
@@ -70,6 +191,14 @@ fn row(label: &str, value: String, color: Color32) -> Row {
         note: None,
         bad: false,
         bar: None,
+        key: None,
+    }
+}
+
+fn keyed(label: &str, value: String, color: Color32, key: &'static str) -> Row {
+    Row {
+        key: Some(key),
+        ..row(label, value, color)
     }
 }
 
@@ -80,17 +209,17 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
     let mut out = Vec::new();
 
     let mut pool = Vec::new();
-    for (label, v, c, always) in [
-        (s.life, st.life, LIFE, true),
-        (s.energy_shield, st.energy_shield, ES, false),
-        (s.mana, st.mana, MANA, true),
+    for (label, v, c, always, key) in [
+        (s.life, st.life, LIFE, true, "Life"),
+        (s.energy_shield, st.energy_shield, ES, false, "EnergyShield"),
+        (s.mana, st.mana, MANA, true, "Mana"),
     ] {
         if let Some(v) = v.filter(|v| always || *v > 0.0) {
-            pool.push(row(label, int(v), c));
+            pool.push(keyed(label, int(v), c, key));
         }
     }
     if let Some(v) = st.spirit.filter(|v| *v > 0.0) {
-        let mut r = row(s.spirit, int(v), SPIRIT);
+        let mut r = keyed(s.spirit, int(v), SPIRIT, "Spirit");
         r.note = g("SpiritUnreserved").map(|u| fmt1(s.free_fmt, int(u)));
         pool.push(r);
     }
@@ -104,14 +233,14 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
 
     let mut def = Vec::new();
     if let Some(v) = st.armour {
-        let mut r = row(s.armour, int(v), ARMOUR);
+        let mut r = keyed(s.armour, int(v), ARMOUR, "Armour");
         r.note = g("PhysicalDamageReduction")
             .filter(|p| *p > 0.0)
             .map(|p| fmt1(s.phys_reduction_fmt, num1(p)));
         def.push(r);
     }
     if let Some(v) = st.evasion {
-        let mut r = row(s.evasion, int(v), EVASION);
+        let mut r = keyed(s.evasion, int(v), EVASION, "Evasion");
         r.note = g("EvadeChance")
             .or(g("EffectiveEvadeChance"))
             .map(|p| fmt1(s.evade_fmt, num1(p)));
@@ -125,10 +254,11 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
     }
     if let Some(v) = g("EffectiveMovementSpeedMod") {
         let pct = (v - 1.0) * 100.0;
-        let mut r = row(
+        let mut r = keyed(
             s.move_speed,
             format!("{}{}%", if pct >= 0.0 { "+" } else { "" }, num1(pct)),
             skin().text,
+            "MovementSpeed",
         );
         r.bad = pct < 0.0;
         def.push(r);
@@ -170,14 +300,21 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
     });
 
     let mut res = Vec::new();
-    for (label, v, key, c, capped) in [
-        (s.fire, st.fire_res, "FireResistOverCap", FIRE, true),
-        (s.cold, st.cold_res, "ColdResistOverCap", COLD, true),
-        (s.lightning, st.lightning_res, "LightningResistOverCap", LIGHTNING, true),
-        (s.chaos, st.chaos_res, "ChaosResistOverCap", CHAOS, false),
+    for (label, v, key, c, capped, src) in [
+        (s.fire, st.fire_res, "FireResistOverCap", FIRE, true, "FireResist"),
+        (s.cold, st.cold_res, "ColdResistOverCap", COLD, true, "ColdResist"),
+        (
+            s.lightning,
+            st.lightning_res,
+            "LightningResistOverCap",
+            LIGHTNING,
+            true,
+            "LightningResist",
+        ),
+        (s.chaos, st.chaos_res, "ChaosResistOverCap", CHAOS, false, "ChaosResist"),
     ] {
         if let Some(v) = v {
-            let mut r = row(label, format!("{}%", num1(v)), c);
+            let mut r = keyed(label, format!("{}%", num1(v)), c, src);
             r.bar = Some((v / RES_CAP) as f32);
             r.bad = if capped { v < RES_CAP } else { v < 0.0 };
             r.note = g(key).filter(|o| *o > 0.0).map(|o| fmt1(s.overcap_fmt, num1(o)));
@@ -196,7 +333,7 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
         (s.intelligence, "Int", "ReqInt", INT),
     ] {
         if let Some(v) = g(key).or(g(&key.to_ascii_lowercase())) {
-            let mut r = row(label, int(v), c);
+            let mut r = keyed(label, int(v), c, key);
             if let Some(q) = g(req).filter(|q| *q > 0.0) {
                 r.note = Some(fmt1(s.req_fmt, int(q)));
                 r.bad = q > v;
@@ -215,15 +352,25 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
         off.push(row(s.dot_dps, compact(v), skin().text));
     }
     if let Some(v) = g("Speed").filter(|v| *v > 0.0) {
-        off.push(row(s.speed, fmt1(s.per_sec_fmt, format!("{v:.2}")), skin().text));
+        off.push(keyed(
+            s.speed,
+            fmt1(s.per_sec_fmt, format!("{v:.2}")),
+            skin().text,
+            "Speed",
+        ));
     }
     if let Some(v) = g("CritChance").filter(|v| *v > 0.0) {
-        off.push(row(s.crit_chance, format!("{}%", num1(v)), skin().text));
+        off.push(keyed(s.crit_chance, format!("{}%", num1(v)), skin().text, "CritChance"));
     }
     if dps.is_some()
         && let Some(v) = g("CritMultiplier").filter(|v| *v > 0.0)
     {
-        off.push(row(s.crit_multi, format!("{}%", num1(v * 100.0)), skin().text));
+        off.push(keyed(
+            s.crit_multi,
+            format!("{}%", num1(v * 100.0)),
+            skin().text,
+            "CritMultiplier",
+        ));
     }
     if dps.is_some()
         && let Some(v) = g("HitChance").filter(|v| *v > 0.0)
@@ -265,13 +412,16 @@ fn sheet_groups(s: &Bt, lang: Language, ch: &Character) -> Vec<Group> {
 }
 
 /// The two numbers looked at first: damage and effective hit pool.
-fn headline(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character) {
+fn headline(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character, ctx: &Sources<'_>) {
     let g = |k: &str| ch.stats.get(k).filter(|v| *v > 0.0);
     let cells: Vec<(&str, String, Color32)> = [
         g("CombinedDPS")
             .or(g("TotalDPS"))
             .map(|v| (s.dps, compact(v), accent_hi())),
         g("TotalEHP").map(|v| (s.ehp, group_int(v, lang), EVASION)),
+        Some(ch.item_rarity())
+            .filter(|v| *v > 0.0)
+            .map(|v| (s.item_rarity, format!("+{}%", num1(v)), RARITY_RARE)),
     ]
     .into_iter()
     .flatten()
@@ -285,7 +435,13 @@ fn headline(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
         for (label, value, color) in cells {
-            let (r, _) = ui.allocate_exact_size(vec2(w, 54.0), Sense::hover());
+            let (r, resp) = ui.allocate_exact_size(vec2(w, 54.0), Sense::hover());
+            // The damage tile: the modifiers of the main skill's damage.
+            if label == s.dps
+                && let Some(st) = ctx.of(Some("Damage"))
+            {
+                resp.on_hover_ui(|ui| sources_tooltip(ui, ctx, s.src_damage, st));
+            }
             let p = ui.painter();
             p.rect(
                 r,
@@ -316,7 +472,7 @@ fn headline(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character) {
 /// Groups in two columns (pools, hits, attributes, recovery | defence, resistances,
 /// offence), each as tall as its content; the last box of the shorter column is
 /// stretched so both end on one line.
-fn groups_grid(ui: &mut Ui, groups: &[Group]) {
+fn groups_grid(ui: &mut Ui, groups: &[Group], ctx: &Sources<'_>) {
     let cols = if ui.available_width() > 330.0 { 2 } else { 1 };
     let gap = 8.0;
     let w = (ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32;
@@ -333,7 +489,7 @@ fn groups_grid(ui: &mut Ui, groups: &[Group]) {
                 let top = ui.cursor().top();
                 for (i, g) in col.iter().enumerate() {
                     let last = cols == 2 && i + 1 == col.len();
-                    group_box(ui, g, last.then(|| (Pair::new("sheet-columns", slot), top)));
+                    group_box(ui, g, last.then(|| (Pair::new("sheet-columns", slot), top)), ctx);
                 }
             });
         }
@@ -341,7 +497,7 @@ fn groups_grid(ui: &mut Ui, groups: &[Group]) {
 }
 
 /// `stretch`: the last box of a column pads its column (from `top`) to the other one.
-fn group_box(ui: &mut Ui, g: &Group, stretch: Option<(Pair, f32)>) {
+fn group_box(ui: &mut Ui, g: &Group, stretch: Option<(Pair, f32)>, ctx: &Sources<'_>) {
     Frame::new()
         .fill(skin().bg1)
         .stroke(Stroke::new(1.0, skin().border_soft))
@@ -352,7 +508,7 @@ fn group_box(ui: &mut Ui, g: &Group, stretch: Option<(Pair, f32)>) {
             ui.spacing_mut().item_spacing.y = 5.0;
             ui.label(sb(g.title.to_uppercase(), 11.0).color(skin().text_faint));
             for r in &g.rows {
-                stat_row(ui, r);
+                stat_row(ui, r, ctx);
             }
             if let Some((pair, top)) = stretch {
                 pad_to_pair(ui, Some(pair), top);
@@ -363,7 +519,7 @@ fn group_box(ui: &mut Ui, g: &Group, stretch: Option<(Pair, f32)>) {
 /// Height of one stat row.
 const ROW_H: f32 = 23.0;
 
-fn stat_row(ui: &mut Ui, r: &Row) {
+fn stat_row(ui: &mut Ui, r: &Row, ctx: &Sources<'_>) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
     let p = ui.painter();
     let dot = pos2(rect.left() + 3.0, rect.center().y);
@@ -422,7 +578,15 @@ fn stat_row(ui: &mut Ui, r: &Row) {
         (_, _, true) => Some(r.label.clone()),
         _ => None,
     };
-    if let Some(h) = hover {
+    if let Some(st) = ctx.of(r.key) {
+        resp.on_hover_ui(|ui| {
+            sources_tooltip(ui, ctx, &r.label, st);
+            if let Some(h) = &hover {
+                ui.add_space(6.0);
+                ui.label(RichText::new(h).size(11.0).color(skin().text_faint));
+            }
+        });
+    } else if let Some(h) = hover {
         resp.on_hover_text(h);
     }
 }

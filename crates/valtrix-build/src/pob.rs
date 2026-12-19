@@ -353,6 +353,8 @@ pub fn parse_xml(xml: &str) -> Result<Character, PobError> {
 
     // <Skills>
     let mut skills = Vec::new();
+    // Positions (in `skills`) of the groups a passive or an item grants.
+    let mut granted = Vec::new();
     if let Some(sk) = child(root, "Skills") {
         let sets: Vec<_> = sk.children().filter(|n| n.has_tag_name("SkillSet")).collect();
         let active = sk.attribute("activeSkillSet").unwrap_or("1");
@@ -429,9 +431,15 @@ pub fn parse_xml(xml: &str) -> Result<Character, PobError> {
                     dot_dps: st("TotalDotDPS").or(st("TotalDot")).filter(|v| *v > 0.0),
                 });
             }
+            if g.attribute("source")
+                .is_some_and(|src| src.starts_with("Tree:") || src.starts_with("Item:"))
+            {
+                granted.push(skills.len());
+            }
             skills.push(group);
         }
     }
+    drop_granted_duplicates(&mut skills, &granted);
     // Per-skill DPS from PoB's "Full DPS" list, attached to the group of that skill.
     for (name, dps) in full_dps {
         let base = name
@@ -466,25 +474,232 @@ pub fn parse_xml(xml: &str) -> Result<Character, PobError> {
         passives,
         tree_version,
         tree: tree_spec,
-        stats: Stats {
-            life: st("Life"),
-            energy_shield: st("EnergyShield"),
-            mana: st("Mana"),
-            spirit: st("Spirit"),
-            ward: st("Ward"),
-            armour: st("Armour"),
-            evasion: st("Evasion"),
-            fire_res: st("FireResist"),
-            cold_res: st("ColdResist"),
-            lightning_res: st("LightningResist"),
-            chaos_res: st("ChaosResist"),
-            block: st("EffectiveBlockChance").or(st("BlockChance")),
-            deflect: st("DeflectChance"),
-            all: all_stats,
-        },
+        stats: Stats::from_pairs(all_stats),
         weapon_set,
         pob_xml: Some(xml.into()),
+        notes: child(root, "Notes")
+            .and_then(|n| n.text())
+            .map(strip_color_codes)
+            .unwrap_or_default(),
     })
+}
+
+/// Drops Path of Building's colour codes (`^7`, `^xRRGGBB`) and trims the text.
+fn strip_color_codes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '^' {
+            match chars.peek() {
+                Some(d) if d.is_ascii_digit() => {
+                    chars.next();
+                    continue;
+                }
+                Some('x' | 'X') => {
+                    let rest: String = chars.clone().skip(1).take(6).collect();
+                    if rest.len() == 6 && rest.chars().all(|h| h.is_ascii_hexdigit()) {
+                        for _ in 0..7 {
+                            chars.next();
+                        }
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push(c);
+    }
+    out.replace("\r\n", "\n").trim().to_owned()
+}
+
+/// A named stage of a build: Path of Building's loadout, i.e. the passive tree, item
+/// set, skill set and configuration with the same title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loadout {
+    pub title: String,
+    /// 1-based position of the `<Spec>`.
+    pub spec: usize,
+    /// `<ItemSet id>` / `<SkillSet id>` / `<ConfigSet id>`; `None` keeps the active one.
+    pub item_set: Option<String>,
+    pub skill_set: Option<String>,
+    pub config_set: Option<String>,
+    /// The loadout the build was saved with.
+    pub active: bool,
+}
+
+/// The build's loadouts, one per passive tree, in Path of Building's order. Empty when
+/// the build has a single tree (nothing to switch).
+pub fn loadouts(xml: &str) -> Vec<Loadout> {
+    let opts = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        ..Default::default()
+    };
+    let Ok(doc) = roxmltree::Document::parse_with_options(xml, opts) else {
+        return Vec::new();
+    };
+    let root = doc.root_element();
+    let Some(tree) = child(root, "Tree") else {
+        return Vec::new();
+    };
+    let specs: Vec<_> = tree.children().filter(|n| n.has_tag_name("Spec")).collect();
+    if specs.len() < 2 {
+        return Vec::new();
+    }
+    let active_spec: usize = tree.attribute("activeSpec").and_then(|v| v.parse().ok()).unwrap_or(1);
+    // (id, title) of the sets under `holder`, and the active id.
+    let sets = |holder: &str, tag: &str, active: &str| -> (Vec<(String, String)>, String) {
+        let Some(h) = child(root, holder) else {
+            return (Vec::new(), String::new());
+        };
+        let list = h
+            .children()
+            .filter(|n| n.has_tag_name(tag))
+            .filter_map(|n| {
+                Some((
+                    n.attribute("id")?.to_owned(),
+                    n.attribute("title").unwrap_or("Default").trim().to_owned(),
+                ))
+            })
+            .collect();
+        (list, h.attribute(active).unwrap_or("1").to_owned())
+    };
+    let (items, active_items) = sets("Items", "ItemSet", "activeItemSet");
+    let (skills, active_skills) = sets("Skills", "SkillSet", "activeSkillSet");
+    let (configs, active_config) = sets("Config", "ConfigSet", "activeConfigSet");
+    // Path of Building's `GetLoadoutByName`: the set with the tree's title; a single
+    // set serves every loadout; without a match the active one stays.
+    let pick = |list: &[(String, String)], title: &str, active: &str| -> Option<String> {
+        match list {
+            [] => None,
+            [(id, _)] => Some(id.clone()),
+            _ => list
+                .iter()
+                .find(|(_, t)| t.eq_ignore_ascii_case(title))
+                .map(|(id, _)| id.clone())
+                .or_else(|| (!active.is_empty()).then(|| active.to_owned())),
+        }
+    };
+    specs
+        .iter()
+        .enumerate()
+        .map(|(i, spec)| {
+            let title = spec.attribute("title").unwrap_or("Default").trim().to_owned();
+            let item_set = pick(&items, &title, &active_items);
+            let skill_set = pick(&skills, &title, &active_skills);
+            let config_set = pick(&configs, &title, &active_config);
+            let same = |a: &Option<String>, b: &str| a.as_deref().is_none_or(|a| a == b);
+            Loadout {
+                active: i + 1 == active_spec
+                    && same(&item_set, &active_items)
+                    && same(&skill_set, &active_skills)
+                    && same(&config_set, &active_config),
+                title: if title.is_empty() { format!("#{}", i + 1) } else { title },
+                spec: i + 1,
+                item_set,
+                skill_set,
+                config_set,
+            }
+        })
+        .collect()
+}
+
+/// The build's XML with `loadout` made the active one. The numbers Path of Building
+/// saved (`<PlayerStat>`) are removed: they belong to the loadout it was saved with.
+pub fn with_loadout(xml: &str, loadout: &Loadout) -> String {
+    let mut out = set_attr(xml, "Tree", "activeSpec", &loadout.spec.to_string());
+    for (tag, attr, value) in [
+        ("Items", "activeItemSet", &loadout.item_set),
+        ("Skills", "activeSkillSet", &loadout.skill_set),
+        ("Config", "activeConfigSet", &loadout.config_set),
+    ] {
+        if let Some(v) = value {
+            out = set_attr(&out, tag, attr, v);
+        }
+    }
+    // <PlayerStat stat=".." value=".."/> lines.
+    let mut clean = String::with_capacity(out.len());
+    let mut rest = out.as_str();
+    while let Some(at) = rest.find("<PlayerStat ") {
+        clean.push_str(&rest[..at]);
+        match rest[at..].find("/>") {
+            Some(end) => rest = &rest[at + end + 2..],
+            None => {
+                rest = &rest[at..];
+                break;
+            }
+        }
+    }
+    clean.push_str(rest);
+    clean
+}
+
+/// Sets attribute `attr` on the first `<tag …>` opening tag of `xml`.
+fn set_attr(xml: &str, tag: &str, attr: &str, value: &str) -> String {
+    let open = format!("<{tag}");
+    let mut from = 0;
+    let start = loop {
+        let Some(at) = xml[from..].find(&open).map(|i| i + from) else {
+            return xml.to_owned();
+        };
+        let next = xml[at + open.len()..].chars().next();
+        if next.is_some_and(|c| c.is_whitespace() || c == '>' || c == '/') {
+            break at;
+        }
+        from = at + open.len();
+    };
+    let Some(end) = xml[start..].find('>').map(|i| i + start) else {
+        return xml.to_owned();
+    };
+    let head = &xml[start..end];
+    let key = format!(" {attr}=\"");
+    let new_head = match head.find(&key) {
+        Some(k) => {
+            let v0 = k + key.len();
+            let v1 = head[v0..].find('"').map_or(head.len(), |i| i + v0);
+            format!("{}{}{}", &head[..v0], value, &head[v1..])
+        }
+        None => {
+            let (body, slash) = match head.strip_suffix('/') {
+                Some(b) => (b, "/"),
+                None => (head, ""),
+            };
+            format!("{}{key}{value}\"{slash}", body.trim_end())
+        }
+    };
+    format!("{}{}{}", &xml[..start], new_head, &xml[end..])
+}
+
+/// A skill a passive or an item grants is its own `<Skill>` group in Path of Building.
+/// When the build also has that skill in a group of its own (the one the supports are
+/// in), the bare granted group is the same skill a second time: it is left out.
+fn drop_granted_duplicates(skills: &mut Vec<SkillGroup>, granted: &[usize]) {
+    let key = |g: &SkillGroup| {
+        g.main().map(|m| {
+            if m.skill_id.is_empty() {
+                m.name.to_lowercase()
+            } else {
+                m.skill_id.to_lowercase()
+            }
+        })
+    };
+    let drop: Vec<usize> = granted
+        .iter()
+        .copied()
+        .filter(|&i| {
+            let g = &skills[i];
+            g.gems.len() == 1
+                && !g.main_skill
+                && skills
+                    .iter()
+                    .enumerate()
+                    .any(|(j, o)| j != i && !granted.contains(&j) && key(o).is_some() && key(o) == key(g))
+        })
+        .collect();
+    let mut i = 0;
+    skills.retain(|_| {
+        i += 1;
+        !drop.contains(&(i - 1))
+    });
 }
 
 fn child<'a, 'i>(n: roxmltree::Node<'a, 'i>, name: &str) -> Option<roxmltree::Node<'a, 'i>> {
@@ -757,6 +972,66 @@ mod tests {
 
     const FIXTURE_XML: &str = include_str!("../../../tests/fixtures/build/pob-build.xml");
     const FIXTURE_CODE: &str = include_str!("../../../tests/fixtures/build/pob-build.txt");
+
+    #[test]
+    fn loadouts_and_notes() {
+        let xml = r#"<PathOfBuilding2><Build level="90" className="Monk" mainSocketGroup="1">
+            <PlayerStat stat="Life" value="1200"/></Build>
+            <Notes>^xFF0000Level with ^7Tempest Bell
+second line</Notes>
+            <Tree activeSpec="2"><Spec title="Acts" nodes="1,2"/><Spec title="Maps" nodes="1,2,3"/></Tree>
+            <Items activeItemSet="2"><ItemSet id="1" title="Acts"/><ItemSet id="2" title="Maps"/></Items>
+            <Skills activeSkillSet="1"><SkillSet id="1"><Skill><Gem nameSpec="Spark" skillId="SparkPlayer"/></Skill></SkillSet></Skills>
+            </PathOfBuilding2>"#;
+        let c = parse_xml(xml).unwrap();
+        assert_eq!(c.notes, "Level with Tempest Bell\nsecond line");
+        assert_eq!(c.passives, 3);
+        let l = loadouts(xml);
+        assert_eq!(l.len(), 2);
+        assert_eq!((l[0].title.as_str(), l[0].active, l[1].active), ("Acts", false, true));
+        assert_eq!(l[0].item_set.as_deref(), Some("1"));
+        // A single skill set serves every loadout.
+        assert_eq!(l[0].skill_set.as_deref(), Some("1"));
+        let acts = with_loadout(xml, &l[0]);
+        assert!(acts.contains(r#"<Tree activeSpec="1">"#) && acts.contains(r#"<Items activeItemSet="1">"#));
+        assert!(!acts.contains("PlayerStat"));
+        let c = parse_xml(&acts).unwrap();
+        assert_eq!((c.passives, c.stats.life), (2, None));
+        assert!(loadouts("<PathOfBuilding2><Tree><Spec/></Tree></PathOfBuilding2>").is_empty());
+        assert_eq!(
+            set_attr("<A><Tree/></A>", "Tree", "activeSpec", "3"),
+            r#"<A><Tree activeSpec="3"/></A>"#
+        );
+        assert_eq!(set_attr("<TreeView x=\"1\"/>", "Tree", "a", "3"), "<TreeView x=\"1\"/>");
+    }
+
+    #[test]
+    fn granted_skill_is_not_listed_twice() {
+        let xml = r#"<PathOfBuilding2><Build level="90" className="Monk" mainSocketGroup="1"/>
+            <Skills activeSkillSet="1"><SkillSet id="1">
+            <Skill enabled="true"><Gem nameSpec="Herald of Chayula" skillId="HeraldOfChayulaPlayer" level="20"/>
+              <Gem nameSpec="Profanity" skillId="SupportProfanityPlayer" level="1"/></Skill>
+            <Skill enabled="true" source="Tree:34817"><Gem nameSpec="Herald of Chayula" skillId="HeraldOfChayulaPlayer" level="20"/></Skill>
+            <Skill enabled="true" source="Item:6:Robe"><Gem nameSpec="Withering Presence" skillId="WitheringPresencePlayer" level="1"/></Skill>
+            <Skill enabled="true" source="Tree:1"><Gem nameSpec="Into the Breach" skillId="IntoTheBreachPlayer" level="20"/>
+              <Gem nameSpec="Clarity I" skillId="SupportClarityPlayer" level="1"/></Skill>
+            </SkillSet></Skills></PathOfBuilding2>"#;
+        let c = parse_xml(xml).unwrap();
+        let names: Vec<(&str, usize)> = c
+            .skills
+            .iter()
+            .map(|g| (g.main().unwrap().name.as_str(), g.pob_index))
+            .collect();
+        // The bare granted Herald goes; a granted skill without a twin and one with supports stay.
+        assert_eq!(
+            names,
+            [
+                ("Herald of Chayula", 1),
+                ("Withering Presence", 3),
+                ("Into the Breach", 4)
+            ]
+        );
+    }
 
     #[test]
     fn round_trip() {

@@ -134,6 +134,38 @@ fn ranking(ui: &mut Ui, s: &Bt, icons: &Icons, r: &SupportRank) {
     let full = r.supports >= MAX_SUPPORTS;
     let weakest = current.last().cloned();
 
+    // The skill gem itself, improved.
+    if let Some(g) = &r.gem {
+        let mut ups: Vec<(String, f64)> = Vec::new();
+        if let Some(p) = g.level_up.and_then(|x| pct_change(x.dps, r.base.dps)) {
+            ups.push((fmt2(s.gem_level_fmt, g.level, g.level + 1), p));
+        }
+        if let Some(p) = g.quality_max.and_then(|x| pct_change(x.dps, r.base.dps)) {
+            ups.push((fmt2(s.gem_quality_fmt, g.quality, 20), p));
+        }
+        if !ups.is_empty() {
+            ui.label(sb(s.gem_up_title.to_uppercase(), 11.0).color(skin().text_faint));
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 4.0);
+                for (label, p) in ups {
+                    let c = gain_color(p);
+                    super::pill(
+                        ui,
+                        &format!("{label}:  {}", signed_pct(p)),
+                        semibold(12.5),
+                        lerp_color(c, skin().text, 0.3),
+                        skin().bg1,
+                        c.gamma_multiply(0.4),
+                        vec2(10.0, 6.0),
+                    )
+                    .on_hover_text(s.gem_up_tip);
+                }
+            });
+            ui.add_space(14.0);
+        }
+    }
+
     ui.label(sb(fmt2(s.sup_now_fmt, r.supports, MAX_SUPPORTS).to_uppercase(), 11.0).color(skin().text_faint));
     ui.add_space(4.0);
     if current.is_empty() {

@@ -158,6 +158,36 @@ pub struct EngineCalc {
     pub minion: f64,
     /// Average hit per damage type, largest first; types without damage left out.
     pub split: Vec<(Element, f64)>,
+    /// The skill's other numbers.
+    pub facts: SkillFacts,
+}
+
+/// What Path of Building shows about a skill besides its damage (0 = not there).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SkillFacts {
+    /// Uses per second.
+    pub speed: f64,
+    pub crit_chance: f64,
+    /// Critical damage multiplier (2.0 = 200%).
+    pub crit_multi: f64,
+    pub hit_chance: f64,
+    /// Average damage of one use.
+    pub average: f64,
+    pub mana_cost: f64,
+    pub life_cost: f64,
+    /// Seconds.
+    pub cooldown: f64,
+    pub duration: f64,
+    /// Area radius in metres.
+    pub radius: f64,
+    pub projectiles: f64,
+    /// Chances per hit, %.
+    pub ignite: f64,
+    pub bleed: f64,
+    pub poison: f64,
+    pub shock: f64,
+    pub freeze: f64,
+    pub electrocute: f64,
 }
 
 impl EngineCalc {
@@ -305,6 +335,32 @@ pub struct Stats {
 }
 
 impl Stats {
+    /// From computed stats by their Path of Building names.
+    pub fn from_pairs(all: Vec<(String, f64)>) -> Self {
+        let st = |k: &str| {
+            all.iter()
+                .find(|(n, _)| n == k)
+                .map(|(_, v)| *v)
+                .filter(|v| v.is_finite())
+        };
+        Self {
+            life: st("Life"),
+            energy_shield: st("EnergyShield"),
+            mana: st("Mana"),
+            spirit: st("Spirit"),
+            ward: st("Ward"),
+            armour: st("Armour"),
+            evasion: st("Evasion"),
+            fire_res: st("FireResist"),
+            cold_res: st("ColdResist"),
+            lightning_res: st("LightningResist"),
+            chaos_res: st("ChaosResist"),
+            block: st("EffectiveBlockChance").or(st("BlockChance")),
+            deflect: st("DeflectChance"),
+            all,
+        }
+    }
+
     /// A computed stat by its PoB name (`TotalEHP`, `FireMaximumHitTaken`, …).
     pub fn get(&self, name: &str) -> Option<f64> {
         self.all
@@ -363,6 +419,8 @@ pub struct Character {
     pub weapon_set: u8,
     /// The Path of Building XML the build was read from (for the damage engine).
     pub pob_xml: Option<std::sync::Arc<str>>,
+    /// The author's notes (Path of Building's Notes tab), colour codes removed.
+    pub notes: String,
 }
 
 impl Character {
@@ -374,6 +432,39 @@ impl Character {
             .filter_map(|(i, s)| s.best_dps().map(|d| (i, d)))
             .max_by(|a, b| a.1.dps.total_cmp(&b.1.dps))
     }
+
+    /// Increased rarity of items found, summed from the worn items and jewels (Path
+    /// of Building does not compute it). Flasks and charms only give it during
+    /// their effect and are left out. With two weapon sets, the larger total.
+    pub fn item_rarity(&self) -> f64 {
+        let total = |swap: bool| -> f64 {
+            self.equipment
+                .iter()
+                .filter(|i| matches!(i.slot.as_str(), "Weapon2" | "Offhand2") == swap || !is_weapon_slot(&i.slot))
+                .chain(&self.jewels)
+                .flat_map(|i| &i.mods)
+                .filter_map(|(_, m)| rarity_mod(m))
+                .sum()
+        };
+        total(false).max(total(true))
+    }
+}
+
+fn is_weapon_slot(slot: &str) -> bool {
+    matches!(slot, "Weapon" | "Offhand" | "Weapon2" | "Offhand2")
+}
+
+/// `15% increased Rarity of Items found` → 15 (`reduced` → negative); `None` for
+/// other lines, including conditional ones (`… during Effect`).
+fn rarity_mod(line: &str) -> Option<f64> {
+    let l = line.trim().to_ascii_lowercase();
+    let head = l.strip_suffix("rarity of items found")?.trim_end();
+    let (num, sign) = match head.strip_suffix("increased") {
+        Some(n) => (n, 1.0),
+        None => (head.strip_suffix("reduced")?, -1.0),
+    };
+    let num = num.trim().strip_suffix('%')?.trim_start_matches('+');
+    num.parse::<f64>().ok().map(|v| v * sign)
 }
 
 // ---------------------------------------------------------------------------
@@ -530,6 +621,7 @@ pub fn parse_character(text: &str) -> Result<Character, ParseError> {
         stats,
         weapon_set: 0,
         pob_xml: None,
+        notes: String::new(),
     })
 }
 
@@ -797,6 +889,39 @@ mod tests {
         assert_eq!(c.stats.chaos_res, Some(100.0));
         assert_eq!(c.keystones.len(), 3);
         assert_eq!(c.passives, 118);
+    }
+
+    #[test]
+    fn item_rarity_from_gear() {
+        assert_eq!(rarity_mod("15% increased Rarity of Items found"), Some(15.0));
+        assert_eq!(rarity_mod("10% reduced Rarity of Items found"), Some(-10.0));
+        assert_eq!(rarity_mod("25% increased Rarity of Items found during Effect"), None);
+        assert_eq!(rarity_mod("+80 to maximum Life"), None);
+
+        let mut c = parse_character(r#"{"name":"A","level":3}"#).unwrap();
+        let item = |slot: &str, line: &str| Item {
+            slot: slot.to_owned(),
+            name: String::new(),
+            type_line: "X".into(),
+            base_type: String::new(),
+            rarity: Rarity::Rare,
+            icon: None,
+            item_level: None,
+            level_req: None,
+            corrupted: false,
+            mods: vec![(ModKind::Explicit, line.to_owned())],
+            properties: Vec::new(),
+            socketed: Vec::new(),
+        };
+        c.equipment = vec![
+            item("Ring", "20% increased Rarity of Items found"),
+            item("Helm", "12% increased Rarity of Items found"),
+            item("Weapon", "5% increased Rarity of Items found"),
+            item("Weapon2", "7% increased Rarity of Items found"),
+        ];
+        c.flasks = vec![item("Charm", "25% increased Rarity of Items found during Effect")];
+        // The larger of the two weapon sets, whichever is active.
+        assert_eq!(c.item_rarity(), 39.0);
     }
 
     #[test]

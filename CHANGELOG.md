@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.16]
+
+### Added
+
+- **Build: upgrade for the build**. "Find similar" of an equipped item of a Path of Building
+  build has a weighted search, like Path of Building's own: every modifier the slot can roll is
+  valued by what it adds to your damage, your effective HP or both, and the trade site opens
+  with the best items first. Only a link is built.
+- **Build: best amulet anoints** on the Passives tab: every notable that can be anointed, tried
+  on your build, by damage and by effective HP.
+- **Build: "What if"** on the Passives tab: click passives on the tree to take them with the
+  path or refund them, and see what changes. The build itself is not changed.
+- **Build: build stages**. A build with several Path of Building loadouts (trees with their
+  item, skill and configuration sets) has a list to switch between them.
+- **Build: the author's notes** from Path of Building, under the equipment.
+- **Build: where a number comes from**. Hovering life, resistances, attributes and the other
+  numbers of the character sheet lists the items, passives and skills behind them.
+- **Build: skill numbers** in the damage tooltip: average damage, speed, costs, cooldown,
+  area radius and ailment chances.
+- **Build: the skill gem itself** on the Supports tab: what one more level and full quality give.
+- **Build: rarity of items found** on top of the character sheet, summed from the gear.
+
+### Fixed
+
+- **Build**: a skill granted by a passive or an item was listed twice when the build also has
+  it in a group of its own.
+
 ## [0.2.15]
 
 ### Changed
@@ -508,7 +535,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.15...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.16...HEAD
+[0.2.16]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.15...v0.2.16
 [0.2.15]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.14...v0.2.15
 [0.2.14]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.13...v0.2.14
 [0.2.13]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.12...v0.2.13

@@ -109,6 +109,7 @@ pub static BT: Bt = Bt {
     crit_chance: "Kritische Trefferchance",
     crit_multi: "Krit. Multiplikator",
     hit_chance: "Trefferchance",
+    item_rarity: "Seltenheit",
     life_regen: "Lebensregeneration",
     mana_regen: "Manaregeneration",
     es_regen: "ES-Aufladung / Regen.",

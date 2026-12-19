@@ -1204,6 +1204,7 @@ mod tests {
             stats: Stats::default(),
             weapon_set: 1,
             pob_xml: None,
+            notes: String::new(),
         }
     }
 

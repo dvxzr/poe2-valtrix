@@ -153,6 +153,86 @@ strings! {
     crit_chance: "Шанс крит. удара", "Crit chance";
     crit_multi: "Множитель крита", "Crit multiplier";
     hit_chance: "Шанс попадания", "Hit chance";
+    item_rarity: "Редкость", "Rarity";
+
+    // Skill numbers (damage tooltip)
+    facts_title: "Числа умения", "Skill numbers";
+    fact_average: "Средний урон за применение", "Average damage per use";
+    fact_mana: "Стоимость маны", "Mana cost";
+    fact_life: "Стоимость здоровья", "Life cost";
+    fact_cooldown: "Перезарядка", "Cooldown";
+    fact_duration: "Длительность", "Duration";
+    fact_radius: "Радиус области", "Area radius";
+    fact_projectiles: "Снаряды", "Projectiles";
+    fact_ignite: "Шанс поджога", "Ignite chance";
+    fact_bleed: "Шанс кровотечения", "Bleed chance";
+    fact_poison: "Шанс отравления", "Poison chance";
+    fact_shock: "Шанс шока", "Shock chance";
+    fact_freeze: "Шанс заморозки", "Freeze chance";
+    fact_electrocute: "Шанс электрошока", "Electrocute chance";
+    seconds_fmt: "{} с", "{} s";
+    metres_fmt: "{} м", "{} m";
+
+    // Tree "what if"
+    whatif_toggle: "Что если", "What if";
+    whatif_tip: "Клик по пассивке на дереве берёт её вместе с путём или возвращает вместе с зависящими от неё. Билд не меняется.",
+        "A click on a passive on the tree takes it with the path to it, or refunds it with what depends on it. The build is not changed.";
+    whatif_hint: "Кликните по пассивке на дереве ниже: неаллоцированная берётся вместе с путём, аллоцированная возвращается.",
+        "Click a passive on the tree below: an unallocated one is taken with its path, an allocated one is refunded.";
+    whatif_changes_fmt: "Взято: {} · возвращено: {}", "Taken: {} · refunded: {}";
+    whatif_points_fmt: "очков: {} → {}", "points: {} → {}";
+    whatif_reset: "Сбросить", "Reset";
+    whatif_undo: "Отменить шаг", "Undo";
+    whatif_same: "Числа билда не меняются.", "The build's numbers do not change.";
+
+    // Amulet anoints
+    anoint_title: "Лучшие зачарования амулета", "Best amulet anoints";
+    anoint_hint: "Каждая значимая пассивка, которую можно нанести на амулет, проверена на вашем билде без текущего зачарования.",
+        "Every notable that can be anointed on the amulet, tried on your build without its current anoint.";
+    anoint_running: "Проверяю зачарования…", "Trying the anoints…";
+    anoint_now_fmt: "Сейчас: {} ({})", "Now: {} ({})";
+    anoint_no_amulet: "Амулет не надет: пассивки посчитаны как просто добавленные.",
+        "No amulet is worn: the notables are counted as simply added.";
+    anoint_checked_fmt: "Проверено пассивок: {}", "Notables tried: {}";
+
+    // Skill gem improved (Supports tab)
+    gem_up_title: "Сам камень умения", "The skill gem itself";
+    gem_level_fmt: "Уровень {} → {}", "Level {} → {}";
+    gem_quality_fmt: "Качество {}% → {}%", "Quality {}% → {}%";
+    gem_up_tip: "Что даст умению камень на уровень выше или с полным качеством.",
+        "What a gem one level higher, or with full quality, gives the skill.";
+
+    // Where a number comes from
+    src_hover_hint: "наведите на число — откуда оно", "hover a number to see its sources";
+    sheet_running: "Path of Building считает характеристики…", "Path of Building is calculating the sheet…";
+    src_title_fmt: "{}: откуда берётся", "{}: where it comes from";
+    src_damage: "Урон основного умения", "Main skill damage";
+    src_flat: "Плоские значения", "Flat";
+    src_increased: "Увеличение", "Increased";
+    src_more: "Множители (больше)", "More multipliers";
+    src_more_rows_fmt: "и ещё {}", "and {} more";
+    src_tree_node: "Дерево", "Tree";
+    src_base: "База", "Base";
+
+    // Weighted upgrade search
+    upg_title: "Апгрейд для билда", "Upgrade for the build";
+    upg_hint: "Поиск по весам: каждый мод оценён по тому, сколько он даёт именно этому билду. Откроется торговый сайт, лучшие предметы сверху.",
+        "A weighted search: every modifier is valued by what it adds to this build. The trade site opens with the best items first.";
+    upg_both: "Урон и защита", "Damage and defence";
+    upg_damage: "Урон", "Damage";
+    upg_defence: "Защита", "Defence";
+    upg_search: "Найти апгрейд", "Find an upgrade";
+    upg_running: "Считаю веса модов…", "Weighing the modifiers…";
+    upg_nothing: "Ни один мод этого слота не улучшает билд по выбранной мере.",
+        "No modifier of this slot improves the build by the chosen measure.";
+
+    // Loadouts and notes
+    loadout_label: "Стадия билда", "Build stage";
+    loadout_tip: "Наборы Path of Building: дерево, предметы, умения и настройки с одним названием.",
+        "Path of Building loadouts: the tree, items, skills and options with the same title.";
+    loadout_other: "не та стадия, с которой сохранён билд — числа пересчитаны движком",
+        "not the stage the build was saved with: the numbers are recalculated by the engine";
+    notes_title: "Заметки автора билда", "The build author's notes";
     life_regen: "Регенерация здоровья", "Life regeneration";
     mana_regen: "Регенерация маны", "Mana regeneration";
     es_regen: "Восстановление щита", "ES recharge / regen";

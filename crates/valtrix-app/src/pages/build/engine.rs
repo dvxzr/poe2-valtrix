@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use valtrix_build::damage::Element;
-use valtrix_build::{Character, EngineCalc};
+use valtrix_build::{Character, EngineCalc, SkillFacts};
 use valtrix_pobcalc::GroupCalc;
 
 use crate::engine::{EngineService, Poll};
@@ -126,6 +126,25 @@ fn merge(ch: &Character, groups: &[GroupCalc], weapon_set: u8) -> Character {
             poison: c.poison_dps,
             minion: c.minion_dps,
             split,
+            facts: SkillFacts {
+                speed: c.info.speed,
+                crit_chance: c.info.crit_chance,
+                crit_multi: c.info.crit_multi,
+                hit_chance: c.info.hit_chance,
+                average: c.info.average,
+                mana_cost: c.info.mana_cost,
+                life_cost: c.info.life_cost,
+                cooldown: c.info.cooldown,
+                duration: c.info.duration,
+                radius: c.info.radius,
+                projectiles: c.info.projectiles,
+                ignite: c.info.ignite,
+                bleed: c.info.bleed,
+                poison: c.info.poison,
+                shock: c.info.shock,
+                freeze: c.info.freeze,
+                electrocute: c.info.electrocute,
+            },
         });
     }
     out

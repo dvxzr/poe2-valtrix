@@ -109,6 +109,7 @@ pub static BT: Bt = Bt {
     crit_chance: "Шанс крит. удару",
     crit_multi: "Множник криту",
     hit_chance: "Шанс влучання",
+    item_rarity: "Рідкісність",
     life_regen: "Регенерація здоров’я",
     mana_regen: "Регенерація мани",
     es_regen: "Відновлення щита",

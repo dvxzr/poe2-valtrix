@@ -100,12 +100,19 @@ pub(super) struct Similar {
     share: f64,
     league: String,
     league_name: String,
+    /// The weighted search for an upgrade (Path of Building builds, equipment slots).
+    upgrade: Option<super::upgrade::Upgrade>,
 }
 
 impl Similar {
     /// `None` when the item's text cannot be read.
     pub(super) fn new(item: &Item, ctx: &TradeCtx) -> Option<Self> {
-        Self::build(item, &ctx.league, &ctx.league_name, &ctx.defaults)
+        let mut out = Self::build(item, &ctx.league, &ctx.league_name, &ctx.defaults)?;
+        out.upgrade = ctx
+            .xml
+            .as_ref()
+            .and_then(|xml| super::upgrade::Upgrade::new(item, xml, &ctx.league, ctx.defaults.max_age_days));
+        Some(out)
     }
 
     fn build(item: &Item, league: &str, league_name: &str, defaults: &FilterDefaults) -> Option<Self> {
@@ -177,6 +184,7 @@ impl Similar {
             share: defaults.damage_defence_pct.clamp(0.5, 1.0),
             league: league.to_owned(),
             league_name: league_name.to_owned(),
+            upgrade: None,
         };
         out.apply_share();
         Some(out)
@@ -220,7 +228,15 @@ impl Similar {
     }
 
     /// Draws the popup; false once it is closed.
-    pub(super) fn show(&mut self, ctx: &egui::Context, t: &Tr, s: &Bt, lang: Language, icons: &Icons) -> bool {
+    pub(super) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        t: &Tr,
+        s: &Bt,
+        lang: Language,
+        icons: &Icons,
+        svc: &crate::engine::EngineService,
+    ) -> bool {
         let color = gear::rarity(self.item.rarity);
         let mut close = false;
         let modal = Modal::new(egui::Id::unique("find-similar"))
@@ -241,13 +257,17 @@ impl Similar {
                     self.scope_chips(ui, lang);
                     ui.add_space(4.0);
                 }
-                let max_h = (ui.ctx().content_rect().height() - 330.0).max(140.0);
+                let max_h =
+                    (ui.ctx().content_rect().height() - if self.upgrade.is_some() { 430.0 } else { 330.0 }).max(140.0);
                 ScrollArea::vertical()
                     .max_height(max_h)
                     .auto_shrink([false, true])
                     .show(ui, |ui| self.rows(ui, t, s, lang));
                 ui.add_space(4.0);
                 self.footer(ui, s);
+                if let Some(u) = &mut self.upgrade {
+                    u.show(ui, s, svc);
+                }
             });
         !(close || modal.should_close())
     }

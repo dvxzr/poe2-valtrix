@@ -25,7 +25,7 @@ pub mod sources;
 pub use local::LocalBuild;
 pub use model::{
     Attribute, Character, EngineCalc, Gem, Item, Keystone, MainSkillCalc, ModKind, ParseError, Rarity, SkillDps,
-    SkillGroup, Stats, TreeSpec, WeaponSets, parse_character, strip_markup,
+    SkillFacts, SkillGroup, Stats, TreeSpec, WeaponSets, parse_character, strip_markup,
 };
 pub use pob::{Input, PobError, PobLink};
 pub use profile::{ParsedLink, ProfileRef};

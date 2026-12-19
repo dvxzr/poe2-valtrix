@@ -32,6 +32,7 @@ pub(crate) mod strings;
 mod supports;
 mod trade;
 mod tree;
+mod upgrade;
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -248,6 +249,13 @@ pub struct BuildPage {
     refreshing: HashMap<u64, u64>,
     /// The last refresh: build id, error (if any), when.
     refresh_note: Option<(u64, Option<String>, Instant)>,
+    /// The shown build's loadouts (by the build's XML).
+    loadouts: Option<(u64, Arc<Vec<valtrix_build::pob::Loadout>>)>,
+    /// The loadout picked instead of the one the build was saved with.
+    loadout: Option<usize>,
+    /// The build with the picked loadout: source build's address, loadout, the
+    /// character, and whether its sheet has the engine's numbers yet.
+    loadout_ch: Option<(usize, usize, Arc<Character>, bool)>,
 }
 
 impl BuildPage {
@@ -313,6 +321,9 @@ impl BuildPage {
             supports_group: None,
             refreshing: HashMap::new(),
             refresh_note: None,
+            loadouts: None,
+            loadout: None,
+            loadout_ch: None,
         }
     }
 
@@ -630,7 +641,7 @@ impl BuildPage {
             }
         }
         if let Some(p) = &mut self.similar
-            && !p.show(ui.ctx(), t, s, lang, &self.icons)
+            && !p.show(ui.ctx(), t, s, lang, &self.icons, &self.engine.svc)
         {
             self.similar = None;
         }
@@ -1343,7 +1354,36 @@ impl BuildPage {
             self.weapon_set_for = key;
             self.weapon_set = self.dev_weapon_set.unwrap_or(1);
             self.supports_group = None;
-            self.power.plan = None;
+            self.power.reset();
+            self.loadout = None;
+            self.loadout_ch = None;
+        }
+        // Another loadout of the build: its tree, items, skills and options, with the
+        // sheet from the engine (the saved numbers belong to the saved loadout).
+        let lists = self.loadouts_of(ch);
+        let switched = self.loadout_character(ch, &lists);
+        let waiting_sheet = self.loadout_ch.as_ref().is_some_and(|c| !c.3) && switched.is_some();
+        let ch: &Character = switched.as_deref().unwrap_or(ch);
+        if lists.len() > 1 {
+            let active = lists.iter().position(|l| l.active).unwrap_or(0);
+            let mut pick = self.loadout.unwrap_or(active);
+            let options: Vec<(usize, String)> = lists.iter().enumerate().map(|(i, l)| (i, l.title.clone())).collect();
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(s.loadout_label).size(12.5).color(skin().text_dim));
+                if dropdown(ui, "build-loadout", 260.0, &mut pick, &options)
+                    .on_hover_text(s.loadout_tip)
+                    .changed()
+                    || Some(pick) != self.loadout && pick != active
+                {
+                    self.loadout = Some(pick);
+                    self.power.reset();
+                    self.supports_group = None;
+                }
+                if pick != active {
+                    ui.label(RichText::new(s.loadout_other).size(12.0).color(WARN));
+                }
+            });
+            ui.add_space(10.0);
         }
         // Every skill's damage for the shown weapon set, once the Path of Building
         // engine has calculated it.
@@ -1392,23 +1432,44 @@ impl BuildPage {
                 ui.add_space(14.0);
                 let overlay = self.power.overlay(s, &self.engine.svc, xml);
                 self.tree.show_with(ui, s, &self.icons, ch, overlay.as_ref());
+                if let Some(id) = self.tree.clicked.take() {
+                    let allocated = ch.tree.as_ref().map_or(&[][..], |t| t.nodes.as_slice());
+                    self.power.click(id, allocated);
+                }
             }
             (CharTab::Supports, Some(xml)) => {
                 supports::show(ui, s, &self.icons, &self.engine.svc, xml, ch, &mut self.supports_group)
             }
             (CharTab::Conditions, Some(xml)) => conditions::show(ui, s, lang, &self.engine.svc, xml),
-            _ => self.character_tab(ui, t, s, lang, ch, calc),
+            _ => self.character_tab(ui, t, s, lang, ch, calc, waiting_sheet),
         }
         ui.add_space(12.0);
         ui.label(RichText::new(s.data_note).size(12.0).italics().color(skin().text_faint));
     }
 
     /// Paper doll, character sheet, skills and the tree.
-    fn character_tab(&mut self, ui: &mut Ui, t: &Tr, s: &Bt, lang: Language, ch: &Character, calc: engine::Status) {
+    #[allow(clippy::too_many_arguments)]
+    fn character_tab(
+        &mut self,
+        ui: &mut Ui,
+        t: &Tr,
+        s: &Bt,
+        lang: Language,
+        ch: &Character,
+        calc: engine::Status,
+        waiting_sheet: bool,
+    ) {
+        // Where the sheet's numbers come from (Path of Building builds).
+        let sources = ch
+            .pob_xml
+            .as_ref()
+            .and_then(|xml| self.engine.svc.breakdown(xml).ready().cloned());
+        let sources = sources.as_deref().map(Vec::as_slice);
         // Character screen: paper doll left, sheet right (stacked when narrow).
         let gap = 12.0;
         let avail = ui.available_width();
-        let trade = self.trade_ctx(lang);
+        let mut trade = self.trade_ctx(lang);
+        trade.xml = ch.pob_xml.clone();
         if let Some(i) = self.dev_similar.take()
             && let Some(item) = ch.equipment.get(i)
         {
@@ -1425,21 +1486,89 @@ impl BuildPage {
                 });
                 ui.vertical(|ui| {
                     ui.set_width(avail - doll_w - gap);
-                    sheet::sheet_card(ui, s, lang, ch, Some(Pair::new("character-cards", 1)));
+                    let pair = Some(Pair::new("character-cards", 1));
+                    sheet::sheet_card(ui, s, lang, ch, pair, sources, waiting_sheet);
                 });
             });
         } else {
             doll::doll_card(ui, t, s, &self.icons, ch, &mut self.weapon_set, Some(&trade), None);
             ui.add_space(gap);
-            sheet::sheet_card(ui, s, lang, ch, None);
+            sheet::sheet_card(ui, s, lang, ch, None, sources, waiting_sheet);
         }
         self.open_similar(&trade);
+        if !ch.notes.is_empty() {
+            ui.add_space(12.0);
+            card(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let lines = ch.notes.lines().count();
+                section(ui, "build-notes", s.notes_title, Some(lines.to_string()), false, |ui| {
+                    ui.add_space(6.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("build-notes-scroll")
+                        .max_height(360.0)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(&ch.notes).size(12.5).color(skin().text_dim))
+                                    .wrap()
+                                    .selectable(true),
+                            );
+                        });
+                });
+            });
+        }
         ui.add_space(20.0);
         self.dev_scroll(ui, "skills");
         gems::skills_section(ui, t, s, lang, &self.icons, ch, self.weapon_set, calc);
         ui.add_space(20.0);
         self.dev_scroll(ui, "tree");
         self.tree.show(ui, s, &self.icons, ch);
+    }
+
+    /// The shown build's loadouts (empty: nothing to switch).
+    fn loadouts_of(&mut self, ch: &Character) -> Arc<Vec<valtrix_build::pob::Loadout>> {
+        let Some(xml) = &ch.pob_xml else {
+            self.loadouts = None;
+            return Arc::default();
+        };
+        let key = crate::engine::build_key(xml);
+        match &self.loadouts {
+            Some((k, l)) if *k == key => l.clone(),
+            _ => {
+                let l = Arc::new(valtrix_build::pob::loadouts(xml));
+                self.loadouts = Some((key, l.clone()));
+                l
+            }
+        }
+    }
+
+    /// `ch` with the picked loadout, when it is not the one the build was saved with.
+    fn loadout_character(&mut self, ch: &Character, lists: &[valtrix_build::pob::Loadout]) -> Option<Arc<Character>> {
+        let idx = self.loadout?;
+        let (xml, lo) = (ch.pob_xml.as_ref()?, lists.get(idx)?);
+        if lo.active {
+            return None;
+        }
+        let addr = ch as *const Character as usize;
+        if !self.loadout_ch.as_ref().is_some_and(|c| c.0 == addr && c.1 == idx) {
+            let new_xml = valtrix_build::pob::with_loadout(xml, lo);
+            let mut c = valtrix_build::pob::parse_xml(&new_xml).ok()?;
+            c.name.clone_from(&ch.name);
+            c.account.clone_from(&ch.account);
+            c.league.clone_from(&ch.league);
+            self.loadout_ch = Some((addr, idx, Arc::new(c), false));
+        }
+        let (_, _, c, filled) = self.loadout_ch.as_mut()?;
+        if !*filled
+            && let Some(xml) = c.pob_xml.clone()
+            && let Some(sheet) = self.engine.svc.sheet(&xml).ready()
+        {
+            let mut full = (**c).clone();
+            full.stats = valtrix_build::Stats::from_pairs(sheet.to_vec());
+            *c = Arc::new(full);
+            *filled = true;
+        }
+        Some(c.clone())
     }
 
     /// What a clickable item needs to open its "Find similar" popup.
@@ -1449,6 +1578,7 @@ impl BuildPage {
             league_name: league_display(&self.league, lang),
             defaults: self.trade_defaults,
             picked: std::cell::RefCell::default(),
+            xml: None,
         }
     }
 

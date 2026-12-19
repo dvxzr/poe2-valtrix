@@ -121,6 +121,7 @@ fn empty_character() -> Character {
         stats: Stats::default(),
         weapon_set: 0,
         pob_xml: None,
+        notes: String::new(),
     }
 }
 

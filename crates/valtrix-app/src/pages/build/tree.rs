@@ -93,6 +93,9 @@ pub(super) struct TreeOverlay {
     pub(super) notes: HashMap<u32, String>,
     /// A path to show as planned (dashed, in the "take" colour).
     pub(super) plan: Option<HashSet<u32>>,
+    /// "What if": every allocated passive after the changes (taken and refunded ones
+    /// are drawn in their colours).
+    pub(super) what_if: Option<HashSet<u32>>,
 }
 
 /// View state of the tree canvas.
@@ -107,6 +110,8 @@ pub(super) struct TreeView {
     fit_request: bool,
     /// Developer screenshots: zoom factor applied after fitting.
     pub(super) dev_zoom: f32,
+    /// The passive clicked this frame.
+    pub(super) clicked: Option<u32>,
 }
 
 /// "3 skill groups · 13 items · 22 notable passives".
@@ -222,9 +227,13 @@ impl TreeView {
             }
             ui.add_space(8.0);
             // A planned path: the tree with it, its new nodes drawn as "take".
-            let planned: Option<HashSet<u32>> = overlay
-                .and_then(|o| o.plan.as_ref())
-                .map(|p| alloc.union(p).copied().collect());
+            let what_if = overlay.and_then(|o| o.what_if.as_ref());
+            let planned: Option<HashSet<u32>> = match what_if {
+                Some(w) => Some(w.clone()),
+                None => overlay
+                    .and_then(|o| o.plan.as_ref())
+                    .map(|p| alloc.union(p).copied().collect()),
+            };
             let view = View {
                 tree,
                 alloc: &alloc,
@@ -233,7 +242,7 @@ impl TreeView {
                 target: planned.as_ref(),
                 target_choice: None,
                 take: if planned.is_some() { take_color() } else { accent() },
-                refund: accent(),
+                refund: if what_if.is_some() { refund_color() } else { accent() },
                 overlay,
             };
             self.canvas(ui, s, &view, asc);
@@ -479,9 +488,15 @@ impl TreeView {
         };
         let h = (ui.available_width() * 0.62).clamp(420.0, 640.0);
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click_and_drag());
-        let key = (
-            alloc.len(),
+        // A "what if" keeps the view where it is while passives are taken and refunded.
+        let fit_to = if v.overlay.is_some_and(|o| o.what_if.is_some()) {
+            v.alloc
+        } else {
             alloc
+        };
+        let key = (
+            fit_to.len(),
+            fit_to
                 .iter()
                 .fold(0u32, |a, b| a.wrapping_add(b.wrapping_mul(2_654_435_761))),
         );
@@ -564,6 +579,7 @@ impl TreeView {
             Stroke::new(1.0, skin().border_soft),
             StrokeKind::Inside,
         );
+        self.clicked = hovered.filter(|_| resp.clicked());
         if resp.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if hovered.is_some() {

@@ -14,7 +14,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 
-use valtrix_pobcalc::{ConfigOption, ConfigValue, Defence, GroupCalc, ItemCompare, NodePower, SupportRank};
+use valtrix_pobcalc::{
+    Anoints, ConfigOption, ConfigValue, Defence, GroupCalc, ItemCompare, NodeAction, NodePower, StatSources,
+    SupportRank, TradeWeights, TreeWhatIf,
+};
 
 /// A question about a build.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -30,6 +33,17 @@ pub enum Query {
     Supports(usize),
     /// The calculation options.
     Config,
+    /// Every number of the character sheet.
+    Sheet,
+    /// Where the sheet's numbers come from.
+    Breakdown,
+    /// Amulet anoints.
+    Anoints,
+    /// The build with passives allocated and refunded.
+    TreeWhatIf(Vec<NodeAction>),
+    /// Modifier weights for a trade search: Path of Building's slot name and the mode
+    /// (`damage`, `defence`, `both`).
+    Weights(String, String),
 }
 
 impl Query {
@@ -37,10 +51,11 @@ impl Query {
     fn priority(&self) -> u8 {
         match self {
             Query::Item(_) => 0,
-            Query::Groups => 1,
+            Query::Groups | Query::Sheet | Query::TreeWhatIf(_) | Query::Weights(..) => 1,
             Query::Defence | Query::Config => 2,
-            Query::Supports(_) => 3,
+            Query::Supports(_) | Query::Breakdown => 3,
             Query::Nodes => 4,
+            Query::Anoints => 5,
         }
     }
 }
@@ -53,6 +68,11 @@ pub enum Answer {
     Nodes(Arc<NodePower>),
     Supports(Arc<SupportRank>),
     Config(Arc<Vec<ConfigOption>>),
+    Sheet(Arc<Vec<(String, f64)>>),
+    Breakdown(Arc<Vec<StatSources>>),
+    Anoints(Arc<Anoints>),
+    TreeWhatIf(Arc<TreeWhatIf>),
+    Weights(Arc<TradeWeights>),
 }
 
 /// Where an answer is.
@@ -275,6 +295,42 @@ impl EngineService {
         })
     }
 
+    pub fn sheet(&self, xml: &Arc<str>) -> Poll<Arc<Vec<(String, f64)>>> {
+        self.get(xml, Query::Sheet).map(|a| match a {
+            Answer::Sheet(s) => Some(s),
+            _ => None,
+        })
+    }
+
+    pub fn breakdown(&self, xml: &Arc<str>) -> Poll<Arc<Vec<StatSources>>> {
+        self.get(xml, Query::Breakdown).map(|a| match a {
+            Answer::Breakdown(b) => Some(b),
+            _ => None,
+        })
+    }
+
+    pub fn anoints(&self, xml: &Arc<str>) -> Poll<Arc<Anoints>> {
+        self.get(xml, Query::Anoints).map(|a| match a {
+            Answer::Anoints(x) => Some(x),
+            _ => None,
+        })
+    }
+
+    pub fn tree_whatif(&self, xml: &Arc<str>, actions: &[NodeAction]) -> Poll<Arc<TreeWhatIf>> {
+        self.get(xml, Query::TreeWhatIf(actions.to_vec())).map(|a| match a {
+            Answer::TreeWhatIf(w) => Some(w),
+            _ => None,
+        })
+    }
+
+    pub fn weights(&self, xml: &Arc<str>, slot: &str, mode: &str) -> Poll<Arc<TradeWeights>> {
+        self.get(xml, Query::Weights(slot.to_owned(), mode.to_owned()))
+            .map(|a| match a {
+                Answer::Weights(w) => Some(w),
+                _ => None,
+            })
+    }
+
     fn send(&self, cmd: Cmd) -> bool {
         let mut tx = self.tx.lock().expect("engine sender");
         if tx.is_none() {
@@ -406,6 +462,11 @@ fn worker(
             {
                 i.done.retain(|k, _| !matches!(k.1, Query::Item(_)));
             }
+            if matches!(job.key.1, Query::TreeWhatIf(_))
+                && i.done.keys().filter(|k| matches!(k.1, Query::TreeWhatIf(_))).count() >= MAX_ITEM_ANSWERS
+            {
+                i.done.retain(|k, _| !matches!(k.1, Query::TreeWhatIf(_)));
+            }
             i.done.insert(job.key, result);
         }
         ctx.request_repaint();
@@ -420,6 +481,11 @@ fn short(q: &Query) -> &'static str {
         Query::Nodes => "nodes",
         Query::Supports(_) => "supports",
         Query::Config => "config",
+        Query::Sheet => "sheet",
+        Query::Breakdown => "breakdown",
+        Query::Anoints => "anoints",
+        Query::TreeWhatIf(_) => "tree what-if",
+        Query::Weights(..) => "weights",
     }
 }
 
@@ -436,5 +502,10 @@ fn answer(e: &valtrix_pobcalc::Engine, q: &Query) -> Result<Answer, valtrix_pobc
         Query::Nodes => Answer::Nodes(Arc::new(e.nodes(NODE_DEPTH, PATH_DEPTH)?)),
         Query::Supports(i) => Answer::Supports(Arc::new(e.supports(*i)?)),
         Query::Config => Answer::Config(Arc::new(e.config()?)),
+        Query::Sheet => Answer::Sheet(Arc::new(e.sheet()?)),
+        Query::Breakdown => Answer::Breakdown(Arc::new(e.breakdown()?)),
+        Query::Anoints => Answer::Anoints(Arc::new(e.anoints()?)),
+        Query::TreeWhatIf(actions) => Answer::TreeWhatIf(Arc::new(e.tree_whatif(actions)?)),
+        Query::Weights(slot, mode) => Answer::Weights(Arc::new(e.weights(slot, mode)?)),
     })
 }

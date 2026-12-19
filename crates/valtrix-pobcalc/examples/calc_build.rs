@@ -141,6 +141,92 @@ fn main() {
             }
 
             let t = Instant::now();
+            let sheet = engine.sheet().expect("sheet");
+            println!("sheet {:.2}s: {} numbers", t.elapsed().as_secs_f64(), sheet.len());
+
+            let t = Instant::now();
+            let b = engine.breakdown().expect("breakdown");
+            println!("breakdown {:.2}s: {} stats", t.elapsed().as_secs_f64(), b.len());
+            for st in &b {
+                let mut rows = st.rows.clone();
+                rows.sort_by(|a, b| b.value.abs().total_cmp(&a.value.abs()));
+                let top: Vec<String> = rows
+                    .iter()
+                    .take(4)
+                    .map(|r| format!("{} {:+.0} {}:{}", r.kind, r.value, r.source, r.name))
+                    .collect();
+                println!("  {:<16} {} rows: {}", st.key, st.rows.len(), top.join(" | "));
+            }
+
+            let t = Instant::now();
+            let a = engine.anoints().expect("anoints");
+            println!(
+                "anoints {:.2}s: {} notables, amulet {}, current {:?}",
+                t.elapsed().as_secs_f64(),
+                a.nodes.len(),
+                a.amulet,
+                a.current
+            );
+            let mut nodes = a.nodes.clone();
+            nodes.sort_by(|x, y| y.stats.dps.total_cmp(&x.stats.dps));
+            for n in nodes.iter().take(5) {
+                println!("  {}: {}", n.name, delta(&n.stats, &a.base));
+            }
+
+            if let Some(first) = p.paths.first() {
+                let t = Instant::now();
+                let actions = [valtrix_pobcalc::NodeAction {
+                    id: first.id,
+                    alloc: true,
+                }];
+                let w = engine.tree_whatif(&actions).expect("tree what-if");
+                println!(
+                    "tree what-if {:.2}s: {} ({} pts) -> points {} -> {}, {} nodes: {}",
+                    t.elapsed().as_secs_f64(),
+                    first.name,
+                    first.dist,
+                    w.used_before,
+                    w.used,
+                    w.nodes.len(),
+                    delta(&w.stats, &w.base)
+                );
+                let again = engine.defence().expect("defence after what-if");
+                println!("  restored: {}", again.stats == d.stats);
+            }
+
+            for slot in ["Ring 1", "Body Armour", "Weapon 1", "Amulet"] {
+                let t = Instant::now();
+                match engine.weights(slot, "both") {
+                    Ok(w) => {
+                        println!(
+                            "weights {slot} {:.2}s: {} mods, category {}, min {:.1}",
+                            t.elapsed().as_secs_f64(),
+                            w.weights.len(),
+                            w.category,
+                            w.min
+                        );
+                        for m in w.weights.iter().take(5) {
+                            println!("  {:>8.3} ({:>6.1}) {} {}", m.weight, m.gain, m.id, m.text);
+                        }
+                    }
+                    Err(e) => println!("weights {slot} failed: {e}"),
+                }
+            }
+            if let Some(g) = &s.gem {
+                println!(
+                    "gem {} lvl {} q{}: +1 level {}, 20% quality {}",
+                    g.name,
+                    g.level,
+                    g.quality,
+                    g.level_up.map_or("—".into(), |x| pct(x.dps, s.base.dps)),
+                    g.quality_max.map_or("—".into(), |x| pct(x.dps, s.base.dps))
+                );
+            }
+            if let Some(r) = rows.iter().max_by(|a, b| a.combined_dps.total_cmp(&b.combined_dps)) {
+                println!("info of {}: {:?}", r.label, r.info);
+            }
+
+            let t = Instant::now();
             engine
                 .load(&xml, &[("enemyIsBoss".into(), ConfigValue::List("Pinnacle".into()))])
                 .expect("load with config");
