@@ -100,7 +100,7 @@ Save-Crop (Join-Path $dir "overlay.png") (Join-Path $img "overlay.jpg") 420 $Ove
 Save-Crop (Join-Path $dir "overlay.png") (Join-Path $docs "price-check.png") 420 $OverlayHeight
 
 # The other looks, README only.
-foreach ($look in @(@{ name = "minimal"; height = 970 }, @{ name = "game"; height = 1050 })) {
+foreach ($look in @(@{ name = "minimal"; height = 940 }, @{ name = "game"; height = 1000 })) {
     $dir = Invoke-Shot "overlay-$($look.name)" @{ VALTRIX_DEV_PAGE = "pricecheck"; VALTRIX_DEV_ITEM = "0"; VALTRIX_DEV_TALL = "1"; VALTRIX_DEV_STYLE = $look.name }
     Save-Crop (Join-Path $dir "overlay.png") (Join-Path $docs "price-check-$($look.name).png") 420 $look.height
 }
