@@ -12,7 +12,7 @@ crafting simulator · Expedition reward prices · play statistics
 [![CI](https://github.com/dvxzr/poe2-valtrix/actions/workflows/ci.yml/badge.svg)](https://github.com/dvxzr/poe2-valtrix/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/dvxzr/poe2-valtrix?sort=semver)](https://github.com/dvxzr/poe2-valtrix/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![VirusTotal](https://img.shields.io/badge/VirusTotal-0%2F69-brightgreen?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/dfba9d8f7e803d44cbf05be5565353ec95cab79e2800ac710c8503d549370350)
+[![VirusTotal](https://img.shields.io/badge/VirusTotal-0%2F69-brightgreen?logo=virustotal&logoColor=white)](https://www.virustotal.com/gui/file/e93b88a10353df44da0e42593b10a8b635adb18e82efc9047cadd4327b01cd84)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078d4)
 ![Rust](https://img.shields.io/badge/rust-1.95%2B-orange)
 
