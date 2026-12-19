@@ -169,12 +169,12 @@ impl BuildPage {
             if !self.library.builds.is_empty() {
                 ui.label(
                     RichText::new(self.library.builds.len().to_string())
-                        .size(11.5)
+                        .size(12.0)
                         .color(skin().text_faint),
                 );
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(s.lib_hint).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(s.lib_hint).size(12.0).color(skin().text_faint));
             });
         });
         ui.add_space(8.0);
@@ -674,7 +674,7 @@ impl BuildPage {
                     .map_or_else(|| s.name_label.to_owned(), default_name);
                 ui.vertical(|ui| {
                     ui.set_width(field_w);
-                    ui.label(RichText::new(s.name_label).size(11.5).color(skin().text_faint));
+                    ui.label(RichText::new(s.name_label).size(12.0).color(skin().text_faint));
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut self.add.name)
                             .hint_text(name_hint)
@@ -685,7 +685,7 @@ impl BuildPage {
                 });
                 ui.vertical(|ui| {
                     ui.set_width(field_w);
-                    ui.label(RichText::new(s.note_label).size(11.5).color(skin().text_faint));
+                    ui.label(RichText::new(s.note_label).size(12.0).color(skin().text_faint));
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut self.add.note)
                             .hint_text(s.note_hint)
@@ -768,7 +768,7 @@ impl BuildPage {
                     }
                     ui.label(sb(parts.join("  ·  "), 13.0).color(accent_hi()));
                     if let Some(l) = link.as_ref().or(self.add.page.as_ref()) {
-                        ui.label(RichText::new(link_text(l)).size(11.5).color(skin().text_faint));
+                        ui.label(RichText::new(link_text(l)).size(12.0).color(skin().text_faint));
                     }
                 });
             }
@@ -776,7 +776,7 @@ impl BuildPage {
                 ui.label(RichText::new(error_text(t, s, e)).size(12.0).color(DANGER));
             }
             None => {
-                ui.label(RichText::new(s.add_build_hint).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(s.add_build_hint).size(12.0).color(skin().text_faint));
             }
         }
     }
@@ -814,7 +814,7 @@ impl BuildPage {
                 let w = ((ui.available_width() - gap) / 2.0).max(140.0);
                 ui.vertical(|ui| {
                     ui.set_width(w);
-                    ui.label(RichText::new(s.name_label).size(11.5).color(skin().text_faint));
+                    ui.label(RichText::new(s.name_label).size(12.0).color(skin().text_faint));
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut form.name)
                             .desired_width(w)
@@ -824,7 +824,7 @@ impl BuildPage {
                 });
                 ui.vertical(|ui| {
                     ui.set_width(w);
-                    ui.label(RichText::new(s.note_label).size(11.5).color(skin().text_faint));
+                    ui.label(RichText::new(s.note_label).size(12.0).color(skin().text_faint));
                     let r = ui.add(
                         egui::TextEdit::singleline(&mut form.note)
                             .hint_text(s.note_hint)
@@ -835,7 +835,7 @@ impl BuildPage {
                 });
             });
             ui.add_space(6.0);
-            ui.label(RichText::new(s.link_label).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(s.link_label).size(12.0).color(skin().text_faint));
             let r = ui.add(
                 egui::TextEdit::singleline(&mut form.link)
                     .hint_text(s.link_hint)
@@ -1098,7 +1098,7 @@ fn build_card(
     let actions_w = if look.actions.is_some() { btn * 2.0 + 12.0 } else { 0.0 };
     let badge_w = look.badge.map_or(0.0, |b| {
         ui.painter()
-            .layout_no_wrap(b.to_owned(), semibold(9.0), skin().text)
+            .layout_no_wrap(b.to_owned(), semibold(11.0), skin().text)
             .size()
             .x
             + 14.0
@@ -1107,7 +1107,7 @@ fn build_card(
     let mut lines: Vec<(Arc<egui::Galley>, Color32)> = Vec::new();
     if let Some(k) = look.kicker {
         let c = lerp_color(skin().text_faint, tint, 0.6 + 0.4 * sel);
-        lines.push((truncated(ui, &k.to_uppercase(), semibold(9.5), c, text_w), c));
+        lines.push((truncated(ui, &k.to_uppercase(), semibold(11.0), c, text_w), c));
     }
     // The title leaves room for the badge and, on hover, the actions.
     let title_w = (text_w - badge_w - actions_w * h).max(40.0);
@@ -1117,7 +1117,7 @@ fn build_card(
     ));
     if !look.line2.is_empty() {
         let c = lerp_color(skin().text_dim, accent_hi(), 0.35 * sel);
-        lines.push((truncated(ui, &look.line2, FontId::proportional(11.5), c, text_w), c));
+        lines.push((truncated(ui, &look.line2, FontId::proportional(12.0), c, text_w), c));
     }
     let total: f32 = lines.iter().map(|(g, _)| g.size().y).sum::<f32>() + lines.len() as f32 - 1.0;
     let mut y = rect.center().y - total / 2.0;
@@ -1131,7 +1131,7 @@ fn build_card(
         }
         p.galley(pos2(x, y), g, c);
         if is_title && let Some(b) = look.badge {
-            let bg = p.layout_no_wrap(b.to_owned(), semibold(9.0), accent_hi());
+            let bg = p.layout_no_wrap(b.to_owned(), semibold(11.0), accent_hi());
             let br = Rect::from_min_size(
                 pos2(title_end + 6.0, y + gh / 2.0 - 8.0),
                 vec2(bg.size().x + 10.0, 16.0),
@@ -1172,7 +1172,7 @@ fn build_card(
 pub(super) fn pair_mark(p: &egui::Painter, c: egui::Pos2, mark: &str) {
     let tint = if mark == "A" { accent() } else { accent2() };
     p.circle(c, 9.0, lerp_color(skin().bg1, tint, 0.85), Stroke::new(1.5, skin().bg2));
-    let g = p.layout_no_wrap(mark.to_owned(), semibold(10.5), skin().bg0);
+    let g = p.layout_no_wrap(mark.to_owned(), semibold(11.0), skin().bg0);
     p.galley(c - g.size() / 2.0, g, skin().bg0);
 }
 

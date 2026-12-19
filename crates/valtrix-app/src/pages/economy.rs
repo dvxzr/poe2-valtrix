@@ -244,7 +244,7 @@ impl EconomyPage {
             ui.push_id(&item.id, |ui| self.row(ui, t, item, &data, &cols, i));
         }
         ui.add_space(10.0);
-        ui.label(RichText::new(t.econ_note).size(11.5).italics().color(skin().text_faint));
+        ui.label(RichText::new(t.econ_note).size(12.0).italics().color(skin().text_faint));
     }
 
     fn table_header(&mut self, ui: &mut Ui, t: &Tr, c: &Cols, width: f32) {
@@ -278,7 +278,7 @@ impl EconomyPage {
                 ""
             };
             let text = format!("{}{arrow}", label.to_uppercase());
-            let g = ui.painter().layout_no_wrap(text, semibold(10.5), skin().text_faint);
+            let g = ui.painter().layout_no_wrap(text, semibold(11.0), skin().text_faint);
             let hit = align
                 .anchor_size(pos2(x, rect.center().y), g.size())
                 .expand2(vec2(6.0, 4.0));
@@ -420,7 +420,7 @@ impl EconomyPage {
             }
             ui.label(
                 RichText::new(format!("{}: {}", t.econ_col_volume, compact(item.volume_div)))
-                    .size(11.5)
+                    .size(12.0)
                     .color(skin().text_faint),
             );
         });
@@ -475,7 +475,7 @@ fn group_header(ui: &mut Ui, t: &Tr, cur: Currency, width: f32) {
         pos2(icon.right() + 6.0, y),
         Align2::LEFT_CENTER,
         fmt1(t.econ_priced_in_fmt, crate::i18n::currency_name(t, cur)).to_uppercase(),
-        semibold(10.5),
+        semibold(11.0),
         skin().text_faint,
     );
 }

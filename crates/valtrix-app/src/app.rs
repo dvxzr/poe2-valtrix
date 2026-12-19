@@ -18,6 +18,7 @@ use valtrix_poe_data::ParseError;
 use crate::demo_items;
 use crate::i18n::{Tr, fmt1, tr};
 use crate::overlay::{self, overlay_id};
+use crate::pages::settings::{HotkeySlot, SettingsTab};
 use crate::shared::{Shared, SharedRef, lock};
 use crate::theme::{self, *};
 use crate::widgets::*;
@@ -70,6 +71,10 @@ pub struct ValtrixApp {
     pub(crate) league_custom: bool,
     /// Price Checker page shows its settings sub-tab instead of the overview.
     pub(crate) pc_settings: bool,
+    /// Open tab of the Settings page.
+    pub(crate) settings_tab: SettingsTab,
+    /// The hotkey being recorded on the Settings page's list.
+    pub(crate) recording: Option<HotkeySlot>,
     pub(crate) demo_items: Vec<&'static str>,
     pub(crate) logs_text: Option<String>,
     pub(crate) toasts: Vec<Toast>,
@@ -205,6 +210,12 @@ impl ValtrixApp {
                 ctx.request_repaint();
             });
         }
+        if config.general.autostart && crate::devshot::DevShot::from_env().is_none() {
+            // The program may have been moved since the entry was written.
+            if let Err(e) = valtrix_platform::autostart::set(crate::AUTOSTART_NAME, true) {
+                tracing::warn!("autostart entry: {e}");
+            }
+        }
         let (capture_tx, capture_rx) = channel();
         tracing::info!(
             "Valtrix {} started; config at {}",
@@ -226,6 +237,8 @@ impl ValtrixApp {
             capturing_hotkey: false,
             league_custom: false,
             pc_settings: false,
+            settings_tab: SettingsTab::default(),
+            recording: None,
             demo_items: demo_items::load(),
             logs_text: None,
             toasts: Vec::new(),
@@ -299,6 +312,7 @@ impl ValtrixApp {
         // The saved build the item is compared with (Path of Building builds only).
         let my_build = self.build.service().state().mine.and_then(|m| m.data.pob_xml.clone());
         let mut sh = lock(&self.shared);
+        sh.set_preview(false);
         sh.my_build = my_build;
         sh.last_text = Some(text.to_owned());
         sh.craft_peek = None;
@@ -322,11 +336,65 @@ impl ValtrixApp {
         ctx.request_repaint();
     }
 
+    /// The example of the Price Checker settings: a bundled item priced on demo data, so
+    /// no request is sent and nothing is recorded. Opens at the right edge, clear of the
+    /// settings, or at the remembered place.
+    pub(crate) fn show_preview(&mut self, ctx: &egui::Context) {
+        let Some(&text) = self.demo_items.first() else {
+            return;
+        };
+        let (mut pos, work) = self.overlay_position(ctx, None);
+        if self.cfg.overlay.anchor != OverlayAnchor::Fixed {
+            // Room for the widest card: the width may be changed while it is open.
+            pos.x = (work.right() - 584.0).max(work.left());
+        }
+        let mut sh = lock(&self.shared);
+        sh.set_preview(true);
+        sh.my_build = None;
+        sh.last_text = None;
+        sh.craft_peek = None;
+        sh.craftable = false;
+        sh.overlay.error = None;
+        sh.overlay.currency = None;
+        sh.roll_multiplier = 1.0;
+        if let Err(e) = sh.session.check_text(text) {
+            tracing::warn!("the example item failed to parse: {e}");
+            return;
+        }
+        present(&mut sh, pos, work);
+        drop(sh);
+        ctx.request_repaint_of(overlay_id());
+        ctx.request_repaint();
+    }
+
+    /// The example goes away with its settings page, and its item is forgotten.
+    fn end_preview(&mut self, ctx: &egui::Context) {
+        let on_page = match self.page {
+            Page::PriceCheck => self.pc_settings,
+            Page::Settings => self.settings_tab == SettingsTab::PriceCheck,
+            _ => false,
+        };
+        let (preview, open) = {
+            let sh = lock(&self.shared);
+            (sh.preview, sh.overlay.open)
+        };
+        if !preview || (open && on_page) {
+            return;
+        }
+        if open {
+            self.close_overlay(ctx);
+        }
+        let mut sh = lock(&self.shared);
+        sh.session.clear();
+        sh.set_preview(false);
+    }
+
     /// Shows the crafting assistant's card for copied item text in the overlay.
     pub(crate) fn peek_text(&mut self, ctx: &egui::Context, text: &str, cursor: Option<(i32, i32)>) {
         let s = crate::pages::craft::strings::ct(self.cfg.general.language);
         let (pos, work) = self.overlay_position(ctx, cursor);
         let mut sh = lock(&self.shared);
+        sh.set_preview(false);
         sh.session.clear();
         sh.last_text = Some(text.to_owned());
         sh.overlay.currency = None;
@@ -616,6 +684,10 @@ impl eframe::App for ValtrixApp {
                     _ => Page::PriceCheck,
                 };
                 self.pc_settings = page == "pc-settings";
+                // `VALTRIX_DEV_TAB` with `settings`: which of its tabs.
+                if let Ok(tab) = std::env::var("VALTRIX_DEV_TAB") {
+                    self.settings_tab = SettingsTab::from_code(&tab);
+                }
                 if page == "build" {
                     // Offline: the bundled synthetic character (or `VALTRIX_DEV_BUILD=refused|notfound|empty`).
                     self.build
@@ -637,11 +709,10 @@ impl eframe::App for ValtrixApp {
                 lock(&self.shared).set_config(self.cfg.clone());
             }
             if let Some(style) = shot.style.take() {
-                self.cfg.overlay.style = if style == "compact" {
-                    valtrix_core::config::OverlayStyle::Compact
-                } else {
-                    valtrix_core::config::OverlayStyle::Detailed
-                };
+                self.cfg.overlay.style = valtrix_core::config::OverlayStyle::ALL
+                    .into_iter()
+                    .find(|s| s.code() == style)
+                    .unwrap_or_default();
                 lock(&self.shared).set_config(self.cfg.clone());
             }
             if let Some(name) = shot.theme.take()
@@ -673,6 +744,9 @@ impl eframe::App for ValtrixApp {
                     // `VALTRIX_DEV_TAB=peek`: the crafting assistant's card instead of the price check.
                     if std::env::var("VALTRIX_DEV_TAB").is_ok_and(|v| v == "peek") {
                         self.peek_text(ctx, text, Some((140, 120)));
+                    } else if std::env::var("VALTRIX_DEV_PREVIEW").is_ok_and(|v| v == "1") {
+                        // The example of the Price Checker settings (with `VALTRIX_DEV_PAGE=pc-settings`).
+                        self.show_preview(ctx);
                     } else {
                         self.check_text(ctx, text, Some((140, 120)));
                     }
@@ -689,6 +763,13 @@ impl eframe::App for ValtrixApp {
             self.page = Page::Craft;
             show_main_window(ctx);
         }
+        // The gear on the overlay.
+        if std::mem::take(&mut lock(&self.shared).settings_request) {
+            self.page = Page::PriceCheck;
+            self.pc_settings = true;
+            show_main_window(ctx);
+        }
+        self.end_preview(ctx);
         self.dashboard.tick(&self.cfg, &lock(&self.shared).history);
         match self.updates.tick(ctx, &self.cfg) {
             Some(crate::pages::updates::Event::Toast(text)) => self.toast(text, OK),
@@ -713,15 +794,15 @@ impl eframe::App for ValtrixApp {
             }
             // Pressed while a new combination is being recorded in this window: the user
             // chose the current one again. Elsewhere (in game) it works as always.
-            let recording = std::mem::take(&mut self.capturing_hotkey)
+            let recording = (std::mem::take(&mut self.capturing_hotkey) | self.recording.take().is_some())
                 && ctx.input(|i| i.raw.viewports.get(&ViewportId::ROOT).and_then(|v| v.focused)) == Some(true);
             if Some(id) == pc_id && !recording && self.cfg.price_check.enabled {
                 self.on_capture_hotkey(ctx, CaptureFor::PriceCheck);
             }
-            if Some(id) == craft_id && !self.craft.recording_hotkey() {
+            if Some(id) == craft_id && !recording && !self.craft.recording_hotkey() {
                 self.on_capture_hotkey(ctx, CaptureFor::Craft);
             }
-            if Some(id) == runes_id && !self.expedition.recording() {
+            if Some(id) == runes_id && !recording && !self.expedition.recording() {
                 self.runes.press(ctx);
             }
         }
@@ -765,6 +846,7 @@ impl eframe::App for ValtrixApp {
                     };
                     let (pos, work) = self.overlay_position(ctx, cursor);
                     let mut sh = lock(&self.shared);
+                    sh.set_preview(false);
                     sh.session.clear();
                     sh.craft_peek = None;
                     sh.overlay.error = Some(msg);
@@ -886,7 +968,13 @@ impl eframe::App for ValtrixApp {
                                 hotkey_ok: self.hotkey_error.is_none() && self.hotkeys.is_some(),
                             };
                             match self.dashboard.show(ui, &self.cfg, &shell) {
-                                Some(Action::Open(page)) => self.page = page,
+                                Some(Action::Open(page)) => {
+                                    // The dashboard sends to the settings for the game log only.
+                                    if page == Page::Settings {
+                                        self.settings_tab = SettingsTab::Data;
+                                    }
+                                    self.page = page;
+                                }
                                 Some(Action::EnableLog) => {
                                     self.cfg.general.client_log.enabled = true;
                                     self.mark_config_changed();
@@ -901,6 +989,7 @@ impl eframe::App for ValtrixApp {
                                 self.mark_config_changed();
                             }
                             if self.build.take_go_settings() {
+                                self.settings_tab = SettingsTab::General;
                                 self.page = Page::Settings;
                             }
                         }
@@ -1271,7 +1360,7 @@ fn nav_item(ui: &mut Ui, icon: Icon, text: &str, selected: bool, badge: Option<&
         if selected { skin().text } else { fg },
     );
     if let Some(b) = badge {
-        let galley = p.layout_no_wrap(b.to_owned(), egui::FontId::proportional(10.5), skin().text_dim);
+        let galley = p.layout_no_wrap(b.to_owned(), egui::FontId::proportional(11.0), skin().text_dim);
         let br = egui::Rect::from_min_size(
             pos2(rect.right() - galley.size().x - 18.0, rect.center().y - 9.0),
             vec2(galley.size().x + 10.0, 18.0),

@@ -38,7 +38,7 @@ pub fn target(sh: &Shared, item: &ItemData) -> Option<(Arc<str>, String)> {
 pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, xml: &Arc<str>, text: &str) {
     compare(ui, t, sh.config.general.language, sh.engine.item(xml, text));
     ui.add_space(6.0);
-    ui.label(RichText::new(t.fit_tip).size(10.5).color(skin().text_faint));
+    ui.label(RichText::new(t.fit_tip).size(11.0).color(skin().text_faint));
 }
 
 /// The engine's answer for an item: a spinner, the error, or a card per slot (the
@@ -132,7 +132,7 @@ fn slot_card(ui: &mut Ui, t: &Tr, lang: Language, base: &Stats, slot: &SlotCompa
                 job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
                 ui.fonts_mut(|f| f.layout_job(job))
             };
-            let k = line(kicker.to_uppercase(), semibold(9.5), skin().text_faint);
+            let k = line(kicker.to_uppercase(), semibold(11.0), skin().text_faint);
             let kh = k.size().y;
             p.galley(rect.left_top(), k, skin().text_faint);
             let title_line = if narrow || sub.is_empty() {
@@ -145,8 +145,7 @@ fn slot_card(ui: &mut Ui, t: &Tr, lang: Language, base: &Stats, slot: &SlotCompa
             p.galley(rect.left_top() + egui::vec2(0.0, kh + 2.0), tg, skin().text);
             if narrow {
                 // Under the verdict too: the full width.
-                let mut job =
-                    egui::text::LayoutJob::simple_singleline(sub, egui::FontId::proportional(11.5), skin().text_dim);
+                let mut job = egui::text::LayoutJob::simple_singleline(sub, regular(12.0), skin().text_dim);
                 job.wrap = egui::text::TextWrapping::truncate_at_width(w);
                 let bg = ui.fonts_mut(|f| f.layout_job(job));
                 p.galley(rect.left_top() + egui::vec2(0.0, kh + th + 3.0), bg, skin().text_dim);
@@ -162,7 +161,7 @@ fn slot_card(ui: &mut Ui, t: &Tr, lang: Language, base: &Stats, slot: &SlotCompa
                     egui::pos2(x, rect.top()),
                     egui::Align2::LEFT_TOP,
                     label,
-                    semibold(9.5),
+                    semibold(11.0),
                     skin().text_faint,
                 );
                 let (text, color) = match v {
@@ -198,14 +197,11 @@ fn slot_card(ui: &mut Ui, t: &Tr, lang: Language, base: &Stats, slot: &SlotCompa
                             egui::pos2(x + col, y),
                             egui::Align2::RIGHT_CENTER,
                             value,
-                            semibold(11.5),
+                            semibold(12.0),
                             gain(*delta),
                         );
-                        let mut job = egui::text::LayoutJob::simple_singleline(
-                            label.clone(),
-                            egui::FontId::proportional(11.5),
-                            skin().text_dim,
-                        );
+                        let mut job =
+                            egui::text::LayoutJob::simple_singleline(label.clone(), regular(12.0), skin().text_dim);
                         job.wrap = egui::text::TextWrapping::truncate_at_width((vr.left() - x - 6.0).max(10.0));
                         let lg = ui.fonts_mut(|f| f.layout_job(job));
                         let ly = y - lg.size().y / 2.0;

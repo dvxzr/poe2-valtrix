@@ -102,8 +102,27 @@ pub enum OverlayStyle {
     /// Item info, estimate card, filters, listings and the explanation.
     #[default]
     Detailed,
-    /// Minimal: one price line, filters and a short listings table.
+    /// One price line, closed filters and a short listings table.
     Compact,
+    /// Exiled Exchange-like: the modifiers as a dense editable list, then the listings.
+    Minimal,
+    /// The item as the game's own tooltip (modifiers switch filters), then the listings.
+    /// Never shows an estimate.
+    Game,
+}
+
+impl OverlayStyle {
+    pub const ALL: [Self; 4] = [Self::Detailed, Self::Compact, Self::Minimal, Self::Game];
+
+    /// Config / developer-script code.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Detailed => "detailed",
+            Self::Compact => "compact",
+            Self::Minimal => "minimal",
+            Self::Game => "game",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

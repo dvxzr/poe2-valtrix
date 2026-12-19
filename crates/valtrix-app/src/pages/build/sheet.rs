@@ -298,7 +298,7 @@ fn headline(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character) {
                 pos2(r.left() + 12.0, r.top() + 9.0),
                 Align2::LEFT_TOP,
                 label.to_uppercase(),
-                semibold(9.5),
+                semibold(11.0),
                 skin().text_faint,
             );
             p.text(
@@ -350,7 +350,7 @@ fn group_box(ui: &mut Ui, g: &Group, stretch: Option<(Pair, f32)>) {
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 5.0;
-            ui.label(sb(g.title.to_uppercase(), 10.0).color(skin().text_faint));
+            ui.label(sb(g.title.to_uppercase(), 11.0).color(skin().text_faint));
             for r in &g.rows {
                 stat_row(ui, r);
             }
@@ -394,7 +394,7 @@ fn stat_row(ui: &mut Ui, r: &Row) {
     // The note goes next to the value when it fits, else into the hover text.
     let mut note_hidden = false;
     if let Some(n) = &r.note {
-        let ng = p.layout_no_wrap(n.clone(), FontId::proportional(10.5), skin().text_faint);
+        let ng = p.layout_no_wrap(n.clone(), FontId::proportional(11.0), skin().text_faint);
         if rect.left() + 11.0 + label_w + 8.0 + ng.size().x + 5.0 < vx {
             p.galley(
                 pos2(vx - 5.0 - ng.size().x, rect.center().y - ng.size().y / 2.0 + 0.5),
@@ -442,7 +442,7 @@ fn all_stats(ui: &mut Ui, lang: Language, all: &[(String, f64)]) {
                 for (k, v) in chunk {
                     let (rect, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
                     let p = ui.painter();
-                    let g = super::truncated(ui, &humanize(k), FontId::proportional(11.5), skin().text_dim, w - 80.0);
+                    let g = super::truncated(ui, &humanize(k), FontId::proportional(12.0), skin().text_dim, w - 80.0);
                     p.galley(
                         pos2(rect.left(), rect.center().y - g.size().y / 2.0),
                         g,

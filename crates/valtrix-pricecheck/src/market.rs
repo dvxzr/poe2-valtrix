@@ -74,6 +74,9 @@ pub struct Listing {
     pub online: bool,
     pub base_type: String,
     pub item_level: Option<u32>,
+    /// Item quality in percent (0: none).
+    #[serde(default)]
+    pub quality: u32,
     pub stats: Vec<ListingStat>,
 }
 
@@ -214,6 +217,7 @@ mod tests {
             online: true,
             base_type: "b".into(),
             item_level: None,
+            quality: 0,
             stats: [("a", 10.0), ("b", 5.0), ("c", 1.0)]
                 .iter()
                 .map(|(t, v)| ListingStat {

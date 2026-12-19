@@ -8,5 +8,5 @@ pub mod economy;
 pub mod expedition;
 mod misc;
 mod price_check;
-mod settings;
+pub mod settings;
 pub mod updates;

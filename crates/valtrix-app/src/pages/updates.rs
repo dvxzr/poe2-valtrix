@@ -257,6 +257,7 @@ impl ValtrixApp {
     /// Opens Settings at the update card.
     pub(crate) fn open_updates(&mut self) {
         self.page = crate::app::Page::Settings;
+        self.settings_tab = super::settings::SettingsTab::General;
         self.updates.reveal = true;
     }
 

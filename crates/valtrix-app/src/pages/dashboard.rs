@@ -509,14 +509,14 @@ impl DashboardPage {
         if let Some((ex, c)) = best {
             ui.add_space(2.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(d.checks_best).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(d.checks_best).size(12.0).color(skin().text_faint));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let (a, cur) = price_parts(rates, ex, forced);
                     money(ui, &a, cur, 12.5, accent_hi(), None);
                     ui.add(
                         egui::Label::new(
                             RichText::new(crate::game_text::name(&c.name))
-                                .size(11.5)
+                                .size(12.0)
                                 .color(rarity_color(c.rarity.as_ref())),
                         )
                         .truncate(),
@@ -587,7 +587,7 @@ fn card_title_hint(ui: &mut Ui, title: &str, hint: &str) {
     ui.horizontal(|ui| {
         ui.label(sb(title, 14.0).color(skin().text));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(hint).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(hint).size(12.0).color(skin().text_faint));
         });
     });
 }
@@ -708,7 +708,7 @@ fn play_time_card(ui: &mut Ui, d: &Dt, a: &Activity, now: LogTime) {
             let p = LogTime(day * LogTime::DAY).parts();
             ui.label(
                 RichText::new(format!("{}, {}", d.weekday(weekday(day)), d.date(p.day, p.month)))
-                    .size(11.5)
+                    .size(12.0)
                     .color(skin().text_faint),
             );
             if s.active == 0 {
@@ -735,7 +735,7 @@ fn play_time_card(ui: &mut Ui, d: &Dt, a: &Activity, now: LogTime) {
             if s.level_ups > 0 {
                 facts.push(fmt1(d.tip_levels_fmt, s.level_ups));
             }
-            ui.label(RichText::new(facts.join("  ·  ")).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(facts.join("  ·  ")).size(12.0).color(skin().text_faint));
         });
     }
 }
@@ -826,7 +826,7 @@ fn split_card(ui: &mut Ui, d: &Dt, a: &Activity, now: LogTime) {
             pos2(legend.left(), legend.top() - 14.0),
             Align2::LEFT_CENTER,
             d.split_empty,
-            FontId::proportional(11.5),
+            FontId::proportional(12.0),
             skin().text_faint,
         );
     }
@@ -950,7 +950,7 @@ fn character_card(ui: &mut Ui, d: &Dt, a: &Activity, now: LogTime) {
         let (t, l) = samples[i];
         smooth_tooltip(ui, &resp, 220.0, |ui| {
             ui.label(sb(fmt1(d.level_fmt, l), 14.0));
-            ui.label(RichText::new(stamp(d, *t)).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(stamp(d, *t)).size(12.0).color(skin().text_faint));
         });
     }
 }
@@ -996,7 +996,7 @@ fn areas_card(ui: &mut Ui, d: &Dt, a: &Activity, now: LogTime) {
             pos2(x, r.top() + 15.0),
             Align2::LEFT_CENTER,
             cap.to_uppercase(),
-            semibold(10.0),
+            semibold(11.0),
             if live { OK } else { skin().text_faint },
         );
         let mut cap_end = cap_r.right();
@@ -1019,7 +1019,7 @@ fn areas_card(ui: &mut Ui, d: &Dt, a: &Activity, now: LogTime) {
         .collect();
         let parts_short: Vec<String> = [level, Some(d.dur_short(last.active))].into_iter().flatten().collect();
         let room = r.right() - 12.0 - cap_end - 14.0;
-        let font = FontId::proportional(11.5);
+        let font = FontId::proportional(12.0);
         let full = parts_full.join("  ·  ");
         let sub = if p.layout_no_wrap(full.clone(), font.clone(), skin().text_faint).size().x <= room {
             full
@@ -1060,7 +1060,7 @@ fn areas_card(ui: &mut Ui, d: &Dt, a: &Activity, now: LogTime) {
             fmt1(d.area_level_fmt, v.level)
         }
     };
-    let (time_font, small) = (FontId::proportional(12.0), FontId::proportional(11.5));
+    let (time_font, small) = (FontId::proportional(12.0), FontId::proportional(12.0));
     let width_of = |text: String, font: &FontId| ui.painter().layout_no_wrap(text, font.clone(), skin().text).size().x;
     let time_w = rows
         .iter()
@@ -1141,7 +1141,7 @@ fn areas_card(ui: &mut Ui, d: &Dt, a: &Activity, now: LogTime) {
                 .size(12.0)
                 .color(skin().text_dim),
             );
-            ui.label(RichText::new(stamp(d, v.entered)).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(stamp(d, v.entered)).size(12.0).color(skin().text_faint));
         });
     }
 }
@@ -1334,7 +1334,7 @@ fn market_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, data: Option<&Overview>, lo
     }
     ui.label(
         RichText::new(fmt1(d.divine_in_ex_fmt, format!("{:.0}", data.ex_per_div)))
-            .size(11.5)
+            .size(12.0)
             .color(skin().text_faint),
     );
     ui.add_space(6.0);
@@ -1497,7 +1497,7 @@ fn build_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, icons: &Icons, build: Option
             clipped(
                 ui,
                 &caption,
-                semibold(9.5),
+                semibold(11.0),
                 skin().text_faint,
                 pos2(x, q.top() + 12.0 + dy),
                 room,
@@ -1650,7 +1650,7 @@ fn hotkey_line(ui: &mut Ui, d: &Dt, shell: &Shell<'_>, cfg: &AppConfig) {
 fn legend_item(ui: &mut Ui, color: Color32, text: &str) {
     let g = ui
         .painter()
-        .layout_no_wrap(text.to_owned(), FontId::proportional(11.5), skin().text_dim);
+        .layout_no_wrap(text.to_owned(), FontId::proportional(12.0), skin().text_dim);
     let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 14.0, 16.0), Sense::hover());
     let p = ui.painter();
     p.rect_filled(

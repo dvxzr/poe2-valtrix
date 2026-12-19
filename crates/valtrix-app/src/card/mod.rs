@@ -5,13 +5,14 @@ mod explain;
 mod filters;
 pub(crate) mod for_build;
 pub mod format;
+mod game;
 mod item_info;
 mod listings;
 
 use std::time::Duration;
 
 use egui::{Align, Layout, RichText, Sense, Spinner, Ui, vec2};
-use valtrix_core::config::DisplayCurrency;
+use valtrix_core::config::{DisplayCurrency, OverlayStyle};
 use valtrix_poe_data::ParseWarning;
 use valtrix_poe_data::trade_data;
 use valtrix_pricecheck::currency::{Currency, Rates, most_common};
@@ -30,6 +31,8 @@ pub enum CardAction {
     StartDrag,
     /// Open the item in the crafting assistant (the hub window).
     Craft,
+    /// Open the Price Checker settings (the hub window).
+    Settings,
 }
 
 pub fn confidence_text(t: &Tr, c: Confidence) -> &'static str {
@@ -137,17 +140,25 @@ pub fn class_label(sh: &Shared, class: &str) -> String {
 /// Card body (scrolls). The title bar is [`header`], drawn above the scroll area.
 pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     open_listings_on_new_check(ui, sh);
-    if sh.config.overlay.style == valtrix_core::config::OverlayStyle::Compact {
-        return show_compact(ui, sh, t);
+    match sh.config.overlay.style {
+        OverlayStyle::Detailed => {}
+        OverlayStyle::Compact => return show_compact(ui, sh, t),
+        OverlayStyle::Minimal => return show_minimal(ui, sh, t),
+        OverlayStyle::Game => {
+            return match sh.session.item.clone() {
+                Some(item) => game::show(ui, sh, t, &item),
+                None => {
+                    no_item(ui, sh, t);
+                    Vec::new()
+                }
+            };
+        }
     }
     let actions = Vec::new();
     chips(ui, sh, t);
 
     let Some(item) = sh.session.item.clone() else {
-        if let Some(err) = &sh.overlay.error {
-            ui.add_space(8.0);
-            banner(ui, DANGER, t.failed_title, err);
-        }
+        no_item(ui, sh, t);
         return actions;
     };
 
@@ -170,7 +181,7 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     if sh.config.price_check.show_estimate || matches!(sh.session.phase, Phase::Failed(_) | Phase::Unsupported) {
         hero(ui, sh, t);
     } else {
-        price_strip(ui, sh, t);
+        price_line(ui, sh, t, PriceLine::Card);
     }
     ui.add_space(10.0);
     if sh.session.phase == Phase::Unsupported && exchange::actions(ui, sh, t) {
@@ -208,7 +219,7 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
             Some(listings_badge(&result, partial)),
             true,
             |ui| {
-                more = listings::show(ui, sh, t, &result, false);
+                more = listings::show(ui, sh, t, &result, listings::Table::Full);
             },
         );
         if more {
@@ -347,18 +358,58 @@ fn retry_button(ui: &mut Ui, sh: &mut Shared, t: &Tr, wait: Duration, timed: boo
     }
 }
 
-/// Minimal layout (Exiled Exchange-like): one price line, filters, short listings table.
+/// The card without an item: why the last copy did not give one.
+fn no_item(ui: &mut Ui, sh: &Shared, t: &Tr) {
+    if let Some(err) = &sh.overlay.error {
+        ui.add_space(8.0);
+        banner(ui, DANGER, t.failed_title, err);
+    }
+}
+
+/// Minimal layout (Exiled Exchange 2-like): every modifier open in one dense list, the
+/// search buttons, one price line and the listings. No sections to open.
+fn show_minimal(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
+    let Some(item) = sh.session.item.clone() else {
+        no_item(ui, sh, t);
+        return Vec::new();
+    };
+    let s = crate::pages::settings::strings::ss(sh.config.general.language);
+    state_chips(ui, sh, t);
+    if sh.session.phase == Phase::Unsupported {
+        price_line(ui, sh, t, PriceLine::Slim);
+        ui.add_space(4.0);
+        if !exchange::actions(ui, sh, t) {
+            action_row(ui, sh, t);
+        }
+        return Vec::new();
+    }
+    filters::quick_row(ui, sh, t, &item, true);
+    ui.add_space(2.0);
+    filters::flat_rows(ui, sh, t);
+    ui.add_space(2.0);
+    filters::more_filters(ui, sh, t, s.more_filters);
+    action_row(ui, sh, t);
+    price_line(ui, sh, t, PriceLine::Slim);
+    if let Some(result) = sh.session.listings_view().cloned() {
+        if listings::show(ui, sh, t, &result, listings::Table::Dense) {
+            sh.session.load_more();
+        }
+        if !is_partial(sh) {
+            footer(ui, sh, t, &result);
+        }
+    }
+    Vec::new()
+}
+
+/// Compact layout: one price line, closed filters, short listings table.
 fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     chips(ui, sh, t);
     let Some(item) = sh.session.item.clone() else {
-        if let Some(err) = &sh.overlay.error {
-            ui.add_space(8.0);
-            banner(ui, DANGER, t.failed_title, err);
-        }
+        no_item(ui, sh, t);
         return Vec::new();
     };
     ui.add_space(8.0);
-    price_strip(ui, sh, t);
+    price_line(ui, sh, t, PriceLine::Card);
     ui.add_space(8.0);
     if sh.session.phase == Phase::Unsupported && exchange::actions(ui, sh, t) {
         return Vec::new();
@@ -388,7 +439,7 @@ fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
             Some(listings_badge(&result, partial)),
             true,
             |ui| {
-                more = listings::show(ui, sh, t, &result, true);
+                more = listings::show(ui, sh, t, &result, listings::Table::Compact);
             },
         );
         if more {
@@ -401,17 +452,34 @@ fn show_compact(ui: &mut Ui, sh: &mut Shared, t: &Tr) -> Vec<CardAction> {
     Vec::new()
 }
 
-/// One-line price for the compact layout: amount, range, confidence.
-fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
-    let show_estimate = sh.config.price_check.show_estimate;
+/// How the one-line price is drawn.
+#[derive(Clone, Copy, PartialEq)]
+enum PriceLine {
+    /// On its own surface (compact layout).
+    Card,
+    /// Bare and lower (minimal layout).
+    Slim,
+    /// As [`PriceLine::Slim`], and never an estimate: only the search's state and how
+    /// many listings there are (game-like layout).
+    Count,
+}
+
+/// One-line price: amount, range, confidence; or what the search is doing.
+fn price_line(ui: &mut Ui, sh: &mut Shared, t: &Tr, look: PriceLine) {
+    let (height, pad) = if look == PriceLine::Card {
+        (44.0, 14.0)
+    } else {
+        (32.0, 2.0)
+    };
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let show_estimate = sh.config.price_check.show_estimate && look != PriceLine::Count;
     let tint = match (&sh.session.phase, &sh.session.result) {
         (Phase::Ready, Some(r)) if show_estimate => confidence_color(r.confidence),
         (Phase::Failed(_), _) => failure_color(sh),
         (Phase::Unsupported, _) => NEUTRAL,
         _ => accent(),
     };
-    {
+    if look == PriceLine::Card {
         let p = ui.painter();
         p.rect_filled(rect, egui::CornerRadius::same(R_MD), skin().bg2);
         let bar = egui::Rect::from_min_size(
@@ -423,7 +491,7 @@ fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
     }
     let mut child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(rect.shrink2(vec2(14.0, 0.0)))
+            .max_rect(rect.shrink2(vec2(pad, 0.0)))
             .layout(Layout::left_to_right(Align::Center)),
     );
     let ui = &mut child;
@@ -456,7 +524,7 @@ fn price_strip(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
             }
         },
         (Phase::Ready, Some(r)) if !show_estimate => {
-            if let Some(m) = r.median_listed_ex {
+            if let Some(m) = r.median_listed_ex.filter(|_| look != PriceLine::Count) {
                 let (a, c) = price_parts(&r.rates, m, Some(price_currency(sh, &r)));
                 label_value(ui, t.median_listed, &format!("{a} {}", c.short()));
                 ui.add_space(10.0);
@@ -514,7 +582,9 @@ pub fn header(ui: &mut Ui, sh: &mut Shared, t: &Tr, actions: &mut Vec<CardAction
     };
     // The hammer opens a craftable item in the assistant.
     let craft = peek.is_none() && sh.craftable;
-    let buttons_w = if craft { 92.0 } else { 64.0 };
+    let buttons_w = if craft { 120.0 } else { 92.0 };
+    // The game-like card: a thin bar with the buttons, the nameplate under it.
+    let game = game_look();
 
     let top = ui.cursor().min;
     ui.horizontal(|ui| {
@@ -522,6 +592,12 @@ pub fn header(ui: &mut Ui, sh: &mut Shared, t: &Tr, actions: &mut Vec<CardAction
             ui.set_max_width(ui.available_width() - buttons_w);
             ui.spacing_mut().item_spacing.y = 2.0;
             match (peek, item) {
+                _ if game => {
+                    let lang = data_lang(sh.config.general.language);
+                    let league = crate::i18n::league_name(&sh.config.price_check.league, lang);
+                    ui.add_space(3.0);
+                    ui.label(RichText::new(league).size(12.5).color(skin().text_faint));
+                }
                 (Some(p), _) => {
                     let (title, base) = assist::peek_title(p);
                     ui.label(sb(title, 18.0).color(rarity));
@@ -555,6 +631,12 @@ pub fn header(ui: &mut Ui, sh: &mut Shared, t: &Tr, actions: &mut Vec<CardAction
             {
                 actions.push(CardAction::TogglePin);
             }
+            if icon_button(ui, Icon::Gear, false)
+                .on_hover_text(crate::pages::settings::strings::ss(sh.config.general.language).open_settings)
+                .clicked()
+            {
+                actions.push(CardAction::Settings);
+            }
             if craft {
                 let tip = crate::pages::craft::strings::ct(sh.config.general.language).peek_craft_tip;
                 if icon_button(ui, Icon::Hammer, false).on_hover_text(tip).clicked() {
@@ -563,6 +645,12 @@ pub fn header(ui: &mut Ui, sh: &mut Shared, t: &Tr, actions: &mut Vec<CardAction
             }
         });
     });
+    if game && let Some(i) = item {
+        let (title, base) = crate::game_text::item_title(i);
+        ui.add_space(2.0);
+        game::nameplate(ui, title, base, rarity);
+        state_chips(ui, sh, t);
+    }
     // Drag handle covering the title area.
     let title_rect = egui::Rect::from_min_max(top, egui::pos2(ui.max_rect().right() - buttons_w, ui.cursor().min.y));
     if ui
@@ -570,6 +658,29 @@ pub fn header(ui: &mut Ui, sh: &mut Shared, t: &Tr, actions: &mut Vec<CardAction
         .drag_started()
     {
         actions.push(CardAction::StartDrag);
+    }
+}
+
+/// Only what changes the price at a glance: corrupted, mirrored, demo data. The
+/// game-like card writes the first ones into the tooltip itself.
+fn state_chips(ui: &mut Ui, sh: &Shared, t: &Tr) {
+    let Some(i) = sh.session.item.as_ref() else {
+        return;
+    };
+    let own = !game_look();
+    let chips = [
+        (own && i.flags.corrupted, t.chip_corrupted, DANGER),
+        (own && i.flags.mirrored, t.chip_mirrored, MOD_ENCHANT),
+        (own && i.flags.unidentified, t.chip_unidentified, WARN),
+        (sh.session.is_demo(), t.demo_chip, WARN),
+    ];
+    if chips.iter().any(|c| c.0) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (_, text, color) in chips.into_iter().filter(|c| c.0) {
+                chip(ui, text, color, color.gamma_multiply(0.14));
+            }
+        });
     }
 }
 
@@ -883,6 +994,7 @@ mod tests {
                 online: true,
                 base_type: String::new(),
                 item_level: None,
+                quality: 0,
                 stats: Vec::new(),
             },
             place: 0,

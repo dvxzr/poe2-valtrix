@@ -124,7 +124,7 @@ fn base_card(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, b: usize, ilvl:
                 }
                 ui.label(
                     RichText::new(fmt1(s.ilvl_fmt, ilvl))
-                        .size(11.5)
+                        .size(12.0)
                         .color(skin().text_faint),
                 );
             });
@@ -249,7 +249,7 @@ fn pool_card(ui: &mut Ui, s: &Ct, lang: Language, b: usize, st: &mut DbState) {
                 Some(des.len().to_string()),
                 false,
                 |ui| {
-                    ui.label(RichText::new(s.db_desecrated_note).size(11.5).color(skin().text_faint));
+                    ui.label(RichText::new(s.db_desecrated_note).size(12.0).color(skin().text_faint));
                     ui.add_space(4.0);
                     for f in des {
                         family_row(ui, s, lang, f, ilvl, total, &mut st.open, false);
@@ -261,10 +261,10 @@ fn pool_card(ui: &mut Ui, s: &Ct, lang: Language, b: usize, st: &mut DbState) {
         ui.label(RichText::new(s.odds_note).size(11.0).color(WARN.gamma_multiply(0.85)));
         section(ui, "craft-db-unknowns", s.unknowns_title, None, false, |ui| {
             for u in &rules().unknowns {
-                ui.add(egui::Label::new(RichText::new(format!("• {u}")).size(11.5).color(skin().text_dim)).wrap());
+                ui.add(egui::Label::new(RichText::new(format!("• {u}")).size(12.0).color(skin().text_dim)).wrap());
             }
             ui.add_space(4.0);
-            ui.label(RichText::new(s.later_note).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(s.later_note).size(12.0).color(skin().text_faint));
         });
     });
 }
@@ -385,7 +385,7 @@ fn family_row(
                 if !tags.is_empty() || !f.groups().is_empty() {
                     ui.label(
                         RichText::new(format!("{} · {}", f.groups().join(", "), tags.join(", ")))
-                            .size(10.5)
+                            .size(11.0)
                             .color(skin().text_faint),
                     );
                 }
@@ -407,7 +407,7 @@ fn tier_row(ui: &mut Ui, s: &Ct, m: u32, tier: u32, of: u32, ilvl: u32, total: u
         let (r, _) = ui.allocate_exact_size(vec2(26.0, 16.0), Sense::hover());
         let c = tier_color(tier, of).gamma_multiply(alpha);
         ui.painter()
-            .text(r.center(), Align2::CENTER_CENTER, format!("T{tier}"), semibold(10.5), c);
+            .text(r.center(), Align2::CENTER_CENTER, format!("T{tier}"), semibold(11.0), c);
         let (lr, _) = ui.allocate_exact_size(vec2(44.0, 16.0), Sense::hover());
         ui.painter().text(
             lr.left_center(),
@@ -447,7 +447,7 @@ fn tier_row(ui: &mut Ui, s: &Ct, m: u32, tier: u32, of: u32, ilvl: u32, total: u
             } else {
                 String::new()
             };
-            ui.label(RichText::new(txt).size(10.5).color(skin().text_faint))
+            ui.label(RichText::new(txt).size(11.0).color(skin().text_faint))
                 .on_hover_text(s.db_tier_share_tip);
         }
     });

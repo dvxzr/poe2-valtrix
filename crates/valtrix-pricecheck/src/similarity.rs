@@ -273,6 +273,7 @@ mod tests {
             online: true,
             base_type: base.into(),
             item_level: Some(80),
+            quality: 0,
             stats: stats
                 .iter()
                 .map(|(t, v)| ListingStat {

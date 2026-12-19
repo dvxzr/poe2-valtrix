@@ -1,7 +1,7 @@
 //! Item facts under the header: weapon DPS / defences as compact tiles,
 //! requirements, sockets and reference links (wiki, database).
 
-use egui::{Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use valtrix_poe_data::trade_data::Lang;
 use valtrix_poe_data::{ItemData, Rarity};
 
@@ -111,7 +111,7 @@ pub fn show(ui: &mut Ui, t: &Tr, item: &ItemData) {
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(facts.join("  ·  ")).size(11.5).color(skin().text_faint));
+        ui.label(RichText::new(facts.join("  ·  ")).size(12.0).color(skin().text_faint));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             for (label, url) in links(item, t.data, t) {
@@ -202,7 +202,7 @@ fn paint_tile(ui: &Ui, r: Rect, tile: &Tile) {
 /// Paints one line left-centred at `pos` within `max_w`: scales the font down to 80 %
 /// if needed, then truncates with an ellipsis.
 fn fit_text(p: &egui::Painter, pos: egui::Pos2, text: &str, size: f32, bold: bool, color: Color32, max_w: f32) {
-    let font = |s: f32| if bold { semibold(s) } else { FontId::proportional(s) };
+    let font = |s: f32| if bold { semibold(s) } else { regular(s) };
     let width = |t: &str, s: f32| p.layout_no_wrap(t.to_owned(), font(s), color).size().x;
     let w = width(text, size);
     let size = if w > max_w {
@@ -228,7 +228,7 @@ fn fit_text(p: &egui::Painter, pos: egui::Pos2, text: &str, size: f32, bold: boo
 fn link_chip(ui: &mut Ui, label: &str) -> egui::Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), FontId::proportional(11.5), skin().text_dim);
+        .layout_no_wrap(label.to_owned(), regular(12.0), skin().text_dim);
     let size = vec2(galley.size().x + 26.0, 22.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);

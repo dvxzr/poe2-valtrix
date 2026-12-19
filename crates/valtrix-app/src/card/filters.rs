@@ -4,7 +4,7 @@
 use egui::{DragValue, Label, RichText, Ui, vec2};
 use valtrix_poe_data::trade_data::Lang;
 use valtrix_poe_data::{Affix, ItemData, ModKind};
-use valtrix_pricecheck::filters::{RarityFilter, StatFilter};
+use valtrix_pricecheck::filters::{RarityFilter, SearchFilters, StatFilter};
 
 use super::format::{mod_job, mod_text, value};
 use crate::i18n::{Tr, data_lang, fmt1, fmt2};
@@ -65,17 +65,9 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData) {
         .show(ui, |ui| {
             let dim = |ui: &mut Ui, s: &str| ui.label(RichText::new(s).size(12.5).color(skin().text_dim));
             dim(ui, t.filter_age);
-            let ages: Vec<(u32, String)> = [1u32, 3, 7, 14, 30, 60]
-                .into_iter()
-                .map(|d| (d, fmt1(t.days_fmt, d)))
-                .collect();
-            dropdown(ui, "age", 84.0, &mut f.max_age_days, &ages);
+            dropdown(ui, "age", 84.0, &mut f.max_age_days, &ages(t));
             dim(ui, t.filter_corrupted);
-            let tri: Vec<(Option<bool>, String)> = [None, Some(true), Some(false)]
-                .into_iter()
-                .map(|v| (v, tri_text(t, v).to_owned()))
-                .collect();
-            dropdown(ui, "corrupted", 118.0, &mut f.corrupted, &tri);
+            corrupted_dropdown(ui, t, f, 118.0);
             ui.end_row();
             if let Some(ilvl) = f.item_level_min.as_mut() {
                 ui.checkbox(
@@ -87,34 +79,15 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData) {
             // A unique is searched by its name.
             if !matches!(f.rarity, RarityFilter::Any | RarityFilter::Unique) {
                 dim(ui, t.filter_rarity);
-                let c = crate::pages::craft::strings::ct(ui_lang);
-                let options = [
-                    (RarityFilter::NonUnique, t.filter_rarity_any.to_owned()),
-                    (RarityFilter::Normal, c.rarity_normal.to_owned()),
-                    (RarityFilter::Magic, c.rarity_magic.to_owned()),
-                    (RarityFilter::Rare, c.rarity_rare.to_owned()),
-                ];
-                dropdown(ui, "rarity", 118.0, &mut f.rarity, &options);
+                rarity_dropdown(ui, t, f, ui_lang, 118.0);
             }
             ui.end_row();
         });
-    if let Some(single) = f.single_mod.as_mut() {
-        ui.checkbox(
-            single,
-            RichText::new(t.filter_single_mod).size(12.5).color(skin().text_dim),
-        );
+    single_mod_box(ui, t, f);
+    if roll_slider(ui, t, &mut roll) {
+        f.apply_roll_multiplier(roll);
     }
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(t.filter_roll).size(12.5).color(skin().text_dim));
-        let resp = ui.add(
-            egui::Slider::new(&mut roll, 0.5..=1.5)
-                .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
-                .step_by(0.05),
-        );
-        if resp.changed() {
-            f.apply_roll_multiplier(roll);
-        }
-    });
+    sh.roll_multiplier = roll;
 
     ui.add_space(6.0);
     let groups = [
@@ -136,11 +109,131 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData) {
             stat_row(ui, t, &mut f.stats[i], i, item.advanced_format, lang);
         }
     }
+}
+
+/// The search's main limits in one line (dense overlays): base or class, listing age and,
+/// with `ilvl`, the item level.
+pub(super) fn quick_row(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData, ilvl: bool) {
+    let class = item.item_class.as_deref().map(|c| super::class_label(sh, c));
+    let Some(f) = sh.session.filters.as_mut() else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        if let (Some(base), Some(class)) = (f.base_type.clone(), class) {
+            let base = crate::game_text::name(&base).to_owned();
+            dropdown(
+                ui,
+                "q-base",
+                150.0,
+                &mut f.use_base_type,
+                &[(true, base), (false, class)],
+            );
+        }
+        dropdown(ui, "q-age", 78.0, &mut f.max_age_days, &ages(t));
+        if ilvl && let Some(level) = f.item_level_min.as_mut() {
+            ui.checkbox(
+                &mut f.use_item_level,
+                RichText::new(t.filter_ilvl).size(12.5).color(skin().text_dim),
+            );
+            ui.add_enabled(f.use_item_level, DragValue::new(level).range(1..=100).speed(0.2));
+        }
+    });
+}
+
+/// The rarely changed limits, closed behind one line (dense overlays).
+pub(super) fn more_filters(ui: &mut Ui, sh: &mut Shared, t: &Tr, title: &str) {
+    let mut roll = sh.roll_multiplier;
+    let lang = sh.config.general.language;
+    let Some(f) = sh.session.filters.as_mut() else {
+        return;
+    };
+    section(ui, "sec-more-filters", title, None, false, |ui| {
+        ui.horizontal(|ui| {
+            let dim = |ui: &mut Ui, s: &str| ui.label(RichText::new(s).size(12.5).color(skin().text_dim));
+            dim(ui, t.filter_corrupted);
+            corrupted_dropdown(ui, t, f, 92.0);
+            if !matches!(f.rarity, RarityFilter::Any | RarityFilter::Unique) {
+                dim(ui, t.filter_rarity);
+                rarity_dropdown(ui, t, f, lang, 92.0);
+            }
+        });
+        single_mod_box(ui, t, f);
+        if roll_slider(ui, t, &mut roll) {
+            f.apply_roll_multiplier(roll);
+        }
+    });
     sh.roll_multiplier = roll;
 }
 
-fn stat_row(ui: &mut Ui, t: &Tr, s: &mut StatFilter, i: usize, advanced: bool, lang: Lang) {
-    let mod_color = if s.fractured {
+/// Every modifier as one tight line: checkbox, tier, text, min, max.
+pub(super) fn flat_rows(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
+    let lang = data_lang(sh.config.general.language);
+    let Some(f) = sh.session.filters.as_mut() else {
+        return;
+    };
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        ui.spacing_mut().interact_size.y = 22.0;
+        ui.spacing_mut().button_padding.y = 2.0;
+        for (i, s) in f.stats.iter_mut().enumerate() {
+            stat_row(ui, t, s, i, false, lang);
+        }
+    });
+}
+
+fn ages(t: &Tr) -> Vec<(u32, String)> {
+    [1u32, 3, 7, 14, 30, 60]
+        .into_iter()
+        .map(|d| (d, fmt1(t.days_fmt, d)))
+        .collect()
+}
+
+fn corrupted_dropdown(ui: &mut Ui, t: &Tr, f: &mut SearchFilters, width: f32) {
+    let tri: Vec<(Option<bool>, String)> = [None, Some(true), Some(false)]
+        .into_iter()
+        .map(|v| (v, tri_text(t, v).to_owned()))
+        .collect();
+    dropdown(ui, "corrupted", width, &mut f.corrupted, &tri);
+}
+
+fn rarity_dropdown(ui: &mut Ui, t: &Tr, f: &mut SearchFilters, lang: valtrix_core::config::Language, width: f32) {
+    let c = crate::pages::craft::strings::ct(lang);
+    let options = [
+        (RarityFilter::NonUnique, t.filter_rarity_any.to_owned()),
+        (RarityFilter::Normal, c.rarity_normal.to_owned()),
+        (RarityFilter::Magic, c.rarity_magic.to_owned()),
+        (RarityFilter::Rare, c.rarity_rare.to_owned()),
+    ];
+    dropdown(ui, "rarity", width, &mut f.rarity, &options);
+}
+
+fn single_mod_box(ui: &mut Ui, t: &Tr, f: &mut SearchFilters) {
+    if let Some(single) = f.single_mod.as_mut() {
+        ui.checkbox(
+            single,
+            RichText::new(t.filter_single_mod).size(12.5).color(skin().text_dim),
+        );
+    }
+}
+
+/// True when the multiplier was moved.
+fn roll_slider(ui: &mut Ui, t: &Tr, roll: &mut f64) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(t.filter_roll).size(12.5).color(skin().text_dim));
+        ui.add(
+            egui::Slider::new(roll, 0.5..=1.5)
+                .custom_formatter(|v, _| format!("{:.0}%", v * 100.0))
+                .step_by(0.05),
+        )
+        .changed()
+    })
+    .inner
+}
+
+/// Colour of a modifier by its kind.
+pub(super) fn stat_color(s: &StatFilter) -> egui::Color32 {
+    if s.fractured {
         MOD_FRACTURED
     } else if s.desecrated {
         MOD_DESECRATED
@@ -151,7 +244,27 @@ fn stat_row(ui: &mut Ui, t: &Tr, s: &mut StatFilter, i: usize, advanced: bool, l
             ModKind::Crafted => MOD_CRAFTED,
             _ => MOD_EXPLICIT,
         }
-    };
+    }
+}
+
+/// Game text and roll range of a modifier, shown on hover.
+pub(super) fn stat_tip(t: &Tr, s: &StatFilter, shown: &str) -> String {
+    let mut tip = Vec::new();
+    if shown != s.text {
+        tip.push(s.text.clone()); // original game text
+    }
+    if let (Some(v), Some((lo, hi))) = (s.item_value, s.item_range) {
+        tip.push(fmt2(
+            t.roll_tooltip_fmt,
+            value(v),
+            format!("{}–{}", value(lo), value(hi)),
+        ));
+    }
+    tip.join("\n")
+}
+
+fn stat_row(ui: &mut Ui, t: &Tr, s: &mut StatFilter, i: usize, advanced: bool, lang: Lang) {
+    let mod_color = stat_color(s);
     let text_color = if s.enabled {
         mod_color
     } else {
@@ -180,7 +293,7 @@ fn stat_row(ui: &mut Ui, t: &Tr, s: &mut StatFilter, i: usize, advanced: bool, l
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     tag,
-                    egui::FontId::proportional(11.0),
+                    regular(11.0),
                     tag_color,
                 );
             }
@@ -192,19 +305,9 @@ fn stat_row(ui: &mut Ui, t: &Tr, s: &mut StatFilter, i: usize, advanced: bool, l
                 let shown = mod_text(&s.template, &s.text, lang);
                 let job = mod_job(&shown, text_color, 13.0, text_w);
                 let resp = ui.add(Label::new(job).wrap());
-                let mut tip = Vec::new();
-                if shown != s.text {
-                    tip.push(s.text.clone()); // original game text
-                }
-                if let (Some(v), Some((lo, hi))) = (s.item_value, s.item_range) {
-                    tip.push(fmt2(
-                        t.roll_tooltip_fmt,
-                        value(v),
-                        format!("{}–{}", value(lo), value(hi)),
-                    ));
-                }
+                let tip = stat_tip(t, s, &shown);
                 if !tip.is_empty() {
-                    resp.on_hover_text(tip.join("\n"));
+                    resp.on_hover_text(tip);
                 }
             });
             // Roll position inside the tier range (advanced format only).
@@ -216,8 +319,8 @@ fn stat_row(ui: &mut Ui, t: &Tr, s: &mut StatFilter, i: usize, advanced: bool, l
                     ui.allocate_exact_size(vec2(26.0, 6.0), egui::Sense::hover());
                 }
             }
-            let changed_min = opt_value(ui, &mut s.min, s.item_value, t.min);
-            let changed_max = opt_value(ui, &mut s.max, s.item_value, t.max);
+            let changed_min = opt_value(ui, &mut s.min, s.item_value, t.min, 52.0);
+            let changed_max = opt_value(ui, &mut s.max, s.item_value, t.max, 52.0);
             if changed_min || changed_max {
                 s.enabled = true; // editing a bound implies the user wants it
             }
@@ -225,7 +328,7 @@ fn stat_row(ui: &mut Ui, t: &Tr, s: &mut StatFilter, i: usize, advanced: bool, l
     });
 }
 
-fn tier_tag(s: &StatFilter) -> String {
+pub(super) fn tier_tag(s: &StatFilter) -> String {
     let prefix = match (s.kind, s.affix) {
         (ModKind::Implicit, _) => "I",
         (ModKind::Rune, _) => "R",
@@ -243,8 +346,8 @@ fn tier_tag(s: &StatFilter) -> String {
 
 /// Optional numeric bound: a drag value when set, a "—" button when empty.
 /// Right-click clears it. Returns true when changed.
-fn opt_value(ui: &mut Ui, v: &mut Option<f64>, fallback: Option<f64>, hint: &str) -> bool {
-    let size = vec2(52.0, 20.0);
+pub(super) fn opt_value(ui: &mut Ui, v: &mut Option<f64>, fallback: Option<f64>, hint: &str, width: f32) -> bool {
+    let size = vec2(width, 20.0);
     match v {
         Some(x) => {
             let speed = (x.abs() * 0.01).max(0.1);

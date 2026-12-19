@@ -60,11 +60,19 @@ A check is one trade search and one fetch of 10 listings, like Exiled Exchange 2
 **Wider search** and **Show 10 more** spend more requests only when you ask. Items
 copied from any game client language are read.
 
-The overlay opens next to the cursor or in the middle of the screen, in a detailed or
-compact layout. It closes when you click outside it, press Esc or press the hotkey
-again.
+The overlay opens next to the cursor, in the middle of the screen or where you put it. It
+closes when you click outside it, press Esc or press the hotkey again.
 
 <br clear="right">
+
+It has four looks (**Price Checker → Settings**): **Detailed** (above), **Compact** (a price
+line and the listings), **Minimal** (the modifiers open for quick edits, like Exiled
+Exchange 2) and **Game** (the item as in the game, a click on a modifier searches by it;
+listings only, no estimate).
+
+| Minimal | Game |
+|---|---|
+| <img src="docs/screenshots/price-check-minimal.png" alt="Minimal overlay look" width="300"> | <img src="docs/screenshots/price-check-game.png" alt="Game overlay look" width="300"> |
 
 ### Dashboard
 
@@ -242,7 +250,8 @@ Self-update needs a folder you can write to, so keep Valtrix out of `Program Fil
 | Crafting assistant over the game | Turn it on in **Crafting → Assistant**, hover an item and press **Alt+C** |
 | Import a build | **Build → Add build**, or paste a code with **Ctrl+V** |
 | Enable play statistics | **Settings → Game log → Read the game log** |
-| Change league, hotkey or overlay | **Price Checker → Settings** |
+| Change league, hotkey or overlay | **Price Checker → Settings**, or the gear on the overlay |
+| Change any hotkey | **Settings → Hotkeys** |
 | Clear cache or history | **Settings → Data** (game files and your build library are never touched) |
 
 ## Languages and themes
@@ -372,7 +381,7 @@ before pushing: `python tools/pages_build.py --live https://dvxzr.github.io/poe2
   - cluster jewels and jewel radii are not drawn on the tree;
   - there is no comparison with meta builds, because poe.ninja's build data is not
     open to third parties.
-- **Not yet available:** start with Windows, and click-through overlay window styles.
+- **Not yet available:** click-through overlay window styles.
 
 ## Credits and third-party data
 
@@ -397,7 +406,10 @@ Valtrix is written by **Artem Stasiuk**. It builds on the work of the community:
   that read the Expedition rewards panel, and test pictures (MIT, see
   `crates/valtrix-expedition/data/LICENSE-RuneHelper`).
 - [PoE2DB](https://poe2db.tw): names of the Expedition islands and rumours in six languages.
-- [Inter](https://rsms.me/inter/) font (SIL OFL 1.1, `crates/valtrix-app/assets/fonts/OFL.txt`).
+- [Inter](https://rsms.me/inter/) font, used where Arial is missing (SIL OFL 1.1,
+  `crates/valtrix-app/assets/fonts/OFL.txt`), and
+  [Alegreya SC](https://github.com/huertatipografica/Alegreya) in the Game overlay look
+  (SIL OFL 1.1, `crates/valtrix-app/assets/fonts/AlegreyaSC-OFL.txt`).
 - Item, gem and currency art is © Grinding Gear Games, bundled in downscaled form for
   display only (see the `SOURCE.txt` files in `crates/valtrix-app/assets/`). It will be
   removed on request.

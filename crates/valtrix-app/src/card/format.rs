@@ -1,10 +1,10 @@
 //! Text formatting helpers for the price card.
 
+use egui::Color32;
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Color32, FontId};
 
 use crate::i18n::{Tr, fmt1};
-use crate::theme::skin;
+use crate::theme::{regular, skin};
 
 pub fn value(v: f64) -> String {
     if (v - v.round()).abs() < 0.05 {
@@ -74,12 +74,12 @@ pub fn mod_job(text: &str, color: Color32, size: f32, wrap_width: f32) -> Layout
     let mut job = LayoutJob::default();
     job.wrap.max_width = wrap_width;
     let normal = TextFormat {
-        font_id: FontId::proportional(size),
+        font_id: regular(size),
         color,
         ..Default::default()
     };
     let number = TextFormat {
-        font_id: FontId::proportional(size),
+        font_id: regular(size),
         color: skin().text,
         ..Default::default()
     };

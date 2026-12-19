@@ -40,7 +40,7 @@ pub(super) fn skills_section(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.add(egui::Spinner::new().size(11.0).color(accent()));
-            ui.label(RichText::new(s.calc_running).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(s.calc_running).size(12.0).color(skin().text_faint));
         });
     }
     ui.add_space(8.0);
@@ -238,7 +238,7 @@ fn skill_card_body(
                             lvl = format!("{lvl} · {q}%");
                         }
                         if !lvl.is_empty() {
-                            let lvl = ui.label(RichText::new(lvl).size(11.5).color(skin().text_faint));
+                            let lvl = ui.label(RichText::new(lvl).size(12.0).color(skin().text_faint));
                             title = title.take().map(|n| n | lvl);
                         }
                         if g.main_skill {
@@ -264,7 +264,7 @@ fn skill_card_body(
                     if !g.slot.is_empty() {
                         meta.push(fmt1(s.from_slot_fmt, pob_slot_label(s, &g.slot)));
                     }
-                    let meta = RichText::new(meta.join("  ·  ")).size(11.5).color(skin().text_faint);
+                    let meta = RichText::new(meta.join("  ·  ")).size(12.0).color(skin().text_faint);
                     if shares.is_empty() {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
@@ -284,7 +284,7 @@ fn skill_card_body(
                         ui.spacing_mut().item_spacing.y = 0.0;
                         match total {
                             Some(v) => {
-                                ui.label(RichText::new("DPS").size(10.0).color(skin().text_faint));
+                                ui.label(RichText::new("DPS").size(11.0).color(skin().text_faint));
                                 let num = ui.label(sb(compact(v), if lead { 26.0 } else { 18.0 }).color(dps_color));
                                 // The damage types under the number; the detail on hover.
                                 let resp = if shares.is_empty() {
@@ -305,7 +305,7 @@ fn skill_card_body(
                                     Status::Done if g.engine.is_some() => s.no_dps_engine_tip,
                                     _ => s.no_dps_tip,
                                 };
-                                ui.label(RichText::new("DPS").size(10.0).color(skin().text_faint));
+                                ui.label(RichText::new("DPS").size(11.0).color(skin().text_faint));
                                 ui.label(sb("—", 18.0).color(skin().text_faint)).on_hover_text(why);
                             }
                             None => {}
@@ -333,7 +333,7 @@ fn skill_card_body(
                 ui.add_space(if lead { 12.0 } else { 8.0 });
                 if lead {
                     ui.horizontal(|ui| {
-                        ui.label(sb(s.supports.to_uppercase(), 10.0).color(skin().text_faint));
+                        ui.label(sb(s.supports.to_uppercase(), 11.0).color(skin().text_faint));
                         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
                         ui.painter().line_segment(
                             [pos2(r.left() + 4.0, r.center().y), pos2(r.right(), r.center().y)],
@@ -524,7 +524,7 @@ fn dps_tooltip(ui: &mut Ui, s: &Bt, lang: Language, dps: f64, shares: &[(Element
         return;
     }
     ui.add_space(6.0);
-    ui.label(sb(s.dmg_types_title.to_uppercase(), 10.0).color(skin().text_faint));
+    ui.label(sb(s.dmg_types_title.to_uppercase(), 11.0).color(skin().text_faint));
     ui.add_space(2.0);
     let name_w = shares
         .iter()
@@ -589,7 +589,7 @@ fn damage(ui: &mut Ui, s: &Bt, lang: Language, g: &SkillGroup) {
                     ui.spacing_mut().item_spacing.x = 5.0;
                     let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
                     ui.painter().rect_filled(r, CornerRadius::same(2), p.color);
-                    ui.label(RichText::new(p.label).size(11.5).color(skin().text_dim));
+                    ui.label(RichText::new(p.label).size(12.0).color(skin().text_dim));
                     ui.label(sb(compact(p.value), 12.0).color(lerp_color(p.color, skin().text, 0.25)));
                 });
             }
@@ -712,7 +712,7 @@ pub(super) fn sets_badge_tinted(
                 StrokeKind::Inside,
             );
             let label = ["I", "II", "III"][usize::from(n - 1)];
-            let g = p.layout_no_wrap(label.to_owned(), semibold(10.0), fg);
+            let g = p.layout_no_wrap(label.to_owned(), semibold(11.0), fg);
             p.galley(r.center() - g.size() / 2.0, g, fg);
             x += tab(n) + 2.0;
         }
@@ -766,7 +766,7 @@ fn share_chips_row(ui: &mut Ui, s: &Bt, meta: RichText, shares: &[(Element, f64)
     let avail = ui.available_width();
     let meta_w = ui
         .painter()
-        .layout_no_wrap(meta.text().to_owned(), FontId::proportional(11.5), Color32::WHITE)
+        .layout_no_wrap(meta.text().to_owned(), FontId::proportional(12.0), Color32::WHITE)
         .size()
         .x;
     let chips = |ui: &mut Ui, short: bool| {
@@ -798,7 +798,7 @@ fn share_chips_row(ui: &mut Ui, s: &Bt, meta: RichText, shares: &[(Element, f64)
 fn share_chip_width(ui: &Ui, s: &Bt, e: Element, share: f64, short: bool) -> f32 {
     let v = ui
         .painter()
-        .layout_no_wrap(pct(share), FontId::proportional(10.5), Color32::WHITE)
+        .layout_no_wrap(pct(share), FontId::proportional(11.0), Color32::WHITE)
         .size()
         .x;
     if short {
@@ -806,7 +806,7 @@ fn share_chip_width(ui: &Ui, s: &Bt, e: Element, share: f64, short: bool) -> f32
     }
     let g = ui
         .painter()
-        .layout_no_wrap(element_name(s, e).to_owned(), semibold(10.5), Color32::WHITE)
+        .layout_no_wrap(element_name(s, e).to_owned(), semibold(11.0), Color32::WHITE)
         .size()
         .x;
     g + v + 28.0
@@ -832,12 +832,12 @@ fn share_chip(ui: &mut Ui, s: &Bt, e: Element, share: f64, short: bool) -> egui:
         p.circle_filled(pos2(rect.left() + 9.0, rect.center().y), 3.2, c);
         let mut x = rect.left() + 16.0;
         if !short {
-            let g = p.layout_no_wrap(name.to_owned(), semibold(10.5), fg);
+            let g = p.layout_no_wrap(name.to_owned(), semibold(11.0), fg);
             let gw = g.size().x;
             p.galley(pos2(x, rect.center().y - g.size().y / 2.0), g, fg);
             x += gw + 4.0;
         }
-        let v = p.layout_no_wrap(pct(share), FontId::proportional(10.5), skin().text_dim);
+        let v = p.layout_no_wrap(pct(share), FontId::proportional(11.0), skin().text_dim);
         p.galley(pos2(x, rect.center().y - v.size().y / 2.0), v, skin().text_dim);
     }
     let tip = fmt1(s.el_src_calc_fmt, format!("{:.0}", share * 100.0));
@@ -896,7 +896,7 @@ fn support_chip(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, gem: &Gem, i: usize,
     let lvl = gem.level.map(|l| fmt1(t.build_gem_level_fmt, l)).unwrap_or_default();
     let lvl_g = ui
         .painter()
-        .layout_no_wrap(lvl, FontId::proportional(10.5), skin().text_faint);
+        .layout_no_wrap(lvl, FontId::proportional(11.0), skin().text_faint);
     let (rect, resp) = ui.allocate_exact_size(vec2(width.max(80.0), 28.0), Sense::hover());
     let resp = ui
         .interact(rect, ui.make_persistent_id(("support", i)), Sense::hover())
@@ -1049,7 +1049,7 @@ fn gem_tooltip_content(ui: &mut Ui, s: &Bt, icons: &Icons, gem: &Gem, info: Opti
                     ui.add(
                         egui::Label::new(
                             RichText::new(crate::game_text::gem_tags(&i.tags))
-                                .size(11.5)
+                                .size(12.0)
                                 .color(skin().text_faint),
                         )
                         .wrap(),
@@ -1117,7 +1117,7 @@ fn gem_tooltip_content(ui: &mut Ui, s: &Bt, icons: &Icons, gem: &Gem, info: Opti
             }
             if info.is_none() {
                 tip_separator(ui, color);
-                ui.label(RichText::new(s.gem_unknown).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(s.gem_unknown).size(12.0).color(skin().text_faint));
             }
         });
 }

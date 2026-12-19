@@ -148,7 +148,7 @@ pub fn palette(
         ui.add_space(8.0);
 
         caption(ui, s.group_omens);
-        ui.label(RichText::new(s.omens_hint).size(11.5).color(skin().text_faint));
+        ui.label(RichText::new(s.omens_hint).size(12.0).color(skin().text_faint));
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
@@ -258,7 +258,7 @@ fn tile_frame(ui: &mut Ui, label: &str, enabled: bool, active: bool) -> (egui::R
         pos2(rect.center().x, rect.bottom() - 11.0),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(10.0),
+        FontId::proportional(11.0),
         text,
     );
     let resp = if enabled {
@@ -317,7 +317,7 @@ fn currency_tile(ui: &mut Ui, lang: Language, enabled: bool, kind: CurrencyKind,
             Stroke::new(1.0, c.gamma_multiply(0.7)),
             egui::StrokeKind::Inside,
         );
-        p.text(br.center(), Align2::CENTER_CENTER, b, semibold(9.5), c);
+        p.text(br.center(), Align2::CENTER_CENTER, b, semibold(11.0), c);
     }
     dim(ui, resp.rect, enabled);
     resp
@@ -443,7 +443,7 @@ fn omen_tile(ui: &mut Ui, label: &str, effect: OmenEffect, active: bool, obtaina
             resp.rect.right_top() + vec2(-9.0, 10.0),
             Align2::CENTER_CENTER,
             m,
-            semibold(9.5),
+            semibold(11.0),
             col,
         );
     }
@@ -452,7 +452,7 @@ fn omen_tile(ui: &mut Ui, label: &str, effect: OmenEffect, active: bool, obtaina
             resp.rect.left_top() + vec2(9.0, 10.0),
             Align2::CENTER_CENTER,
             "!",
-            semibold(10.0),
+            semibold(11.0),
             WARN,
         );
     }
@@ -528,7 +528,7 @@ fn action_tooltip(ui: &Ui, s: &Ct, lang: Language, item: &CraftItem, a: Action, 
                     );
                 }
                 if c.kind == CurrencyKind::Vaal {
-                    ui.label(RichText::new(s.vaal_odds).size(11.5).color(WARN));
+                    ui.label(RichText::new(s.vaal_odds).size(12.0).color(WARN));
                 }
                 if !c.verified {
                     ui.label(RichText::new(s.unverified).size(11.0).color(WARN));
@@ -558,7 +558,7 @@ fn action_tooltip(ui: &Ui, s: &Ct, lang: Language, item: &CraftItem, a: Action, 
             }
         }
         ui.add_space(4.0);
-        ui.label(RichText::new(s.odds_note).size(10.5).color(skin().text_faint));
+        ui.label(RichText::new(s.odds_note).size(11.0).color(skin().text_faint));
     });
 }
 
@@ -602,7 +602,7 @@ fn outlook_body(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, a: Action
             if let Some((d, c)) = signed(avg - now) {
                 ui.label(sb(d, 12.5).color(c));
             }
-            ui.label(RichText::new(s.out_avg).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(s.out_avg).size(12.0).color(skin().text_faint));
         });
         score_range(ui, lo, avg, hi, now);
         ui.label(
@@ -625,7 +625,7 @@ fn outlook_body(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, a: Action
             }
             ui.label(sb(text, 12.5).color(OK));
         } else if plan::goals_met(item, &hints.goals.goals) < hints.goals.goals.len() {
-            ui.label(RichText::new(s.out_goal_none).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(s.out_goal_none).size(12.0).color(skin().text_faint));
         }
         if o.goal_down >= 0.001 {
             ui.label(
@@ -704,7 +704,7 @@ fn additions(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem, pv: &Preview
             let (r, _) = ui.allocate_exact_size(vec2(40.0, 16.0), Sense::hover());
             ui.painter()
                 .text(r.right_center(), Align2::RIGHT_CENTER, gain, semibold(12.0), OK);
-            ui.add(egui::Label::new(RichText::new(text).size(11.5).color(MOD_EXPLICIT)).truncate());
+            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(MOD_EXPLICIT)).truncate());
         });
     }
     ui.add_space(4.0);
@@ -741,7 +741,7 @@ fn preview_body(ui: &mut Ui, s: &Ct, lang: Language, a: Action, pv: &Preview) {
         ui.label(sb(head, 12.5).color(skin().text));
         ui.label(
             RichText::new(fmt2(s.split_fmt, o.prefixes, o.suffixes))
-                .size(11.5)
+                .size(12.0)
                 .color(skin().text_faint),
         );
         odds_bars(ui, s, lang, o);
@@ -754,7 +754,7 @@ fn preview_body(ui: &mut Ui, s: &Ct, lang: Language, a: Action, pv: &Preview) {
             .collect();
         ui.label(
             RichText::new(fmt1(s.omens_used_fmt, names.join(", ")))
-                .size(11.5)
+                .size(12.0)
                 .color(accent_hi()),
         );
     }
@@ -790,7 +790,7 @@ fn odds_bars(ui: &mut Ui, s: &Ct, lang: Language, o: &PoolOdds) {
             .map(|(t, v)| format!("{} {}", tag_label(t, lang), pct(*v)))
             .collect::<Vec<_>>()
             .join("  ·  ");
-        ui.add(egui::Label::new(RichText::new(line).size(11.5).color(skin().text_dim)).wrap());
+        ui.add(egui::Label::new(RichText::new(line).size(12.0).color(skin().text_dim)).wrap());
     }
 }
 
@@ -814,7 +814,7 @@ pub fn share_row(ui: &mut Ui, label: &str, share: f64, color: Color32) {
     );
     let mut job = egui::text::LayoutJob::single_section(
         label.to_owned(),
-        egui::TextFormat::simple(FontId::proportional(11.5), color),
+        egui::TextFormat::simple(FontId::proportional(12.0), color),
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(bar.left() - r.left() - 6.0);
     let g = ui.fonts_mut(|f| f.layout_job(job));
@@ -841,11 +841,11 @@ fn omen_tooltip(ui: &Ui, s: &Ct, i: usize, active: bool, resp: &egui::Response) 
         ui.label(RichText::new(omen_desc(s, o)).size(12.0).color(skin().text_dim));
         ui.label(
             RichText::new(if active { s.omen_active } else { s.omen_inactive })
-                .size(11.5)
+                .size(12.0)
                 .color(if active { accent_hi() } else { skin().text_faint }),
         );
         if !o.obtainable {
-            ui.label(RichText::new(s.omen_unobtainable).size(11.5).color(WARN));
+            ui.label(RichText::new(s.omen_unobtainable).size(12.0).color(WARN));
         }
     });
 }

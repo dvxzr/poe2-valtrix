@@ -1,0 +1,90 @@
+//! Strings of the settings pages and of the dense overlays (ru / en here, other
+//! languages in `strings/`). Format strings use `{}` placeholders.
+
+use valtrix_core::config::Language;
+
+macro_rules! strings {
+    ($($name:ident: $ru:expr, $en:expr;)*) => {
+        pub struct Ss {
+            $(pub $name: &'static str,)*
+        }
+        pub static RU: Ss = Ss { $($name: $ru,)* };
+        pub static EN: Ss = Ss { $($name: $en,)* };
+    };
+}
+
+// Other languages: `strings/<code>.rs`, `Ss { …, ..EN }` (a missing field falls back to English).
+mod de;
+mod es;
+mod fr;
+mod pl;
+mod pt_br;
+mod uk;
+
+pub fn ss(lang: Language) -> &'static Ss {
+    match lang {
+        Language::Ru => &RU,
+        Language::En => &EN,
+        Language::Uk => &uk::SS,
+        Language::De => &de::SS,
+        Language::Fr => &fr::SS,
+        Language::Es => &es::SS,
+        Language::PtBr => &pt_br::SS,
+        Language::Pl => &pl::SS,
+    }
+}
+
+// The `p_…` lines are the game's own property names: Ukrainian and Polish have no game
+// translation and keep the English ones, like every other game text.
+strings! {
+    tab_general: "Общие", "General";
+    tab_hotkeys: "Хоткеи", "Hotkeys";
+    tab_data: "Данные и сеть", "Data & network";
+    hk_game: "В игре", "Over the game";
+    hk_app: "В окне Valtrix", "Inside the Valtrix window";
+    hk_expedition: "Цены наград Экспедиции", "Expedition reward prices";
+    hk_craft: "Ассистент крафта", "Crafting assistant";
+    hk_undo: "Крафт: отменить", "Crafting: undo";
+    hk_redo: "Крафт: повторить", "Crafting: redo";
+    hk_hint: "Esc отменяет запись. Выключенный хоткей не отбирается у игры.", "Esc cancels the recording. A hotkey that is switched off is not taken from the game.";
+    hk_conflict_fmt: "{} уже занят: {}", "{} is already used: {}";
+    look_title: "Вид оверлея", "Overlay look";
+    style_minimal: "Минималистичный", "Minimal";
+    style_game: "Игровой", "Game";
+    tip_detailed: "Всё о предмете, карточка оценки, фильтры, лоты и объяснение цены.", "Everything about the item, the estimate card, filters, listings and why the price is what it is.";
+    tip_compact: "Одна строка цены и лоты, моды свёрнуты.", "One price line and the listings; the modifiers are closed.";
+    tip_minimal: "Как Exiled Exchange 2: моды сразу открыты для правки, ниже строка цены и лоты.", "Like Exiled Exchange 2: the modifiers are open for quick edits, then the price line and the listings.";
+    tip_game: "Предмет как в игре: клик по моду включает его в поиск. Только лоты, без оценки.", "The item as in the game: click a modifier to search by it. Listings only, no estimate.";
+    estimate_off: "В игровом виде не показывается.", "Not shown in the Game look.";
+    preview_show: "Показать пример", "Show an example";
+    preview_hide: "Скрыть пример", "Hide the example";
+    preview_hint: "Демо-предмет, без запросов к сайту торговли. Сразу повторяет настройки.", "A demo item, without trade requests. It follows the settings at once.";
+    pos_title: "Позиция и размер", "Position and size";
+    pos_save: "Запомнить текущее место", "Remember the current place";
+    pos_save_hint: "Покажи пример, перетащи его за заголовок на нужное место и нажми кнопку.", "Show the example, drag it by its title where you want it, then press the button.";
+    pos_saved: "Место сохранено", "Place remembered";
+    advanced: "Дополнительно", "Advanced";
+    reset: "Сбросить настройки прайс-чекера", "Reset Price Checker settings";
+    reset_hint: "Хоткей и лига останутся как есть.", "The hotkey and the league stay as they are.";
+    more_filters: "Ещё фильтры", "More filters";
+    open_settings: "Настройки прайс-чекера", "Price Checker settings";
+    cur_as_listed: "Как в лотах", "As listed";
+    click_filter: "Клик: искать по этой строке или нет", "Click: search by this line or not";
+    autostart_hint: "Добавляет Valtrix в автозагрузку твоего пользователя Windows. Если перенёс программу, запусти её один раз из новой папки.", "Adds Valtrix to the apps Windows starts for your user. Moved the program? Start it once from the new folder.";
+    autostart_failed: "Windows не принял изменение автозагрузки", "Windows did not accept the autostart change";
+    p_ilvl: "Уровень предмета", "Item Level";
+    p_phys: "Физический урон", "Physical Damage";
+    p_elem: "Урон от стихий", "Elemental Damage";
+    p_fire: "Урон от огня", "Fire Damage";
+    p_cold: "Урон от холода", "Cold Damage";
+    p_light: "Урон от молнии", "Lightning Damage";
+    p_chaos: "Урон хаосом", "Chaos Damage";
+    p_crit: "Шанс критического удара", "Critical Hit Chance";
+    p_aps: "Атак в секунду", "Attacks per Second";
+    p_armour: "Броня", "Armour";
+    p_evasion: "Уклонение", "Evasion Rating";
+    p_es: "Энергетический щит", "Energy Shield";
+    p_block: "Шанс блока", "Block chance";
+    p_quality: "Качество", "Quality";
+    p_spirit: "Дух", "Spirit";
+}

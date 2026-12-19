@@ -605,8 +605,26 @@ fn parse_listing(r: &Value, map: &StatMap, now_unix: i64) -> Option<Listing> {
         online: !listing["account"]["online"].is_null() || listing["method"].as_str() == Some("psapi"),
         base_type: item["baseType"].as_str().unwrap_or_default().to_owned(),
         item_level: item["ilvl"].as_u64().map(|l| l as u32),
+        quality: listing_quality(item),
         stats,
     })
+}
+
+/// `{"name":"[Quality]","values":[["+20%",1]],"type":6}` → 20; 0 without the property.
+fn listing_quality(item: &Value) -> u32 {
+    item["properties"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|p| {
+            p["type"].as_u64() == Some(6)
+                || p["name"]
+                    .as_str()
+                    .is_some_and(|n| strip_markup(n).starts_with("Quality"))
+        })
+        .and_then(|p| p["values"][0][0].as_str())
+        .and_then(|v| v.trim_matches(|c: char| !c.is_ascii_digit()).parse().ok())
+        .unwrap_or(0)
 }
 
 /// Tier and roll range of one listing mod line.
@@ -758,6 +776,17 @@ mod tests {
             item_stats: item_stats.iter().map(|(t, k)| ((*t).to_owned(), *k)).collect(),
             single_mod: false,
         }
+    }
+
+    #[test]
+    fn quality_comes_from_the_listing_properties() {
+        let item = |p: Value| json!({ "properties": p });
+        let q = json!([{ "name": "[Bow]", "values": [] }, { "name": "[Quality]", "values": [["+20%", 1]], "type": 6 }]);
+        assert_eq!(listing_quality(&item(q)), 20);
+        let catalyst = json!([{ "name": "[Quality] ([Fire] Modifiers)", "values": [["+12%", 1]] }]);
+        assert_eq!(listing_quality(&item(catalyst)), 12);
+        assert_eq!(listing_quality(&item(json!([]))), 0);
+        assert_eq!(listing_quality(&json!({})), 0);
     }
 
     #[test]

@@ -3,8 +3,8 @@
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Frame, Id, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
-    Vec2, pos2, vec2,
+    Align2, Color32, CornerRadius, Frame, Id, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
+    pos2, vec2,
 };
 use valtrix_pricecheck::currency::{Currency, Rates, format_amount};
 
@@ -100,7 +100,7 @@ pub fn chip(ui: &mut Ui, text: &str, fg: Color32, bg: Color32) -> Response {
 
 /// Pill with a glowing status dot (confidence, hotkey state).
 pub fn status_pill(ui: &mut Ui, text: &str, color: Color32) -> Response {
-    let galley = ui.painter().layout_no_wrap(text.to_owned(), semibold(11.5), color);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), semibold(12.0), color);
     let size = vec2(galley.size().x + 30.0, 22.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
     let p = ui.painter();
@@ -224,7 +224,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, active: bool) -> Response {
 
 /// Segmented control: one pill with options, the selected one lifted and lit.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> Response {
-    let font = FontId::proportional(12.5);
+    let font = regular(12.5);
     let pad = 12.0;
     let widths: Vec<f32> = options
         .iter()
@@ -272,7 +272,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T,
 pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     let galley = ui
         .painter()
-        .layout_no_wrap(label.to_owned(), FontId::proportional(13.5), skin().text);
+        .layout_no_wrap(label.to_owned(), regular(13.5), skin().text);
     let size = vec2(34.0 + 10.0 + galley.size().x, 22.0);
     let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.clicked() {
@@ -518,7 +518,7 @@ pub fn currency_icon(p: &egui::Painter, rect: Rect, cur: Currency) {
 /// Small uppercase caption with tracking.
 pub fn caption(ui: &mut Ui, text: &str) {
     ui.label(
-        sb(text.to_uppercase(), 10.5)
+        sb(text.to_uppercase(), 11.0)
             .color(skin().text_faint)
             .extra_letter_spacing(1.0),
     );
@@ -538,19 +538,12 @@ pub fn price_parts(rates: &Rates, ex: f64, forced: Option<Currency>) -> (String,
 /// Amount, the currency's game icon and optionally its name in dim text
 /// (`3500 [icon] Divine Orb`). The name is always available on hover.
 pub fn money(ui: &mut Ui, amount: &str, cur: Currency, size: f32, color: Color32, name: Option<&str>) -> Response {
-    let font = if size >= 16.0 {
-        semibold(size)
-    } else {
-        FontId::proportional(size)
-    };
+    let font = if size >= 16.0 { semibold(size) } else { regular(size) };
     let galley = ui.painter().layout_no_wrap(amount.to_owned(), font, color);
     let icon = (size * 0.9).clamp(16.0, 34.0);
     let label = name.map(|n| {
-        ui.painter().layout_no_wrap(
-            n.to_owned(),
-            FontId::proportional((size * 0.42).clamp(11.0, 15.0)),
-            skin().text_dim,
-        )
+        ui.painter()
+            .layout_no_wrap(n.to_owned(), regular((size * 0.42).clamp(11.0, 15.0)), skin().text_dim)
     });
     let label_w = label.as_ref().map_or(0.0, |g| g.size().x + 6.0);
     let gap = (size * 0.15).max(4.0);
@@ -580,7 +573,7 @@ pub fn money(ui: &mut Ui, amount: &str, cur: Currency, size: f32, color: Color32
 
 /// Single-widget "label value" text (wraps as a unit inside wrapping layouts).
 pub fn label_value(ui: &mut Ui, label: &str, value: &str) -> Response {
-    let font = FontId::proportional(12.0);
+    let font = regular(12.0);
     let mut job = LayoutJob::default();
     if !label.is_empty() {
         job.append(label, 0.0, TextFormat::simple(font.clone(), skin().text_faint));
@@ -723,7 +716,7 @@ pub fn section<R>(
             pos2(rect.right() - 8.0, rect.center().y),
             Align2::RIGHT_CENTER,
             b,
-            FontId::proportional(12.0),
+            regular(12.0),
             skin().text_faint,
         );
     }
@@ -870,7 +863,7 @@ pub fn dropdown<T: PartialEq + Clone>(
         let mut job = LayoutJob::single_section(
             selected.to_owned(),
             TextFormat {
-                font_id: FontId::proportional(13.0),
+                font_id: regular(13.0),
                 color: skin().text,
                 ..Default::default()
             },
@@ -932,7 +925,7 @@ pub fn dropdown<T: PartialEq + Clone>(
                                 pos2(r.left() + 12.0, r.center().y),
                                 Align2::LEFT_CENTER,
                                 label,
-                                FontId::proportional(13.0),
+                                regular(13.0),
                                 if sel {
                                     accent_hi()
                                 } else {

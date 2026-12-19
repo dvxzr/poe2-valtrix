@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.13]
+
+### Added
+
+- **Price check, two new overlay looks** (four in all):
+  - **Minimal**, like Exiled Exchange 2: every modifier open in one dense list for quick
+    edits, then one price line and the listings. Nothing to unfold.
+  - **Game**: the item drawn as the game's own tooltip. A click on a modifier or on the item
+    level switches it in the search, its bounds appear next to it, and the plain listings
+    follow. No estimate here, and always black and gold whatever the theme.
+- **Listings** in both new looks show the item's quality. It comes with the listings already
+  loaded, so a check costs the same requests as before.
+- **Price Checker settings**: the looks are picked from small sketches, an example card shows
+  every change at once without trade requests, and a fixed place is set by dragging the card
+  there instead of typing numbers. A gear on the overlay opens these settings.
+- **Settings → Hotkeys**: every hotkey in one list. A combination that another Valtrix hotkey
+  already has is refused, with the name of the one that has it.
+- **Start with Windows** works now (Settings → General). It adds one entry for your Windows
+  user and removes it when switched off.
+
+### Changed
+
+- **Settings** are split into tabs: General, Hotkeys, Appearance, Price Checker, Data &
+  network. Rarely used Price Checker options moved under Advanced, with a reset button.
+- **Text** is set in Arial instead of Inter (Inter stays where Arial is missing), and the
+  smallest labels are larger across the app and the overlay.
+
+### Fixed
+
+- Settings cards no longer run off the right edge in a narrow window.
+
 ## [0.2.12]
 
 ### Fixed
@@ -426,7 +457,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.12...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.13...HEAD
+[0.2.13]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.12...v0.2.13
 [0.2.12]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.11...v0.2.12
 [0.2.11]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.10...v0.2.11
 [0.2.10]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.9...v0.2.10

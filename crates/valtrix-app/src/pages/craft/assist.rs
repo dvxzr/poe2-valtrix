@@ -317,7 +317,7 @@ impl Assist {
                 }
             });
             ui.add_space(6.0);
-            ui.label(RichText::new(s.as_hotkey_hint).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(s.as_hotkey_hint).size(12.0).color(skin().text_faint));
         });
     }
 
@@ -361,9 +361,9 @@ impl Assist {
                 goal_block(ui, s, item, goal, ga);
             }
             if c.prices_loading {
-                ui.label(RichText::new(s.prices_loading).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(s.prices_loading).size(12.0).color(skin().text_faint));
             } else if c.prices.is_empty() {
-                ui.label(RichText::new(s.as_prices_none).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(s.as_prices_none).size(12.0).color(skin().text_faint));
             }
         });
         let Some(item) = self.item.clone() else {
@@ -387,7 +387,7 @@ impl Assist {
         card(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(sb(s.as_strategy_title, 15.0).color(skin().text));
-            ui.label(RichText::new(s.as_strategy_hint).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(s.as_strategy_hint).size(12.0).color(skin().text_faint));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(RichText::new(s.as_budget).size(12.0).color(skin().text_dim));
@@ -477,13 +477,13 @@ impl Assist {
                 (Some(a), Some(_)) => {
                     ui.label(
                         RichText::new(fmt1(s.as_pool_via_fmt, gt::name(a.name())))
-                            .size(11.5)
+                            .size(12.0)
                             .color(skin().text_faint),
                     )
                     .on_hover_text(s.odds_note);
                 }
                 _ => {
-                    ui.label(RichText::new(s.as_pool_none).size(11.5).color(WARN));
+                    ui.label(RichText::new(s.as_pool_none).size(12.0).color(WARN));
                 }
             }
             ui.add_space(6.0);
@@ -614,7 +614,7 @@ fn pool_row(ui: &mut Ui, s: &Ct, row: &PoolRow, wanted: bool) -> bool {
     let right_w = 78.0;
     let g = ui.painter().layout(
         label.clone(),
-        FontId::proportional(11.5),
+        FontId::proportional(12.0),
         Color32::PLACEHOLDER,
         (w - 26.0 - right_w).max(60.0),
     );
@@ -642,7 +642,7 @@ fn pool_row(ui: &mut Ui, s: &Ct, row: &PoolRow, wanted: bool) -> bool {
         side.center(),
         Align2::CENTER_CENTER,
         mark,
-        semibold(9.5),
+        semibold(11.0),
         if wanted { OK } else { accent_hi() },
     );
     p.galley(pos2(r.left() + 24.0, r.center().y - g.size().y / 2.0), g, color);
@@ -652,7 +652,7 @@ fn pool_row(ui: &mut Ui, s: &Ct, row: &PoolRow, wanted: bool) -> bool {
         pos2(r.right() - 2.0, r.center().y),
         Align2::RIGHT_CENTER,
         share,
-        semibold(11.5),
+        semibold(12.0),
         if row.share.is_some() {
             skin().text
         } else {
@@ -664,7 +664,7 @@ fn pool_row(ui: &mut Ui, s: &Ct, row: &PoolRow, wanted: bool) -> bool {
             pos2(r.right() - 44.0, r.center().y),
             Align2::RIGHT_CENTER,
             format!("T{}", row.cap),
-            semibold(10.5),
+            semibold(11.0),
             WARN,
         );
     }
@@ -759,7 +759,7 @@ fn notes_card(ui: &mut Ui, s: &Ct, item: &CraftItem) {
         ui.label(sb(s.as_notes, 15.0).color(skin().text));
         ui.add_space(4.0);
         for (text, color) in lines {
-            ui.add(egui::Label::new(RichText::new(text).size(11.5).color(color)).wrap());
+            ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());
         }
     });
 }
@@ -822,7 +822,7 @@ fn way_row(ui: &mut Ui, s: &Ct, w: &Way, goal: Option<&str>, best: bool) {
                 ui.add(egui::Label::new(sb(way_name(w), 12.5).color(skin().text)).wrap());
                 if let Some(g) = goal {
                     ui.add(
-                        egui::Label::new(RichText::new(fmt1(s.as_for_fmt, g)).size(11.5).color(MOD_EXPLICIT)).wrap(),
+                        egui::Label::new(RichText::new(fmt1(s.as_for_fmt, g)).size(12.0).color(MOD_EXPLICIT)).wrap(),
                     );
                 }
                 let mut parts = Vec::new();
@@ -845,9 +845,9 @@ fn way_row(ui: &mut Ui, s: &Ct, w: &Way, goal: Option<&str>, best: bool) {
                 if !w.exact {
                     parts.push(s.as_approx.to_owned());
                 }
-                ui.add(egui::Label::new(RichText::new(parts.join("  ·  ")).size(11.5).color(skin().text_dim)).wrap());
+                ui.add(egui::Label::new(RichText::new(parts.join("  ·  ")).size(12.0).color(skin().text_dim)).wrap());
                 if w.lose >= 0.001 {
-                    ui.label(RichText::new(fmt1(s.as_risk_fmt, pct(w.lose))).size(11.5).color(WARN));
+                    ui.label(RichText::new(fmt1(s.as_risk_fmt, pct(w.lose))).size(12.0).color(WARN));
                 }
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -876,7 +876,7 @@ fn goal_block(ui: &mut Ui, s: &Ct, item: &CraftItem, goal: &Goal, ga: &advice::G
         egui::Label::new(sb(label, 12.5).color(if ga.status == GoalStatus::Met { OK } else { MOD_EXPLICIT })).wrap(),
     );
     if !status.is_empty() {
-        ui.add(egui::Label::new(RichText::new(status).size(11.5).color(color)).wrap());
+        ui.add(egui::Label::new(RichText::new(status).size(12.0).color(color)).wrap());
     }
     ui.add_space(3.0);
     for w in ga.ways.iter().take(WAYS) {
@@ -994,7 +994,7 @@ pub fn peek_card(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem) -> bool 
             };
             let p = ui.painter();
             p.rect_filled(r, CornerRadius::same(4), color.gamma_multiply(0.16));
-            p.text(r.center(), Align2::CENTER_CENTER, text, semibold(10.5), color);
+            p.text(r.center(), Align2::CENTER_CENTER, text, semibold(11.0), color);
             let color = if m.id.is_none() {
                 skin().text_faint
             } else if m.fractured {
@@ -1019,7 +1019,7 @@ pub fn peek_card(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem) -> bool 
         });
     }
     for (text, color) in notes(s, item) {
-        ui.add(egui::Label::new(RichText::new(text).size(11.5).color(color)).wrap());
+        ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());
     }
     ui.add_space(8.0);
     caption(ui, s.as_usable);
@@ -1044,7 +1044,7 @@ pub fn peek_card(ui: &mut Ui, s: &Ct, lang: Language, item: &CraftItem) -> bool 
         }
     }
     ui.add_space(6.0);
-    ui.label(RichText::new(s.odds_note).size(10.5).color(skin().text_faint));
+    ui.label(RichText::new(s.odds_note).size(11.0).color(skin().text_faint));
     ui.add_space(8.0);
     icon_text_button(ui, Icon::Hammer, s.peek_open, true).clicked()
 }

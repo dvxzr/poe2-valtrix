@@ -124,10 +124,10 @@ pub(super) fn show(ui: &mut Ui, s: &Bt, icons: &Icons, svc: &EngineService, xml:
                     ],
                 );
                 ui.add_space(6.0);
-                ui.label(RichText::new(s.heat_label).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(s.heat_label).size(12.0).color(skin().text_faint));
             });
         });
-        ui.label(RichText::new(s.power_hint).size(11.5).color(skin().text_faint));
+        ui.label(RichText::new(s.power_hint).size(12.0).color(skin().text_faint));
         ui.add_space(10.0);
         match svc.nodes(xml) {
             Poll::Waiting => running(ui, s.power_running),
@@ -147,7 +147,7 @@ pub(super) fn show(ui: &mut Ui, s: &Bt, icons: &Icons, svc: &EngineService, xml:
                 let mut column = |ui: &mut Ui, title: &str, list: &[&NodeGain], damage: bool| {
                     ui.vertical(|ui| {
                         ui.set_width(w);
-                        ui.label(sb(title.to_uppercase(), 10.5).color(skin().text_faint));
+                        ui.label(sb(title.to_uppercase(), 11.0).color(skin().text_faint));
                         ui.add_space(4.0);
                         if list.is_empty() {
                             ui.label(RichText::new(s.power_none).size(12.0).color(skin().text_faint));
@@ -263,7 +263,7 @@ pub(super) fn path_row(
     // Gain on the right.
     let main_g = painter.layout_no_wrap(signed_pct(main), semibold(14.0), gain_color(main));
     let per = fmt1(s.per_point_fmt, signed_pct(main / g.dist.max(1) as f64));
-    let per_g = painter.layout_no_wrap(per, egui::FontId::proportional(10.5), skin().text_faint);
+    let per_g = painter.layout_no_wrap(per, egui::FontId::proportional(11.0), skin().text_faint);
     let right = rect.right() - 10.0;
     let col_w = main_g.size().x.max(per_g.size().x);
     painter.galley(

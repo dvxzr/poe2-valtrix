@@ -84,7 +84,7 @@ pub(super) fn show(
             ui.set_width(ui.available_width());
             let top = ui.cursor().top();
             caption(ui, s.grp_max_hit);
-            ui.label(RichText::new(s.def_max_hit_hint).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(s.def_max_hit_hint).size(12.0).color(skin().text_faint));
             ui.add_space(6.0);
             let max = d.max_hit.iter().copied().fold(1.0_f64, f64::max);
             for i in 0..5 {
@@ -235,7 +235,7 @@ fn improve_card(
         ui.set_width(ui.available_width());
         let top = ui.cursor().top();
         caption(ui, s.def_improve);
-        ui.label(RichText::new(s.def_improve_hint).size(11.5).color(skin().text_faint));
+        ui.label(RichText::new(s.def_improve_hint).size(12.0).color(skin().text_faint));
         ui.add_space(4.0);
         match svc.nodes(xml) {
             Poll::Waiting => running(ui, s.power_running),
@@ -276,7 +276,7 @@ fn tile(ui: &mut Ui, w: f32, label: &str, value: &str, tip: &str, color: Color32
         pos2(r.left() + 16.0, r.top() + 12.0),
         Align2::LEFT_TOP,
         label.to_uppercase(),
-        semibold(10.5),
+        semibold(11.0),
         skin().text_faint,
     );
     p.text(

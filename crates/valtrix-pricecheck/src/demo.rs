@@ -169,6 +169,8 @@ impl DemoMarket {
                 item_level: item
                     .item_level
                     .map(|l| (l as f64 + rng.range(-6.0, 4.0)).clamp(1.0, 86.0) as u32),
+                // Derived from the index: the random sequence (and every demo price) stays as it was.
+                quality: if i % 3 == 0 { 20 } else { 0 },
                 stats: listing_stats,
             });
         }

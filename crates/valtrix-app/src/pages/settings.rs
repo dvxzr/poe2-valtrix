@@ -1,33 +1,146 @@
 //! Settings page. Edits `self.cfg`; changes apply immediately and are saved
 //! to TOML after a short idle delay.
 
+pub mod strings;
+
 use egui::{RichText, Slider, Ui};
 use valtrix_core::config::{
-    AppearanceConfig, CopyMode, DisplayCurrency, GlowPreset, Language, NetworkMode, OverlayAnchor, OverlayStyle,
-    ThemeId, to_hex,
+    AppearanceConfig, CopyMode, DisplayCurrency, GlowPreset, HotkeyConfig, Language, NetworkMode, OverlayAnchor,
+    OverlayConfig, OverlayStyle, PriceCheckConfig, ThemeId, to_hex,
 };
 use valtrix_poe_data::trade_data::{LEAGUES, latest_league};
 
 use valtrix_pricecheck::currency::Currency;
 
 use crate::app::ValtrixApp;
-use crate::i18n::{data_lang, fmt1};
+use crate::i18n::{Tr, data_lang, fmt1, fmt2};
 use crate::shared::lock;
 use crate::theme::*;
 use crate::widgets::*;
+use strings::{Ss, ss};
+
+/// Tabs of the Settings page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    #[default]
+    General,
+    Hotkeys,
+    Appearance,
+    PriceCheck,
+    Data,
+}
+
+impl SettingsTab {
+    /// Developer screenshots: `general|hotkeys|appearance|price|data`.
+    pub fn from_code(code: &str) -> Self {
+        match code {
+            "hotkeys" => Self::Hotkeys,
+            "appearance" => Self::Appearance,
+            "price" => Self::PriceCheck,
+            "data" => Self::Data,
+            _ => Self::General,
+        }
+    }
+}
+
+/// Every key combination the user can change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HotkeySlot {
+    PriceCheck,
+    Craft,
+    Expedition,
+    Undo,
+    Redo,
+}
+
+impl HotkeySlot {
+    /// The global ones first, then those of the app window.
+    const ALL: [Self; 5] = [Self::PriceCheck, Self::Craft, Self::Expedition, Self::Undo, Self::Redo];
+
+    /// Works over the game.
+    fn global(self) -> bool {
+        !matches!(self, Self::Undo | Self::Redo)
+    }
+
+    fn spec(self, k: &HotkeyConfig) -> &str {
+        match self {
+            Self::PriceCheck => &k.price_check,
+            Self::Craft => &k.craft_assist,
+            Self::Expedition => &k.expedition,
+            Self::Undo => &k.craft_undo,
+            Self::Redo => &k.craft_redo,
+        }
+    }
+
+    fn title(self, t: &Tr, s: &Ss) -> &'static str {
+        match self {
+            Self::PriceCheck => t.s_hotkey_price,
+            Self::Craft => s.hk_craft,
+            Self::Expedition => s.hk_expedition,
+            Self::Undo => s.hk_undo,
+            Self::Redo => s.hk_redo,
+        }
+    }
+
+    /// Another slot that already has this combination.
+    fn conflict(self, keys: &HotkeyConfig, spec: &str) -> Option<Self> {
+        let parsed = crate::keys::parse(spec)?;
+        Self::ALL
+            .into_iter()
+            .find(|o| *o != self && crate::keys::parse(o.spec(keys)) == Some(parsed))
+    }
+}
 
 impl ValtrixApp {
     pub(crate) fn page_settings(&mut self, ui: &mut Ui) {
         let t = self.t();
+        let s = ss(self.cfg.general.language);
         ui.label(sb(t.settings_title, 26.0));
+        ui.add_space(12.0);
+        ui.set_max_width(ui.available_width().min(760.0));
+        segmented(
+            ui,
+            &mut self.settings_tab,
+            &[
+                (SettingsTab::General, s.tab_general),
+                (SettingsTab::Hotkeys, s.tab_hotkeys),
+                (SettingsTab::Appearance, t.s_appearance),
+                (SettingsTab::PriceCheck, t.feat_price_check),
+                (SettingsTab::Data, s.tab_data),
+            ],
+        );
         ui.add_space(14.0);
+        if self.settings_tab != SettingsTab::Hotkeys {
+            self.recording = None;
+        }
+        if self.settings_tab == SettingsTab::PriceCheck {
+            self.price_check_settings(ui);
+            return;
+        }
+        self.capturing_hotkey = false;
         let before = self.cfg.clone();
-        ui.set_max_width(720.0);
+        ui.set_max_width(ui.available_width().min(720.0));
+        match self.settings_tab {
+            SettingsTab::General => {
+                self.general_settings(ui);
+                self.updates_settings(ui);
+            }
+            SettingsTab::Hotkeys => self.hotkey_settings(ui),
+            SettingsTab::Appearance => {
+                settings_card(ui, t.s_appearance, |ui| self.appearance_settings(ui));
+            }
+            SettingsTab::PriceCheck => {}
+            SettingsTab::Data => self.data_settings(ui),
+        }
+        if self.cfg != before {
+            self.mark_config_changed();
+        }
+    }
 
-        settings_card(ui, t.safety_title, |ui| {
-            ui.label(RichText::new(t.safety_text).color(skin().text_dim));
-        });
-
+    fn general_settings(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        let s = ss(self.cfg.general.language);
+        let mut autostart_failed = false;
         settings_card(ui, t.s_general, |ui| {
             row(ui, t.s_language, |ui| {
                 // Each language by its own name; a dropdown, eight do not fit a segmented control.
@@ -60,8 +173,16 @@ impl ValtrixApp {
             });
             hint(ui, t.s_account_hint);
             row(ui, t.s_autostart, |ui| {
-                ui.add_enabled_ui(false, |ui| toggle(ui, &mut self.cfg.general.autostart, t.s_not_yet));
+                let on = &mut self.cfg.general.autostart;
+                if toggle(ui, on, "").changed()
+                    && let Err(e) = valtrix_platform::autostart::set(crate::AUTOSTART_NAME, *on)
+                {
+                    tracing::warn!("autostart entry: {e}");
+                    *on = !*on;
+                    autostart_failed = true;
+                }
             });
+            hint(ui, s.autostart_hint);
             row(ui, t.s_close_to_tray, |ui| {
                 toggle(ui, &mut self.cfg.general.close_to_tray, "");
             });
@@ -70,23 +191,99 @@ impl ValtrixApp {
             });
             hint(ui, t.s_tray_hint);
         });
+        if autostart_failed {
+            self.toast(s.autostart_failed, DANGER);
+        }
+    }
 
-        // The module's own settings live on its page: point there.
-        settings_card(ui, t.feat_price_check, |ui| {
-            ui.label(RichText::new(t.s_pc_link_hint).color(skin().text_dim));
-            ui.add_space(6.0);
-            if ghost_button(ui, t.s_pc_link).clicked() {
-                self.page = crate::app::Page::PriceCheck;
-                self.pc_settings = true;
+    /// Every hotkey in one list; the modules' pages show the same values.
+    fn hotkey_settings(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        let s = ss(self.cfg.general.language);
+        for (title, global) in [(s.hk_game, true), (s.hk_app, false)] {
+            settings_card(ui, title, |ui| {
+                for slot in HotkeySlot::ALL.into_iter().filter(|k| k.global() == global) {
+                    self.hotkey_row(ui, t, s, slot);
+                }
+                if global {
+                    self.game_key_note(ui);
+                }
+            });
+        }
+        ui.label(RichText::new(s.hk_hint).size(12.0).color(skin().text_faint));
+        let Some(slot) = self.recording else {
+            return;
+        };
+        match crate::keys::record(ui) {
+            Some(crate::keys::Recorded::Cancel) => self.recording = None,
+            Some(crate::keys::Recorded::Combo(spec)) => {
+                self.recording = None;
+                self.set_hotkey(slot, &spec);
+            }
+            None => {}
+        }
+    }
+
+    fn hotkey_row(&mut self, ui: &mut Ui, t: &Tr, s: &Ss, slot: HotkeySlot) {
+        let spec = slot.spec(&self.cfg.hotkeys).to_owned();
+        row(ui, slot.title(t, s), |ui| {
+            // The optional features have their switch right here.
+            match slot {
+                HotkeySlot::Craft => {
+                    toggle(ui, &mut self.cfg.craft.assist_hotkey, "");
+                }
+                HotkeySlot::Expedition => {
+                    let mut on = self.cfg.expedition.reward_prices;
+                    if toggle(ui, &mut on, "").changed() {
+                        self.apply_expedition_hotkey(on, &spec);
+                    }
+                }
+                // Keeps the keys in one column.
+                HotkeySlot::PriceCheck => ui.add_space(52.0),
+                HotkeySlot::Undo | HotkeySlot::Redo => {}
+            }
+            if self.recording == Some(slot) {
+                status_pill(ui, t.hotkey_press_prompt, accent());
+            } else {
+                kbd(ui, &spec);
+                if ghost_button(ui, t.btn_change).clicked() {
+                    self.recording = Some(slot);
+                }
             }
         });
+    }
 
-        self.updates_settings(ui);
+    /// The warning about the default combination, gone once another one is chosen.
+    fn game_key_note(&self, ui: &mut Ui) {
+        if self.cfg.hotkeys.price_check == HotkeyConfig::default().price_check {
+            hint_color(ui, self.t().s_hotkey_game_note, WARN);
+        }
+    }
 
+    /// Gives `slot` a new combination unless another slot has it.
+    fn set_hotkey(&mut self, slot: HotkeySlot, spec: &str) {
+        let t = self.t();
+        let s = ss(self.cfg.general.language);
+        if let Some(other) = slot.conflict(&self.cfg.hotkeys, spec) {
+            self.toast(fmt2(s.hk_conflict_fmt, spec, other.title(t, s)), WARN);
+            return;
+        }
+        match slot {
+            HotkeySlot::PriceCheck => self.apply_hotkey(spec),
+            HotkeySlot::Expedition => self.apply_expedition_hotkey(self.cfg.expedition.reward_prices, spec),
+            // Registered by `sync_craft_hotkey` on the next pass.
+            HotkeySlot::Craft => self.cfg.hotkeys.craft_assist = spec.to_owned(),
+            HotkeySlot::Undo => self.cfg.hotkeys.craft_undo = spec.to_owned(),
+            HotkeySlot::Redo => self.cfg.hotkeys.craft_redo = spec.to_owned(),
+        }
+    }
+
+    fn data_settings(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        settings_card(ui, t.safety_title, |ui| {
+            ui.label(RichText::new(t.safety_text).color(skin().text_dim));
+        });
         self.client_log_settings(ui);
-
-        settings_card(ui, t.s_appearance, |ui| self.appearance_settings(ui));
-
         settings_card(ui, t.s_network, |ui| {
             row(ui, t.s_network_mode, |ui| {
                 segmented(
@@ -100,15 +297,13 @@ impl ValtrixApp {
             });
             hint(ui, t.mode_hint);
             row(ui, t.s_user_agent, |ui| {
-                ui.label(
-                    RichText::new(self.cfg.user_agent())
-                        .monospace()
-                        .size(12.0)
-                        .color(skin().text_dim),
-                );
+                let text = RichText::new(self.cfg.user_agent())
+                    .monospace()
+                    .size(11.0)
+                    .color(skin().text_dim);
+                ui.add(egui::Label::new(text).truncate());
             });
         });
-
         settings_card(ui, t.s_data, |ui| {
             row(ui, t.s_cache, |ui| {
                 if confirm_button(ui, "clear-cache", t.s_clear_cache, t.s_clear_sure, t.s_cleared) {
@@ -122,20 +317,15 @@ impl ValtrixApp {
             });
             hint(ui, t.s_data_hint);
         });
-
         ui.horizontal(|ui| {
             ui.label(RichText::new(t.settings_file).size(12.0).color(skin().text_faint));
             ui.label(
                 RichText::new(self.paths.config_file().display().to_string())
                     .monospace()
-                    .size(11.5)
+                    .size(12.0)
                     .color(skin().text_faint),
             );
         });
-
-        if self.cfg != before {
-            self.mark_config_changed();
-        }
     }
 
     /// Settings → Data → Clear cache: poe.ninja data and icons, the dashboard's log
@@ -166,110 +356,87 @@ impl ValtrixApp {
         tracing::info!("history cleared");
     }
 
-    /// Price Checker settings, shown in the Price Checker page's "Settings" sub-tab:
-    /// hotkey & copying, estimate & search, overlay.
+    /// Price Checker settings, the same on its own page and in the Settings: look, place,
+    /// search, hotkey; the rarely used ones are closed at the end.
     pub(crate) fn price_check_settings(&mut self, ui: &mut Ui) {
-        let t = self.t();
         let before = self.cfg.clone();
-        ui.set_max_width(720.0);
+        ui.set_max_width(ui.available_width().min(720.0));
+        self.look_settings(ui);
+        self.place_settings(ui);
+        self.search_settings(ui);
+        self.copy_settings(ui);
+        self.advanced_settings(ui);
+        if self.capturing_hotkey {
+            self.capture_hotkey_input(ui);
+        }
+        if self.cfg != before {
+            self.mark_config_changed();
+            // The example follows the settings while it is open.
+            ui.ctx().request_repaint_of(crate::overlay::overlay_id());
+        }
+    }
 
-        settings_card(ui, t.s_hotkeys, |ui| {
-            row(ui, t.s_hotkey_price, |ui| {
-                if self.capturing_hotkey {
-                    status_pill(ui, t.hotkey_press_prompt, accent());
-                } else {
-                    kbd(ui, &self.cfg.hotkeys.price_check);
-                    if ghost_button(ui, t.btn_change).clicked() {
-                        self.capturing_hotkey = true;
+    fn look_settings(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        let s = ss(self.cfg.general.language);
+        settings_card(ui, s.look_title, |ui| {
+            let names = [t.style_detailed, t.style_compact, s.style_minimal, s.style_game];
+            let tips = [s.tip_detailed, s.tip_compact, s.tip_minimal, s.tip_game];
+            let style = &mut self.cfg.overlay.style;
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+                // All four in one row, down to the narrowest window.
+                let width = ((ui.available_width() - 30.0) / 4.0).floor().clamp(128.0, 158.0);
+                for (i, look) in OverlayStyle::ALL.into_iter().enumerate() {
+                    if style_tile(ui, names[i], look, width, *style == look)
+                        .on_hover_text(tips[i])
+                        .clicked()
+                    {
+                        *style = look;
                     }
                 }
             });
-            hint_color(ui, t.s_hotkey_game_note, WARN);
-            ui.add_space(8.0);
-            caption(ui, t.s_copy_mode);
-            for (mode, title, hint) in [
-                (CopyMode::CtrlAltC, t.copy_ctrl_alt_c, Some(t.copy_ctrl_alt_c_hint)),
-                (CopyMode::CtrlC, t.copy_ctrl_c, None),
-                (CopyMode::ClipboardOnly, t.copy_none, Some(t.copy_none_hint)),
-            ] {
-                ui.radio_value(&mut self.cfg.price_check.copy_mode, mode, title);
-                if let Some(h) = hint {
-                    ui.indent(title, |ui| {
-                        ui.label(RichText::new(h).size(12.0).color(skin().text_faint))
-                    });
-                }
-            }
-            ui.add_space(6.0);
-            toggle(ui, &mut self.cfg.price_check.restore_clipboard, t.s_restore_clipboard);
-            ui.add_space(6.0);
-            toggle(
-                ui,
-                &mut self.cfg.price_check.open_trade_when_limited,
-                t.s_open_trade_limited,
-            );
-            hint(ui, t.s_open_trade_limited_hint);
-        });
-
-        settings_card(ui, t.s_search, |ui| {
-            ui.label(RichText::new(t.s_search_hint).size(12.0).color(skin().text_faint));
             ui.add_space(4.0);
-            row(ui, t.s_source, |ui| {
-                ui.vertical(|ui| {
-                    ui.radio_value(&mut self.cfg.price_check.demo_mode, false, t.source_trade);
-                    ui.radio_value(&mut self.cfg.price_check.demo_mode, true, t.source_demo);
+            let at = OverlayStyle::ALL.iter().position(|l| l == style).unwrap_or(0);
+            ui.label(RichText::new(tips[at]).size(12.5).color(skin().text_dim));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let shown = {
+                    let sh = lock(&self.shared);
+                    sh.preview && sh.overlay.open
+                };
+                let label = if shown { s.preview_hide } else { s.preview_show };
+                if ghost_button(ui, label).clicked() {
+                    let ctx = ui.ctx().clone();
+                    if shown {
+                        self.close_overlay(&ctx);
+                    } else {
+                        self.show_preview(&ctx);
+                    }
+                }
+                ui.add(egui::Label::new(RichText::new(s.preview_hint).size(12.0).color(skin().text_faint)).wrap());
+            });
+            ui.add_space(8.0);
+            // The game look has no estimate at all; the choice is kept for the others.
+            let game = self.cfg.overlay.style == OverlayStyle::Game;
+            row(ui, t.s_show_estimate, |ui| {
+                ui.add_enabled_ui(!game, |ui| {
+                    if game {
+                        toggle(ui, &mut false, "");
+                    } else {
+                        toggle(ui, &mut self.cfg.price_check.show_estimate, "");
+                    }
                 });
             });
-            if !self.cfg.price_check.demo_mode {
-                hint(ui, t.source_trade_hint);
-            }
-            self.league_row(ui);
-            row(ui, t.s_min_roll_damage, |ui| {
-                pct_slider(ui, &mut self.cfg.price_check.damage_defence_pct);
-            });
-            row(ui, t.s_min_roll_core, |ui| {
-                pct_slider(ui, &mut self.cfg.price_check.core_stat_pct);
-            });
-            row(ui, t.s_max_age, |ui| {
-                let ages: Vec<(u32, String)> = [1u32, 3, 7, 14, 30, 60]
-                    .into_iter()
-                    .map(|d| (d, fmt1(t.days_fmt, d)))
-                    .collect();
-                dropdown(
-                    ui,
-                    "max-age",
-                    120.0,
-                    &mut self.cfg.price_check.max_listing_age_days,
-                    &ages,
-                );
-            });
-            row(ui, t.s_display_currency, |ui| {
-                segmented(
-                    ui,
-                    &mut self.cfg.price_check.display_currency,
-                    &[
-                        (DisplayCurrency::Auto, t.cur_auto),
-                        (DisplayCurrency::Exalted, Currency::Exalted.short()),
-                        (DisplayCurrency::Chaos, Currency::Chaos.short()),
-                        (DisplayCurrency::Divine, Currency::Divine.short()),
-                    ],
-                );
-            });
+            hint(ui, if game { s.estimate_off } else { t.s_show_estimate_hint });
         });
+    }
 
-        settings_card(ui, t.s_overlay, |ui| {
-            row(ui, t.s_overlay_style, |ui| {
-                segmented(
-                    ui,
-                    &mut self.cfg.overlay.style,
-                    &[
-                        (OverlayStyle::Detailed, t.style_detailed),
-                        (OverlayStyle::Compact, t.style_compact),
-                    ],
-                );
-            });
-            hint(ui, t.s_overlay_style_hint);
-            toggle(ui, &mut self.cfg.price_check.show_estimate, t.s_show_estimate);
-            hint(ui, t.s_show_estimate_hint);
+    fn place_settings(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        let s = ss(self.cfg.general.language);
+        let mut saved = false;
+        settings_card(ui, s.pos_title, |ui| {
             row(ui, t.s_anchor, |ui| {
                 segmented(
                     ui,
@@ -283,9 +450,23 @@ impl ValtrixApp {
             });
             if self.cfg.overlay.anchor == OverlayAnchor::Fixed {
                 row(ui, "X / Y", |ui| {
-                    ui.add(egui::DragValue::new(&mut self.cfg.overlay.fixed_pos[0]).range(0.0..=7680.0));
-                    ui.add(egui::DragValue::new(&mut self.cfg.overlay.fixed_pos[1]).range(0.0..=4320.0));
+                    let [x, y] = &mut self.cfg.overlay.fixed_pos;
+                    ui.add(egui::DragValue::new(x).range(-7680.0..=7680.0).max_decimals(0));
+                    ui.add(egui::DragValue::new(y).range(-4320.0..=4320.0).max_decimals(0));
+                    let open = {
+                        let sh = lock(&self.shared);
+                        (sh.overlay.open && sh.overlay.staged.is_none()).then_some(sh.overlay.pos)
+                    };
+                    ui.add_enabled_ui(open.is_some(), |ui| {
+                        if ghost_button(ui, s.pos_save).clicked()
+                            && let Some(p) = open
+                        {
+                            self.cfg.overlay.fixed_pos = [p.x.round(), p.y.round()];
+                            saved = true;
+                        }
+                    });
                 });
+                hint(ui, s.pos_save_hint);
             }
             row(ui, t.s_scale, |ui| {
                 ui.add(
@@ -302,13 +483,124 @@ impl ValtrixApp {
                 );
             });
         });
+        if saved {
+            self.toast(s.pos_saved, OK);
+        }
+    }
 
-        if self.capturing_hotkey {
-            self.capture_hotkey_input(ui);
-        }
-        if self.cfg != before {
-            self.mark_config_changed();
-        }
+    fn search_settings(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        settings_card(ui, t.s_search, |ui| {
+            ui.label(RichText::new(t.s_search_hint).size(12.0).color(skin().text_faint));
+            ui.add_space(4.0);
+            self.league_row(ui);
+            row(ui, t.s_display_currency, |ui| {
+                segmented(
+                    ui,
+                    &mut self.cfg.price_check.display_currency,
+                    &[
+                        (DisplayCurrency::Auto, t.cur_auto),
+                        (DisplayCurrency::Exalted, Currency::Exalted.short()),
+                        (DisplayCurrency::Chaos, Currency::Chaos.short()),
+                        (DisplayCurrency::Divine, Currency::Divine.short()),
+                    ],
+                );
+            });
+            row(ui, t.s_max_age, |ui| {
+                let ages: Vec<(u32, String)> = [1u32, 3, 7, 14, 30, 60]
+                    .into_iter()
+                    .map(|d| (d, fmt1(t.days_fmt, d)))
+                    .collect();
+                dropdown(
+                    ui,
+                    "max-age",
+                    120.0,
+                    &mut self.cfg.price_check.max_listing_age_days,
+                    &ages,
+                );
+            });
+            row(ui, t.s_min_roll_damage, |ui| {
+                pct_slider(ui, &mut self.cfg.price_check.damage_defence_pct);
+            });
+            row(ui, t.s_min_roll_core, |ui| {
+                pct_slider(ui, &mut self.cfg.price_check.core_stat_pct);
+            });
+        });
+    }
+
+    fn copy_settings(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        settings_card(ui, t.s_hotkeys, |ui| {
+            row(ui, t.s_hotkey_price, |ui| {
+                if self.capturing_hotkey {
+                    status_pill(ui, t.hotkey_press_prompt, accent());
+                } else {
+                    kbd(ui, &self.cfg.hotkeys.price_check);
+                    if ghost_button(ui, t.btn_change).clicked() {
+                        self.capturing_hotkey = true;
+                    }
+                }
+            });
+            self.game_key_note(ui);
+            ui.add_space(8.0);
+            caption(ui, t.s_copy_mode);
+            for (mode, title, hint) in [
+                (CopyMode::CtrlAltC, t.copy_ctrl_alt_c, Some(t.copy_ctrl_alt_c_hint)),
+                (CopyMode::CtrlC, t.copy_ctrl_c, None),
+                (CopyMode::ClipboardOnly, t.copy_none, Some(t.copy_none_hint)),
+            ] {
+                ui.radio_value(&mut self.cfg.price_check.copy_mode, mode, title);
+                if let Some(h) = hint {
+                    ui.indent(title, |ui| {
+                        ui.label(RichText::new(h).size(12.0).color(skin().text_faint))
+                    });
+                }
+            }
+        });
+    }
+
+    fn advanced_settings(&mut self, ui: &mut Ui) {
+        let t = self.t();
+        let s = ss(self.cfg.general.language);
+        section(ui, "pc-advanced", s.advanced, None, false, |ui| {
+            ui.add_space(6.0);
+            row(ui, t.s_source, |ui| {
+                ui.vertical(|ui| {
+                    ui.radio_value(&mut self.cfg.price_check.demo_mode, false, t.source_trade);
+                    ui.radio_value(&mut self.cfg.price_check.demo_mode, true, t.source_demo);
+                });
+            });
+            if !self.cfg.price_check.demo_mode {
+                hint(ui, t.source_trade_hint);
+            }
+            ui.add_space(6.0);
+            toggle(ui, &mut self.cfg.price_check.restore_clipboard, t.s_restore_clipboard);
+            ui.add_space(6.0);
+            toggle(
+                ui,
+                &mut self.cfg.price_check.open_trade_when_limited,
+                t.s_open_trade_limited,
+            );
+            hint(ui, t.s_open_trade_limited_hint);
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if confirm_button(ui, "pc-reset", s.reset, t.s_clear_sure, t.s_cleared) {
+                    self.reset_price_check();
+                }
+                ui.label(RichText::new(s.reset_hint).size(12.0).color(skin().text_faint));
+            });
+        });
+    }
+
+    /// Look, place and search back to the defaults; the league and the hotkey stay.
+    fn reset_price_check(&mut self) {
+        let pc = &mut self.cfg.price_check;
+        *pc = PriceCheckConfig {
+            enabled: pc.enabled,
+            league: std::mem::take(&mut pc.league),
+            ..PriceCheckConfig::default()
+        };
+        self.cfg.overlay = OverlayConfig::default();
     }
 
     fn league_row(&mut self, ui: &mut Ui) {
@@ -355,7 +647,7 @@ impl ValtrixApp {
         caption(ui, t.s_theme);
         ui.add_space(2.0);
         for (label, neon) in [(t.s_theme_neon, true), (t.s_theme_calm, false)] {
-            ui.label(RichText::new(label).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(label).size(12.0).color(skin().text_faint));
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
                 for (i, theme) in ThemeId::ALL.into_iter().enumerate() {
@@ -457,7 +749,7 @@ impl ValtrixApp {
             Some(crate::keys::Recorded::Cancel) => self.capturing_hotkey = false,
             Some(crate::keys::Recorded::Combo(spec)) => {
                 self.capturing_hotkey = false;
-                self.apply_hotkey(&spec);
+                self.set_hotkey(HotkeySlot::PriceCheck, &spec);
             }
             None => {}
         }
@@ -615,6 +907,152 @@ fn theme_tile(ui: &mut Ui, name: &str, theme: ThemeId, selected: bool) -> egui::
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// Overlay look as a tile: a small sketch of the card and its name.
+fn style_tile(ui: &mut Ui, name: &str, style: OverlayStyle, width: f32, selected: bool) -> egui::Response {
+    use egui::{Align2, Color32, CornerRadius, Rect, Stroke, StrokeKind, pos2, vec2};
+    let (rect, resp) = ui.allocate_exact_size(vec2(width, 176.0), egui::Sense::click());
+    let hover = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    let sel = anim(ui.ctx(), resp.id.with("s"), selected, 0.18);
+    let p = ui.painter();
+    if sel > 0.0 {
+        glow(p, rect, R_MD, accent(), 0.5 * sel);
+    }
+    p.rect_filled(rect, R_MD, lerp_color(skin().bg1, skin().bg3, hover * 0.5));
+    let stroke = lerp_color(skin().border_soft, accent(), sel.max(hover * 0.5));
+    p.rect_stroke(rect, R_MD, Stroke::new(1.0 + sel, stroke), StrokeKind::Inside);
+
+    let game = style == OverlayStyle::Game;
+    let gold = Color32::from_rgb(0xc9, 0xa1, 0x5a);
+    let blue = Color32::from_rgb(0x9a, 0xa2, 0xff);
+    let card = Rect::from_min_max(
+        pos2(rect.center().x - 55.0, rect.top() + 10.0),
+        pos2(rect.center().x + 55.0, rect.bottom() - 32.0),
+    );
+    let (fill, edge) = if game {
+        (Color32::BLACK, gold.gamma_multiply(0.6))
+    } else {
+        (skin().bg2, skin().border)
+    };
+    let radius = CornerRadius::same(if game { 1 } else { 5 });
+    p.rect(card, radius, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+    let x0 = card.left() + 8.0;
+    let full = card.width() - 16.0;
+    let bar = |x: f32, y: f32, w: f32, h: f32, c: Color32| {
+        p.rect_filled(Rect::from_min_size(pos2(x, card.top() + y), vec2(w, h)), h / 2.0, c);
+    };
+    let mid = |y: f32, w: f32, c: Color32| bar(card.center().x - w / 2.0, y, w, 3.0, c);
+    // Listing rows: price, seller, age.
+    let listings = |from: f32, n: usize| {
+        for i in 0..n {
+            let y = from + i as f32 * 8.0;
+            bar(x0, y, 16.0, 3.0, skin().text);
+            bar(x0 + 26.0, y, 34.0, 3.0, skin().text_faint);
+            bar(x0 + full - 12.0, y, 12.0, 3.0, skin().text_faint);
+        }
+    };
+    let modifier = |y: f32, on: bool| {
+        bar(x0, y - 1.0, 5.0, 5.0, if on { accent() } else { skin().bg4 });
+        bar(
+            x0 + 10.0,
+            y,
+            46.0,
+            3.0,
+            blue.gamma_multiply(if on { 1.0 } else { 0.45 }),
+        );
+        bar(x0 + full - 22.0, y - 1.0, 10.0, 5.0, skin().bg4);
+        bar(x0 + full - 10.0, y - 1.0, 10.0, 5.0, skin().bg4);
+    };
+    if !game {
+        bar(x0, 8.0, 50.0, 4.0, RARITY_RARE);
+    }
+    match style {
+        OverlayStyle::Detailed => {
+            for i in 0..4 {
+                let w = (full - 9.0) / 4.0;
+                bar(x0 + i as f32 * (w + 3.0), 17.0, w, 9.0, skin().bg4);
+            }
+            let hero = Rect::from_min_size(pos2(x0, card.top() + 31.0), vec2(full, 36.0));
+            p.rect(
+                hero,
+                3.0,
+                skin().bg3,
+                Stroke::new(1.0, WARN.gamma_multiply(0.5)),
+                StrokeKind::Inside,
+            );
+            bar(x0 + 6.0, 37.0, 30.0, 9.0, skin().text);
+            bar(x0 + 6.0, 56.0, full - 12.0, 3.0, WARN);
+            modifier(75.0, true);
+            modifier(84.0, false);
+            listings(96.0, 4);
+        }
+        OverlayStyle::Compact => {
+            let strip = Rect::from_min_size(pos2(x0, card.top() + 19.0), vec2(full, 17.0));
+            p.rect_filled(strip, 3.0, skin().bg3);
+            bar(x0, 22.0, 2.0, 11.0, WARN);
+            bar(x0 + 7.0, 24.0, 26.0, 7.0, skin().text);
+            bar(x0, 44.0, 40.0, 3.0, skin().text_dim);
+            listings(57.0, 9);
+        }
+        OverlayStyle::Minimal => {
+            for (i, w) in [34.0, 22.0, 18.0].into_iter().enumerate() {
+                bar(x0 + [0.0, 38.0, 64.0][i], 17.0, w, 6.0, skin().bg4);
+            }
+            for i in 0..5 {
+                modifier(30.0 + i as f32 * 8.0, i % 3 != 2);
+            }
+            bar(x0, 73.0, 26.0, 8.0, accent().gamma_multiply(0.7));
+            bar(x0 + full - 26.0, 74.0, 26.0, 6.0, skin().text);
+            listings(89.0, 5);
+        }
+        OverlayStyle::Game => {
+            let plate = Rect::from_min_size(card.min + vec2(1.0, 1.0), vec2(card.width() - 2.0, 18.0));
+            p.rect_filled(plate, 0.0, lerp_color(Color32::BLACK, RARITY_RARE, 0.14));
+            let line = |y: f32| {
+                let y = card.top() + y;
+                let x = card.center().x;
+                p.line_segment(
+                    [pos2(x - 36.0, y), pos2(x + 36.0, y)],
+                    Stroke::new(1.0, gold.gamma_multiply(0.8)),
+                );
+            };
+            mid(5.0, 54.0, RARITY_RARE);
+            mid(11.0, 40.0, RARITY_RARE);
+            mid(25.0, 44.0, skin().text_faint);
+            mid(31.0, 38.0, skin().text_faint);
+            line(38.0);
+            for (i, w) in [60.0, 48.0, 56.0, 42.0].into_iter().enumerate() {
+                let y = 43.0 + i as f32 * 8.0;
+                if i % 2 == 0 {
+                    bar(x0 + 10.0, y - 2.0, full - 20.0, 7.0, gold.gamma_multiply(0.22));
+                }
+                mid(y, w, blue);
+                let tag = if i < 2 {
+                    Color32::from_rgb(0xe0, 0x7a, 0x72)
+                } else {
+                    Color32::from_rgb(0x7c, 0xb0, 0xf0)
+                };
+                bar(x0, y, 6.0, 3.0, tag);
+            }
+            line(78.0);
+            listings(86.0, 5);
+        }
+    }
+    let font = if selected {
+        semibold(13.0)
+    } else {
+        egui::FontId::proportional(13.0)
+    };
+    let color = if selected { skin().text } else { skin().text_dim };
+    p.text(
+        pos2(rect.center().x, rect.bottom() - 16.0),
+        Align2::CENTER_CENTER,
+        name,
+        font,
+        color,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 /// Preset tile: a small neon tube in the preset's colours plus its name.
 fn glow_swatch(ui: &mut Ui, name: &str, (c0, c1): ([u8; 3], [u8; 3]), selected: bool) -> egui::Response {
     let (c0, c1) = (
@@ -686,4 +1124,18 @@ fn confirm_button(ui: &mut Ui, key: &str, label: &str, sure: &str, done: &str) -
         ui.ctx().data_mut(|d| d.insert_temp(id, (false, done_at)));
     }
     fire
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_combination_belongs_to_one_slot() {
+        let keys = HotkeyConfig::default();
+        assert_eq!(HotkeySlot::Craft.conflict(&keys, "alt+e"), Some(HotkeySlot::PriceCheck));
+        // Its own current combination is not a conflict.
+        assert_eq!(HotkeySlot::PriceCheck.conflict(&keys, "Alt+E"), None);
+        assert_eq!(HotkeySlot::Undo.conflict(&keys, "Ctrl+F9"), None);
+    }
 }

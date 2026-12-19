@@ -213,7 +213,7 @@ impl TreeView {
                         self.fit_request = true;
                     }
                     ui.add_space(6.0);
-                    ui.label(RichText::new(s.tree_controls).size(11.5).color(skin().text_faint));
+                    ui.label(RichText::new(s.tree_controls).size(12.0).color(skin().text_faint));
                 });
             });
             if attrs.str + attrs.dex + attrs.int + attrs.unassigned > 0 {
@@ -252,7 +252,7 @@ impl TreeView {
                 if sum.unknown > 0 {
                     note = format!("{note} {}", fmt1(s.tree_unknown_fmt, sum.unknown));
                 }
-                ui.label(RichText::new(note).size(11.5).color(WARN));
+                ui.label(RichText::new(note).size(12.0).color(WARN));
             }
         });
         ui.add_space(14.0);
@@ -377,7 +377,7 @@ impl TreeView {
                     legend_pill(ui, label, n, color);
                 }
                 ui.add_space(8.0);
-                ui.label(RichText::new(s.tree_controls).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(s.tree_controls).size(12.0).color(skin().text_faint));
             });
             let (am, at) = (diff.attr_mine, diff.attr_target);
             if am.iter().chain(at.iter()).any(|v| *v > 0) {
@@ -400,7 +400,7 @@ impl TreeView {
                         pill(
                             ui,
                             &text,
-                            semibold(11.5),
+                            semibold(12.0),
                             lerp_color(color, skin().text, 0.2),
                             color.gamma_multiply(0.10),
                             color.gamma_multiply(if am[i] == at[i] { 0.2 } else { 0.45 }),
@@ -412,7 +412,7 @@ impl TreeView {
             if !diff.same_ascendancy && asc > 0 {
                 ui.add_space(4.0);
                 let name = tree.ascendancies.get(asc as usize - 1).map_or("", String::as_str);
-                ui.label(RichText::new(fmt1(s.asc_diff_fmt, name)).size(11.5).color(WARN));
+                ui.label(RichText::new(fmt1(s.asc_diff_fmt, name)).size(12.0).color(WARN));
             }
             ui.add_space(8.0);
             let view = View {
@@ -553,7 +553,7 @@ impl TreeView {
                     pos2(inset.left() + 10.0, inset.top() + 8.0),
                     Align2::LEFT_TOP,
                     gt::name(&tree.ascendancies[asc as usize - 1]).to_uppercase(),
-                    semibold(9.5),
+                    semibold(11.0),
                     skin().text_faint,
                 );
             }
@@ -591,7 +591,7 @@ impl TreeView {
                 }
                 if let Some((text, color)) = status.filter(|(t, _)| !t.is_empty()) {
                     ui.add_space(4.0);
-                    ui.label(sb(text.to_uppercase(), 10.5).color(color));
+                    ui.label(sb(text.to_uppercase(), 11.0).color(color));
                 }
             });
         }
@@ -1213,7 +1213,7 @@ fn attributes_line(ui: &mut Ui, s: &Bt, a: &AttrTotals) {
                 pill(
                     ui,
                     &format!("+{v} {label}"),
-                    semibold(11.5),
+                    semibold(12.0),
                     lerp_color(color, skin().text, 0.2),
                     color.gamma_multiply(0.10),
                     color.gamma_multiply(0.35),
@@ -1224,7 +1224,7 @@ fn attributes_line(ui: &mut Ui, s: &Bt, a: &AttrTotals) {
         if a.unassigned > 0 {
             ui.label(
                 RichText::new(fmt1(s.attrs_unassigned_fmt, a.unassigned))
-                    .size(11.5)
+                    .size(12.0)
                     .color(skin().text_faint),
             );
         }
@@ -1272,7 +1272,7 @@ fn legend_pill(ui: &mut Ui, label: &str, n: usize, color: Color32) {
     let text = format!("{label}  {n}");
     let g = ui
         .painter()
-        .layout_no_wrap(text, semibold(11.5), lerp_color(color, skin().text, 0.25));
+        .layout_no_wrap(text, semibold(12.0), lerp_color(color, skin().text, 0.25));
     let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 30.0, 22.0), Sense::hover());
     let p = ui.painter();
     p.rect(

@@ -149,7 +149,7 @@ fn header(ui: &mut Ui, s: &Ct, lang: Language, icons: &Icons, item: &CraftItem, 
                             class_label(item.class(), lang),
                             fmt1(s.ilvl_fmt, item.ilvl)
                         ))
-                        .size(11.5)
+                        .size(12.0)
                         .color(skin().text_faint),
                     );
                 });
@@ -196,7 +196,7 @@ fn body(ui: &mut Ui, s: &Ct, lang: Language, v: &ItemView, color: Color32) -> Op
         ui.vertical_centered(|ui| {
             ui.label(
                 RichText::new(format!("{} {req}", s.requires))
-                    .size(11.5)
+                    .size(12.0)
                     .color(skin().text_faint),
             );
         });
@@ -369,7 +369,7 @@ fn numbers(
                     if ui.add(drag).on_hover_text(s.st_quality_tip).changed() {
                         quality = Some(q);
                     }
-                    ui.label(RichText::new(s.st_quality).size(11.5).color(skin().text_faint));
+                    ui.label(RichText::new(s.st_quality).size(12.0).color(skin().text_faint));
                 });
             });
             let half = |r: [f64; 2]| (r[0] + r[1]) / 2.0;
@@ -441,7 +441,7 @@ fn numbers(
                 for (i, (name, value, d)) in row.iter().enumerate() {
                     let x = r.left() + i as f32 * cw;
                     let mut job =
-                        LayoutJob::simple_singleline((*name).to_owned(), FontId::proportional(10.5), skin().text_faint);
+                        LayoutJob::simple_singleline((*name).to_owned(), FontId::proportional(11.0), skin().text_faint);
                     job.wrap = egui::text::TextWrapping::truncate_at_width(cw - 8.0);
                     let g = ui.fonts_mut(|f| f.layout_job(job));
                     let p = ui.painter();
@@ -458,7 +458,7 @@ fn numbers(
                             pos2(vr.right() + 5.0, r.bottom() - 1.0),
                             Align2::LEFT_BOTTOM,
                             d,
-                            semibold(10.5),
+                            semibold(11.0),
                             *c,
                         );
                     }
@@ -600,7 +600,7 @@ fn open_row(ui: &mut Ui, label: &str) {
         box_r.center(),
         Align2::CENTER_CENTER,
         label,
-        FontId::proportional(11.5),
+        FontId::proportional(12.0),
         skin().text_faint,
     );
 }
@@ -683,7 +683,7 @@ fn affix_row(ui: &mut Ui, s: &Ct, lang: Language, v: &ItemView, stats: &ItemStat
     p.galley(pos2(x, top), text, color);
     let mut cx = x;
     for (label, c) in chips {
-        let g = p.layout_no_wrap(label.to_owned(), FontId::proportional(10.5), c);
+        let g = p.layout_no_wrap(label.to_owned(), FontId::proportional(11.0), c);
         let cr = Rect::from_min_size(pos2(cx, chips_y), vec2(g.size().x + 10.0, 16.0));
         p.rect_filled(cr, CornerRadius::same(5), c.gamma_multiply(0.13));
         p.galley(pos2(cr.left() + 5.0, cr.center().y - g.size().y / 2.0), g, c);
@@ -744,7 +744,7 @@ fn tier_badge(p: &egui::Painter, r: Rect, tier: Option<(u32, u32)>) {
     if tier.is_some_and(|(t, _)| t == 1) && !flat() {
         glow(p, r, R_SM, c, 0.35);
     }
-    p.text(r.center(), Align2::CENTER_CENTER, text, semibold(10.5), c);
+    p.text(r.center(), Align2::CENTER_CENTER, text, semibold(11.0), c);
 }
 
 /// Hover details of a modifier: name, tier, level, range, group, tags.

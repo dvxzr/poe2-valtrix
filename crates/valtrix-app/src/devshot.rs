@@ -14,7 +14,9 @@
 //! `VALTRIX_DEV_OPEN=1` (expand every overlay section), `VALTRIX_DEV_LANG=ru|en`,
 //! `VALTRIX_DEV_RUNES=<png>` (Expedition reward prices over a picture of the whole game window, instead of the
 //! price check), `VALTRIX_DEV_GLOW=<preset>` (amethyst, magenta, ember, venom, crimson, frost),
+//! `VALTRIX_DEV_PAGE=settings` with `VALTRIX_DEV_TAB=general|hotkeys|appearance|price|data`,
 //! `VALTRIX_DEV_PAGE=dashboard` with `VALTRIX_DEV_LOG=off` (dashboard without log reading),
+//! `VALTRIX_DEV_PREVIEW=1` with `VALTRIX_DEV_PAGE=pc-settings` (the settings' example card),
 //! `VALTRIX_DEV_WIDTH=<px>` (hub window width), `VALTRIX_DEV_SHOT_AT=<secs>` (capture time, default 3.5;
 //! about 2 catches a check that shows its listings while the price is still coming).
 
@@ -35,7 +37,7 @@ pub struct DevShot {
     pub glow: Option<String>,
     /// `VALTRIX_DEV_THEME=<theme>`: colour theme for this run (not saved).
     pub theme: Option<String>,
-    /// `VALTRIX_DEV_STYLE=compact|detailed`: overlay style for this run (not saved).
+    /// `VALTRIX_DEV_STYLE=detailed|compact|minimal|game`: overlay style for this run (not saved).
     pub style: Option<String>,
     started: Instant,
     checked: bool,

@@ -87,7 +87,7 @@ pub(super) fn show(
             ui.set_width(ui.available_width());
             let name = group.map(skill_name).unwrap_or_default();
             caption(ui, &fmt1(s.sup_title_fmt, name));
-            ui.label(RichText::new(s.sup_hint).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(s.sup_hint).size(12.0).color(skin().text_faint));
             ui.add_space(10.0);
             match svc.supports(xml, sel) {
                 Poll::Waiting => running(ui, s.sup_running),
@@ -134,7 +134,7 @@ fn ranking(ui: &mut Ui, s: &Bt, icons: &Icons, r: &SupportRank) {
     let full = r.supports >= MAX_SUPPORTS;
     let weakest = current.last().cloned();
 
-    ui.label(sb(fmt2(s.sup_now_fmt, r.supports, MAX_SUPPORTS).to_uppercase(), 10.5).color(skin().text_faint));
+    ui.label(sb(fmt2(s.sup_now_fmt, r.supports, MAX_SUPPORTS).to_uppercase(), 11.0).color(skin().text_faint));
     ui.add_space(4.0);
     if current.is_empty() {
         ui.label(RichText::new(s.sup_none_socketed).size(12.0).color(skin().text_faint));
@@ -150,7 +150,7 @@ fn ranking(ui: &mut Ui, s: &Bt, icons: &Icons, r: &SupportRank) {
         .collect();
     gem_grid(ui, s, icons, &rows, "cur");
     ui.add_space(14.0);
-    ui.label(sb(s.sup_best.to_uppercase(), 10.5).color(skin().text_faint));
+    ui.label(sb(s.sup_best.to_uppercase(), 11.0).color(skin().text_faint));
     ui.add_space(4.0);
     let mut cands: Vec<(String, f64)> = r
         .candidates
@@ -269,7 +269,7 @@ fn gem_row(ui: &mut Ui, s: &Bt, icons: &Icons, row: &GemRow, size: egui::Vec2, t
     let note_g = row
         .note
         .as_ref()
-        .map(|n| truncated(ui, n, egui::FontId::proportional(10.5), skin().text_faint, room));
+        .map(|n| truncated(ui, n, egui::FontId::proportional(11.0), skin().text_faint, room));
     let nh = name_g.size().y;
     let total = nh + note_g.as_ref().map_or(0.0, |g| g.size().y);
     let y = cy - total / 2.0;

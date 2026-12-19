@@ -1127,6 +1127,7 @@ mod tests {
             online: true,
             base_type: "Rider Bow".into(),
             item_level: Some(80),
+            quality: 0,
             stats: stats.clone(),
         };
         let mut ls: Vec<Listing> = (0..10).map(|i| mk(i, &format!("s{i}"), 100.0 + i as f64)).collect();
@@ -1179,6 +1180,7 @@ mod tests {
             online: true,
             base_type: "Rider Bow".into(),
             item_level: Some(80),
+            quality: 0,
             stats,
         }
     }

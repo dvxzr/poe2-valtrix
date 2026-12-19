@@ -885,7 +885,7 @@ impl BuildPage {
         if let Some(dir) = &list.dir {
             ui.label(
                 RichText::new(dir.display().to_string())
-                    .size(11.5)
+                    .size(12.0)
                     .monospace()
                     .color(skin().text_faint),
             );
@@ -1371,13 +1371,13 @@ impl BuildPage {
                 let changes = self.engine.svc.config_changes(xml.as_deref().unwrap_or_default()).len();
                 if changes > 0 {
                     ui.add_space(8.0);
-                    ui.label(RichText::new(fmt1(s.cond_changed_fmt, changes)).size(11.5).color(WARN))
+                    ui.label(RichText::new(fmt1(s.cond_changed_fmt, changes)).size(12.0).color(WARN))
                         .on_hover_text(s.cond_changed_tip);
                 }
                 if self.engine.svc.busy() {
                     ui.add_space(8.0);
                     ui.add(egui::Spinner::new().size(13.0).color(accent()));
-                    ui.label(RichText::new(s.engine_working).size(11.5).color(skin().text_faint));
+                    ui.label(RichText::new(s.engine_working).size(12.0).color(skin().text_faint));
                 }
             });
             ui.add_space(12.0);
@@ -1406,7 +1406,7 @@ impl BuildPage {
             _ => self.character_tab(ui, t, s, lang, ch, calc),
         }
         ui.add_space(12.0);
-        ui.label(RichText::new(s.data_note).size(11.5).italics().color(skin().text_faint));
+        ui.label(RichText::new(s.data_note).size(12.0).italics().color(skin().text_faint));
     }
 
     /// Paper doll, character sheet, skills and the tree.
@@ -1576,7 +1576,7 @@ fn local_row(ui: &mut Ui, s: &Bt, b: &LocalBuild, current: bool) -> egui::Respon
             b.class.clone()
         });
     }
-    let sub_g = truncated(ui, &sub.join("  ·  "), FontId::proportional(11.5), skin().text_faint, w);
+    let sub_g = truncated(ui, &sub.join("  ·  "), FontId::proportional(12.0), skin().text_faint, w);
     let p = ui.painter();
     let top = rect.center().y - (title_g.size().y + sub_g.size().y) / 2.0;
     let th = title_g.size().y;
@@ -1591,7 +1591,7 @@ fn local_row(ui: &mut Ui, s: &Bt, b: &LocalBuild, current: bool) -> egui::Respon
         pos2(rect.right() - 12.0, rect.center().y),
         Align2::RIGHT_CENTER,
         if current { s.shown_now.to_owned() } else { when },
-        FontId::proportional(11.5),
+        FontId::proportional(12.0),
         if current { accent_hi() } else { skin().text_faint },
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -1628,7 +1628,7 @@ fn drop_zone(ui: &mut Ui, s: &Bt) {
         pos2(rect.left() + 52.0, rect.center().y + 9.0),
         Align2::LEFT_CENTER,
         s.drop_hint,
-        FontId::proportional(11.5),
+        FontId::proportional(12.0),
         skin().text_faint,
     );
 }
@@ -1790,7 +1790,7 @@ fn section_title(ui: &mut Ui, title: &str, right: Option<String>) {
         caption(ui, title);
         if let Some(r) = right {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(r).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(r).size(12.0).color(skin().text_faint));
             });
         }
     });

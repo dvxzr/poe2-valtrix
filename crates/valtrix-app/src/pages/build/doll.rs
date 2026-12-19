@@ -57,7 +57,7 @@ pub(super) fn doll_card(
             caption(ui, t.build_equipment);
             let n = ch.equipment.len() + ch.flasks.len() + ch.jewels.len();
             if n > 0 {
-                ui.label(RichText::new(n.to_string()).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(n.to_string()).size(12.0).color(skin().text_faint));
             }
         });
         ui.add_space(10.0);
@@ -153,7 +153,7 @@ pub(super) fn doll_card(
 }
 
 fn row_caption(ui: &mut Ui, text: &str) {
-    ui.label(sb(text.to_uppercase(), 9.5).color(skin().text_faint));
+    ui.label(sb(text.to_uppercase(), 11.0).color(skin().text_faint));
     ui.add_space(4.0);
 }
 
@@ -183,7 +183,7 @@ fn set_tab(ui: &mut Ui, rect: Rect, set: u8, on: bool, filled: bool) -> egui::Re
         StrokeKind::Inside,
     );
     let label = if set == 1 { "I" } else { "II" };
-    let g = p.layout_no_wrap(label.to_owned(), semibold(11.5), fg);
+    let g = p.layout_no_wrap(label.to_owned(), semibold(12.0), fg);
     p.galley(rect.center() - g.size() / 2.0, g, fg);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -281,7 +281,7 @@ fn slot_view(
             let label = gear::slot_label(s, kind);
             smooth_tooltip(ui, &resp, 240.0, |ui| {
                 ui.label(sb(label, 12.5).color(skin().text_dim));
-                ui.label(RichText::new(s.slot_empty).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(s.slot_empty).size(12.0).color(skin().text_faint));
             });
         }
     }

@@ -3,7 +3,7 @@
 //! card's currency, when it was listed in another one.
 
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
-use egui::{Align2, CornerRadius, FontId, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use valtrix_pricecheck::currency::{Currency, most_common};
 use valtrix_pricecheck::session::Phase;
 use valtrix_pricecheck::valuation::{Exclusion, ScoredListing, ValuationResult};
@@ -17,6 +17,36 @@ use crate::widgets::*;
 
 const MAX_ROWS: usize = 30;
 const ROW_H: f32 = 26.0;
+/// Row height of the dense overlays (minimal, game-like).
+const ROW_H_DENSE: f32 = 23.0;
+
+/// Which columns the table has.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Table {
+    /// Price · seller · similarity · listed.
+    Full,
+    /// Price · item level · seller · listed.
+    Compact,
+    /// [`Table::Compact`] with dense rows and the listing's quality.
+    Dense,
+    /// [`Table::Dense`] without any trace of the estimate: no range marks, nothing
+    /// dimmed or labelled as excluded.
+    Plain,
+}
+
+impl Table {
+    fn compact(self) -> bool {
+        self != Self::Full
+    }
+
+    fn quality(self) -> bool {
+        matches!(self, Self::Dense | Self::Plain)
+    }
+
+    fn row_h(self) -> f32 {
+        if self.quality() { ROW_H_DENSE } else { ROW_H }
+    }
+}
 
 /// Column layout (x offsets from the row's left edge). The seller column takes
 /// whatever is left between the price and the similarity columns.
@@ -28,21 +58,27 @@ struct Cols {
     sim_x: f32,
     sim_w: f32,
     age_right: f32,
-    /// Compact overlay: price · item level · listed (no seller / similarity columns).
-    compact: bool,
+    table: Table,
     ilvl_right: f32,
+    quality_right: f32,
 }
 
 impl Cols {
     /// `right_w`: width of the widest right-hand cell (≈ value / exclusion chip).
-    fn new(width: f32, right_w: f32, compact: bool) -> Self {
+    fn new(width: f32, right_w: f32, table: Table) -> Self {
         let right = if right_w > 0.0 { right_w + 12.0 } else { 0.0 };
         let age_right = width - 6.0 - right;
         let sim_w = 72.0;
         let sim_x = age_right - 38.0 - 10.0 - sim_w;
         // Compact: price · ilvl · seller (fills the middle) · listed; no similarity bar.
         let ilvl_right = 124.0;
-        let seller_x = if compact { ilvl_right + 18.0 } else { 94.0 };
+        let compact = table.compact();
+        let quality_right = ilvl_right + 40.0;
+        let seller_x = match table {
+            Table::Full => 94.0,
+            Table::Compact => ilvl_right + 18.0,
+            Table::Dense | Table::Plain => quality_right + 16.0,
+        };
         let seller_end = if compact { age_right - 48.0 } else { sim_x - 12.0 };
         Self {
             price_right: 58.0,
@@ -52,8 +88,9 @@ impl Cols {
             sim_x,
             sim_w,
             age_right,
-            compact,
+            table,
             ilvl_right,
+            quality_right,
         }
     }
 }
@@ -69,8 +106,8 @@ fn column_currency(rows: &[&ScoredListing], forced: Option<Currency>) -> Currenc
 }
 
 /// Text in the right-hand cell of a row, if any.
-fn right_cell(t: &Tr, r: &ValuationResult, s: &ScoredListing, unit: Currency) -> Option<RightCell> {
-    if let Some(ex) = s.excluded {
+fn right_cell(t: &Tr, r: &ValuationResult, s: &ScoredListing, unit: Currency, table: Table) -> Option<RightCell> {
+    if let Some(ex) = s.excluded.filter(|_| table != Table::Plain) {
         return Some(RightCell::Excluded(match ex {
             Exclusion::LowSimilarity => t.excl_low_similarity,
             Exclusion::SellerCap => t.excl_seller_cap,
@@ -91,13 +128,8 @@ enum RightCell {
 }
 
 fn right_cell_width(ui: &Ui, cell: &RightCell) -> f32 {
-    let text_w = |s: &str, size: f32| {
-        ui.fonts_mut(|f| {
-            f.layout_no_wrap(s.to_owned(), FontId::proportional(size), skin().text)
-                .size()
-                .x
-        })
-    };
+    let text_w =
+        |s: &str, size: f32| ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), regular(size), skin().text).size().x);
     match cell {
         RightCell::Excluded(s) => text_w(s, 11.0) + 12.0,
         RightCell::Worth(s) => text_w(s, 11.5),
@@ -105,7 +137,7 @@ fn right_cell_width(ui: &Ui, cell: &RightCell) -> f32 {
 }
 
 /// Returns true when "show more" was clicked.
-pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, compact: bool) -> bool {
+pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, table: Table) -> bool {
     if r.listings.is_empty() {
         ui.label(RichText::new(t.listings_empty).color(skin().text_faint));
         return false;
@@ -124,13 +156,15 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, compact: bool
     let unit = column_currency(shown, forced);
     let right_w = shown
         .iter()
-        .filter_map(|s| right_cell(t, r, s, unit))
+        .filter_map(|s| right_cell(t, r, s, unit, table))
         .map(|c| right_cell_width(ui, &c))
         .fold(0.0, f32::max)
         .min(width * 0.26);
-    let cols = Cols::new(width, right_w, compact);
+    let cols = Cols::new(width, right_w, table);
     header(ui, t, &cols, width);
-    let estimate = r.estimate.filter(|_| sh.config.price_check.show_estimate);
+    let estimate = r
+        .estimate
+        .filter(|_| sh.config.price_check.show_estimate && table != Table::Plain);
     let band = estimate.map(|e| (e.low_ex, e.high_ex));
     for (i, s) in rows.iter().take(MAX_ROWS).enumerate() {
         ui.push_id(i, |ui| row(ui, sh, t, r, s, unit, &cols, band));
@@ -146,7 +180,7 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, compact: bool
     ui.add_space(6.0);
     ui.label(
         RichText::new(t.listing_disclaimer)
-            .size(11.5)
+            .size(12.0)
             .italics()
             .color(skin().text_faint),
     );
@@ -177,7 +211,7 @@ fn more_row(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult) -> bool {
             .clicked();
         if let Some(e) = &s.more_error {
             let text = super::error_text(t, e).unwrap_or_else(|| e.to_string());
-            ui.label(RichText::new(text).size(11.5).color(DANGER));
+            ui.label(RichText::new(text).size(12.0).color(DANGER));
         }
     });
     clicked
@@ -188,7 +222,7 @@ fn header(ui: &mut Ui, t: &Tr, c: &Cols, width: f32) {
     resp.on_hover_text(t.sorted_by_price);
     let p = ui.painter();
     let y = rect.center().y;
-    let f = semibold(10.5);
+    let f = semibold(11.0);
     let col = skin().text_faint;
     // Prices are sorted ascending: the arrow sits on the price column.
     p.text(
@@ -205,7 +239,16 @@ fn header(ui: &mut Ui, t: &Tr, c: &Cols, width: f32) {
         f.clone(),
         col,
     );
-    if c.compact {
+    if c.table.quality() {
+        p.text(
+            pos2(rect.left() + c.quality_right, y),
+            Align2::RIGHT_CENTER,
+            "Q%",
+            f.clone(),
+            col,
+        );
+    }
+    if c.table.compact() {
         p.text(
             pos2(rect.left() + c.ilvl_right, y),
             Align2::RIGHT_CENTER,
@@ -242,8 +285,8 @@ fn row(
     c: &Cols,
     band: Option<(f64, f64)>,
 ) {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
-    let excluded = s.excluded.is_some();
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), c.table.row_h()), Sense::click());
+    let excluded = s.excluded.is_some() && c.table != Table::Plain;
     // The estimate range is in roll-adjusted terms.
     let in_band = band.is_some_and(|(lo, hi)| s.adjusted_ex >= lo && s.adjusted_ex <= hi) && !excluded;
     let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
@@ -272,13 +315,23 @@ fn row(
     let icon = Rect::from_center_size(pos2(x0 + c.icon_x + 9.0, y), vec2(20.0, 20.0));
     currency_icon(p, icon, price.currency);
 
-    if c.compact {
+    if c.table.quality() {
+        let q = s.listing.quality;
+        p.text(
+            pos2(x0 + c.quality_right, y),
+            Align2::RIGHT_CENTER,
+            format!("{q}%"),
+            regular(12.5),
+            if q > 0 { skin().text_dim } else { skin().text_faint }.gamma_multiply(alpha),
+        );
+    }
+    if c.table.compact() {
         let ilvl = s.listing.item_level.map_or_else(|| "—".to_owned(), |l| l.to_string());
         p.text(
             pos2(x0 + c.ilvl_right, y),
             Align2::RIGHT_CENTER,
             ilvl,
-            FontId::proportional(12.5),
+            regular(12.5),
             skin().text_dim.gamma_multiply(alpha),
         );
     }
@@ -289,7 +342,7 @@ fn row(
         let tag_g = (!tag.is_empty()).then(|| {
             p.layout_no_wrap(
                 format!("#{tag}"),
-                FontId::proportional(11.0),
+                regular(11.0),
                 skin().text_faint.gamma_multiply(alpha),
             )
         });
@@ -297,7 +350,7 @@ fn row(
         let mut job = LayoutJob::single_section(
             name.to_owned(),
             TextFormat {
-                font_id: FontId::proportional(12.0),
+                font_id: regular(12.0),
                 color: skin().text_dim.gamma_multiply(alpha),
                 ..Default::default()
             },
@@ -318,7 +371,7 @@ fn row(
             );
         }
     }
-    if !c.compact {
+    if !c.table.compact() {
         // Similarity bar.
         let bar = Rect::from_min_size(pos2(x0 + c.sim_x, y - 2.0), vec2(c.sim_w - 36.0, 4.0));
         p.rect_filled(bar, CornerRadius::same(2), skin().bg4);
@@ -333,7 +386,7 @@ fn row(
             pos2(x0 + c.sim_x + c.sim_w, y),
             Align2::RIGHT_CENTER,
             format!("{:.0}%", s.similarity.score * 100.0),
-            FontId::proportional(11.5),
+            regular(12.0),
             skin().text_dim.gamma_multiply(alpha),
         );
     }
@@ -343,15 +396,15 @@ fn row(
         pos2(x0 + c.age_right, y),
         Align2::RIGHT_CENTER,
         age(t, s.listing.indexed_hours_ago),
-        FontId::proportional(12.0),
+        regular(12.0),
         skin().text_dim.gamma_multiply(alpha),
     );
 
     // Right column: exclusion reason, or the price in the card's currency when it differs.
     let right = rect.right() - 6.0;
-    match right_cell(t, r, s, unit) {
+    match right_cell(t, r, s, unit, c.table) {
         Some(RightCell::Excluded(txt)) => {
-            let g = p.layout_no_wrap(txt.to_owned(), FontId::proportional(11.0), skin().text_dim);
+            let g = p.layout_no_wrap(txt.to_owned(), regular(11.0), skin().text_dim);
             let chip = Rect::from_min_max(pos2(right - g.size().x - 12.0, y - 9.0), pos2(right, y + 9.0));
             p.rect(
                 chip,
@@ -367,7 +420,7 @@ fn row(
                 pos2(right, y),
                 Align2::RIGHT_CENTER,
                 text,
-                FontId::proportional(11.5),
+                regular(12.0),
                 skin().text_faint,
             );
         }
@@ -399,7 +452,7 @@ fn tooltip(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, s: &ScoredList
     ui.label(sb(crate::game_text::name(&s.listing.base_type), 13.0));
     ui.label(
         RichText::new(format!("{} {}", t.col_seller, s.listing.seller))
-            .size(11.5)
+            .size(12.0)
             .color(skin().text_dim),
     );
     ui.label(
@@ -415,7 +468,7 @@ fn tooltip(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, s: &ScoredList
         let (a, cur) = price_parts(&r.rates, s.adjusted_ex, Some(price_currency(sh, r)));
         ui.label(
             RichText::new(fmt1(t.listing_adjusted_fmt, format!("{a} {}", currency_name(t, cur))))
-                .size(11.5)
+                .size(12.0)
                 .color(skin().text_dim),
         );
     }

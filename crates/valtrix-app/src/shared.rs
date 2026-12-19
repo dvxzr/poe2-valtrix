@@ -98,6 +98,11 @@ pub struct Shared {
     pub craftable: bool,
     /// Item text the overlay asks the hub to open in the crafting assistant.
     pub craft_request: Option<String>,
+    /// The overlay asks the hub to open the Price Checker settings.
+    pub settings_request: bool,
+    /// The overlay shows the settings' example: a demo item on demo data, never recorded,
+    /// and open until it is closed on purpose.
+    pub preview: bool,
 }
 
 impl Shared {
@@ -109,7 +114,7 @@ impl Shared {
     ) -> Self {
         let mut session = PriceCheckSession::default();
         session.trade = Some(trade.clone());
-        apply_config(&mut session, &trade, &config);
+        apply_config(&mut session, &trade, &config, false);
         Self {
             trade,
             hotkey_label: config.hotkeys.price_check.clone(),
@@ -127,12 +132,20 @@ impl Shared {
             craft_peek: None,
             craftable: false,
             craft_request: None,
+            settings_request: false,
+            preview: false,
         }
     }
 
     pub fn set_config(&mut self, config: AppConfig) {
-        apply_config(&mut self.session, &self.trade, &config);
+        apply_config(&mut self.session, &self.trade, &config, self.preview);
         self.config = config;
+    }
+
+    /// Starts or ends the settings' example. While it is on every search runs on demo data.
+    pub fn set_preview(&mut self, on: bool) {
+        self.preview = on;
+        apply_config(&mut self.session, &self.trade, &self.config, on);
     }
 
     /// Drains worker results and records finished checks in the history.
@@ -146,6 +159,9 @@ impl Shared {
             return;
         }
         self.last_recorded = Some(time);
+        if self.preview {
+            return;
+        }
         let (Some(item), Some(text)) = (&self.session.item, &self.last_text) else {
             return;
         };
@@ -197,8 +213,13 @@ impl Shared {
     }
 }
 
-fn apply_config(session: &mut PriceCheckSession, trade: &valtrix_pricecheck::trade::TradeMarket, c: &AppConfig) {
-    session.source_mode = if c.price_check.demo_mode {
+fn apply_config(
+    session: &mut PriceCheckSession,
+    trade: &valtrix_pricecheck::trade::TradeMarket,
+    c: &AppConfig,
+    preview: bool,
+) {
+    session.source_mode = if c.price_check.demo_mode || preview {
         valtrix_pricecheck::session::SourceMode::Demo
     } else {
         valtrix_pricecheck::session::SourceMode::Trade

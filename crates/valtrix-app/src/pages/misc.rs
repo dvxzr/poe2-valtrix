@@ -46,7 +46,7 @@ impl ValtrixApp {
                     .max_height(520.0)
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
-                        ui.label(RichText::new(text).monospace().size(11.5).color(skin().text_dim));
+                        ui.label(RichText::new(text).monospace().size(12.0).color(skin().text_dim));
                     });
             }
         });

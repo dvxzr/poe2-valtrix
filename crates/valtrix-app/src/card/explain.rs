@@ -1,6 +1,6 @@
 //! "Why this price": the search ladder and the reasons behind the confidence.
 
-use egui::{Align2, FontId, RichText, Sense, Ui, vec2};
+use egui::{Align2, RichText, Sense, Ui, vec2};
 use valtrix_pricecheck::currency::{Currency, Rates};
 use valtrix_pricecheck::valuation::{Reason, ValuationResult};
 
@@ -24,7 +24,7 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult) {
                 rect.center(),
                 Align2::CENTER_CENTER,
                 (i + 1).to_string(),
-                FontId::proportional(11.5),
+                regular(12.0),
                 if active { accent_hi() } else { skin().text_faint },
             );
             ui.vertical(|ui| {
@@ -45,14 +45,14 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult) {
                 if let Some((n, stats)) = &step.any_of {
                     ui.label(
                         RichText::new(fmt2(t.step_any_of_fmt, n, stats.join("; ")))
-                            .size(11.5)
+                            .size(12.0)
                             .color(skin().text_faint),
                     );
                 }
                 if !step.stats_dropped.is_empty() {
                     ui.label(
                         RichText::new(format!("{} {}", t.dropped, step.stats_dropped.join("; ")))
-                            .size(11.5)
+                            .size(12.0)
                             .color(skin().text_faint),
                     );
                 }

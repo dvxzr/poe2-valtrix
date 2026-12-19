@@ -301,7 +301,7 @@ impl CraftPage {
                 &m.game_version,
                 &m.pob_tag,
             ))
-            .size(11.5)
+            .size(12.0)
             .color(skin().text_faint),
         );
         match self.key_action.take() {

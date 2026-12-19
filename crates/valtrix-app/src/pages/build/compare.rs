@@ -411,7 +411,7 @@ impl BuildPage {
                     ui.horizontal(|ui| {
                         caption(ui, s.saved_kicker);
                         if let Some(l) = &b.link {
-                            ui.label(RichText::new(library::link_text(l)).size(11.5).color(skin().text_faint));
+                            ui.label(RichText::new(library::link_text(l)).size(12.0).color(skin().text_faint));
                         }
                     });
                     let w = ui.available_width() - if narrow { 0.0 } else { 400.0 };
@@ -551,7 +551,7 @@ impl BuildPage {
         self.cmp_tree
             .show_compare(ui, s, &self.icons, &mine, &target, &cmp.tree);
         ui.add_space(12.0);
-        ui.label(RichText::new(s.cmp_note).size(11.5).italics().color(skin().text_faint));
+        ui.label(RichText::new(s.cmp_note).size(12.0).italics().color(skin().text_faint));
     }
 
     fn no_mine(&mut self, ui: &mut Ui, s: &Bt) {
@@ -676,7 +676,7 @@ impl BuildPage {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
                             RichText::new(fmt2(s.steps_done_fmt, done, total))
-                                .size(11.5)
+                                .size(12.0)
                                 .color(skin().text_faint),
                         )
                         .on_hover_text(words.steps_tip);
@@ -768,7 +768,7 @@ fn side_block(
 ) {
     ui.spacing_mut().item_spacing.y = 3.0;
     ui.label(
-        sb(kicker.to_uppercase(), 10.5)
+        sb(kicker.to_uppercase(), 11.0)
             .color(lerp_color(skin().text_faint, tint, 0.7))
             .extra_letter_spacing(1.0),
     );
@@ -840,7 +840,7 @@ fn match_ring(ui: &mut Ui, size: f32, value: f32, label: &str) {
         c + vec2(0.0, 16.0),
         Align2::CENTER_CENTER,
         label.to_uppercase(),
-        semibold(9.5),
+        semibold(11.0),
         skin().text_faint,
     );
 }
@@ -1175,7 +1175,7 @@ fn step_row(
     let x = rect.left() + 70.0;
     let prio_g = ui
         .painter()
-        .layout_no_wrap(prio.to_uppercase(), semibold(9.0), pcol.gamma_multiply(fade));
+        .layout_no_wrap(prio.to_uppercase(), semibold(11.0), pcol.gamma_multiply(fade));
     let tw = (rect.right() - 12.0 - prio_g.size().x - 10.0 - x).max(60.0);
     let title_c = lerp_color(skin().text, skin().text_faint, d);
     let mut job = LayoutJob::single_section(
@@ -1193,7 +1193,7 @@ fn step_row(
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(tw);
     let title_g = ui.fonts_mut(|f| f.layout_job(job));
-    let detail_g = truncated(ui, &detail, FontId::proportional(11.5), skin().text_faint, tw);
+    let detail_g = truncated(ui, &detail, FontId::proportional(12.0), skin().text_faint, tw);
     let total = title_g.size().y + detail_g.size().y;
     let y = rect.center().y - total / 2.0;
     let th = title_g.size().y;
@@ -1374,14 +1374,14 @@ fn numbers_card(
                     pos2(x - 4.0, r.center().y),
                     Align2::RIGHT_CENTER,
                     text.to_uppercase(),
-                    semibold(9.5),
+                    semibold(11.0),
                     skin().text_faint,
                 );
             }
         });
         if matches!(numbers, EngineNumbers::Ready(_)) {
             ui.add_space(2.0);
-            ui.label(RichText::new(s.cmp_engine_badge).size(10.5).color(accent_hi()))
+            ui.label(RichText::new(s.cmp_engine_badge).size(11.0).color(accent_hi()))
                 .on_hover_text(s.cmp_engine_tip);
         }
         ui.add_space(6.0);
@@ -1541,10 +1541,10 @@ fn skills_section(
                 ui.spacing_mut().item_spacing.x = 5.0;
                 let (r, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
                 ui.painter().rect_filled(r, CornerRadius::same(2), color);
-                ui.label(RichText::new(label).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(label).size(12.0).color(skin().text_faint));
             });
         }
-        ui.label(RichText::new(s.cmp_dmg_hint).size(11.5).color(skin().text_faint))
+        ui.label(RichText::new(s.cmp_dmg_hint).size(12.0).color(skin().text_faint))
             .on_hover_text(s.el_hint);
     });
     ui.add_space(8.0);
@@ -1769,7 +1769,7 @@ fn damage_rows(ui: &mut Ui, s: &Bt, cx: &SkillCtx<'_>, ga: Option<&SkillGroup>, 
                         pill(
                             ui,
                             &text,
-                            semibold(10.5),
+                            semibold(11.0),
                             c,
                             c.gamma_multiply(0.12),
                             Color32::TRANSPARENT,
@@ -1853,23 +1853,23 @@ fn level_quality(ui: &mut Ui, t: &Tr, g: &GemDiff) {
             if let Some((a, b)) = g.level_behind() {
                 ui.label(
                     RichText::new(format!("{} › {}", lvl(Some(a)), b))
-                        .size(11.5)
+                        .size(12.0)
                         .color(WARN),
                 );
             } else {
-                ui.label(RichText::new(lvl(m.level)).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(lvl(m.level)).size(12.0).color(skin().text_faint));
             }
             if let Some((a, b)) = g.quality_behind() {
-                ui.label(RichText::new(format!("{a}% › {b}%")).size(11.5).color(WARN));
+                ui.label(RichText::new(format!("{a}% › {b}%")).size(12.0).color(WARN));
             } else if let Some(q) = m.quality.or(tg.quality) {
-                ui.label(RichText::new(format!("{q}%")).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(format!("{q}%")).size(12.0).color(skin().text_faint));
             }
         }
         (None, Some(tg)) => {
-            ui.label(RichText::new(lvl(tg.level)).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(lvl(tg.level)).size(12.0).color(skin().text_faint));
         }
         (Some(m), None) => {
-            ui.label(RichText::new(lvl(m.level)).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(lvl(m.level)).size(12.0).color(skin().text_faint));
         }
         (None, None) => {}
     }
@@ -1908,7 +1908,7 @@ fn gem_chip(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, g: &GemDiff, i: usize, w
     let name = format!("{prefix}{}", gt::gem(&gem.name));
     let lg = ui.painter().layout_no_wrap(
         lvl,
-        FontId::proportional(10.5),
+        FontId::proportional(11.0),
         if behind.is_some() { WARN } else { skin().text_faint },
     );
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
@@ -1971,7 +1971,7 @@ fn gear_section(
         s.cmp_gear_title,
         Some(format!("{}%", (cmp.scores.gear * 100.0).round() as i32)),
     );
-    ui.label(RichText::new(s.gear_hint).size(11.5).color(skin().text_faint));
+    ui.label(RichText::new(s.gear_hint).size(12.0).color(skin().text_faint));
     ui.add_space(8.0);
     card(ui, |ui| {
         ui.set_width(ui.available_width());
@@ -2031,7 +2031,7 @@ fn slot_row(
             } else {
                 (format!("{}%", (g.score * 100.0).round() as i32), score_color(g.score))
             };
-            let gl = p.layout_no_wrap(text, semibold(10.5), c);
+            let gl = p.layout_no_wrap(text, semibold(11.0), c);
             let pill = Rect::from_min_size(pos2(r.left(), r.center().y + 3.0), vec2(gl.size().x + 12.0, 17.0));
             p.rect_filled(pill, CornerRadius::same(8), c.gamma_multiply(0.12));
             p.galley(pill.center() - gl.size() / 2.0, gl, c);
@@ -2063,9 +2063,9 @@ fn slot_row(
                         ui,
                         &text,
                         if key {
-                            semibold(11.5)
+                            semibold(12.0)
                         } else {
-                            FontId::proportional(11.5)
+                            FontId::proportional(12.0)
                         },
                         lerp_color(take, skin().text, if key { 0.2 } else { 0.45 }),
                         take.gamma_multiply(if key { 0.14 } else { 0.06 }),
@@ -2080,7 +2080,7 @@ fn slot_row(
                     let resp = pill(
                         ui,
                         &format!("↑ {}", m.text),
-                        FontId::proportional(11.5),
+                        FontId::proportional(12.0),
                         lerp_color(WARN, skin().text, 0.35),
                         WARN.gamma_multiply(0.06),
                         WARN.gamma_multiply(0.3),

@@ -11,6 +11,7 @@
 //! `browser` reads one field of a web page the user opened from the app; it never
 //! touches the game.
 
+pub mod autostart;
 pub mod browser;
 pub mod capture;
 pub mod hotkey;

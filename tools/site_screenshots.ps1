@@ -99,6 +99,12 @@ $dir = Invoke-Shot "overlay" @{ VALTRIX_DEV_PAGE = "pricecheck"; VALTRIX_DEV_ITE
 Save-Crop (Join-Path $dir "overlay.png") (Join-Path $img "overlay.jpg") 420 $OverlayHeight
 Save-Crop (Join-Path $dir "overlay.png") (Join-Path $docs "price-check.png") 420 $OverlayHeight
 
+# The other looks, README only.
+foreach ($look in @(@{ name = "minimal"; height = 830 }, @{ name = "game"; height = 1070 })) {
+    $dir = Invoke-Shot "overlay-$($look.name)" @{ VALTRIX_DEV_PAGE = "pricecheck"; VALTRIX_DEV_ITEM = "0"; VALTRIX_DEV_TALL = "1"; VALTRIX_DEV_STYLE = $look.name }
+    Save-Crop (Join-Path $dir "overlay.png") (Join-Path $docs "price-check-$($look.name).png") 420 $look.height
+}
+
 # Open Graph preview: the dashboard at 1200 px, top 630 px.
 $dir = Invoke-Shot "og" @{ VALTRIX_DEV_PAGE = "dashboard"; VALTRIX_DEV_WIDTH = "1200" }
 Save-Crop (Join-Path $dir "hub.png") (Join-Path $repo "site\assets\og.jpg") 1200 630

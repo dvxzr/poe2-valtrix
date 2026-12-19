@@ -53,7 +53,7 @@ pub fn history_card(
                     let name = if which == Shortcut::Undo { s.undo } else { s.redo };
                     ui.label(
                         RichText::new(format!("{name}: {}", s.key_press))
-                            .size(10.5)
+                            .size(11.0)
                             .color(accent_hi()),
                     );
                     return;
@@ -67,7 +67,7 @@ pub fn history_card(
                         action = Some(a);
                     }
                     if which == Shortcut::Redo {
-                        ui.label(RichText::new("/").size(10.5).color(skin().text_faint));
+                        ui.label(RichText::new("/").size(11.0).color(skin().text_faint));
                     }
                 }
             });
@@ -156,7 +156,7 @@ fn shortcut_chip(ui: &mut Ui, which: Shortcut, key: &str, tip: &str) -> Option<K
     let hovered = ui.ctx().data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
     let color = if hovered { accent_hi() } else { skin().text_faint };
     let resp = ui
-        .add(egui::Label::new(RichText::new(key).size(10.5).color(color)).sense(Sense::click()))
+        .add(egui::Label::new(RichText::new(key).size(11.0).color(color)).sense(Sense::click()))
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(tip);
     ui.ctx().data_mut(|d| d.insert_temp(id, resp.hovered()));
@@ -194,10 +194,10 @@ fn step_row(
             let mut right = LayoutJob::default();
             if let Some(v) = score {
                 if let Some((d, c)) = before.and_then(|b| signed(v - b)) {
-                    right.append(&d, 0.0, TextFormat::simple(semibold(10.5), c.gamma_multiply(alpha)));
+                    right.append(&d, 0.0, TextFormat::simple(semibold(11.0), c.gamma_multiply(alpha)));
                 }
                 let c = skin().text_dim.gamma_multiply(alpha);
-                right.append(&format!("{v:.0}"), 6.0, TextFormat::simple(semibold(11.5), c));
+                right.append(&format!("{v:.0}"), 6.0, TextFormat::simple(semibold(12.0), c));
             }
             let right = ui.fonts_mut(|f| f.layout_job(right));
             let row = ui.available_rect_before_wrap();
@@ -335,7 +335,7 @@ pub fn cost_card(ui: &mut Ui, s: &Ct, sim: Option<&Simulator>, prices: &[Arc<Ove
                     s.no_price.to_owned()
                 }
             };
-            let rg = p.layout_no_wrap(right, FontId::proportional(11.5), skin().text_dim);
+            let rg = p.layout_no_wrap(right, FontId::proportional(12.0), skin().text_dim);
             let mut job = egui::text::LayoutJob::single_section(
                 left,
                 egui::TextFormat::simple(FontId::proportional(12.0), skin().text),
@@ -358,7 +358,7 @@ pub fn cost_card(ui: &mut Ui, s: &Ct, sim: Option<&Simulator>, prices: &[Arc<Ove
         );
         ui.add_space(4.0);
         if prices.is_empty() {
-            ui.label(RichText::new(s.prices_none).size(11.5).color(skin().text_faint));
+            ui.label(RichText::new(s.prices_none).size(12.0).color(skin().text_faint));
             return;
         }
         let ex_per_div = prices.first().map_or(0.0, |o| o.ex_per_div);
@@ -392,6 +392,6 @@ pub fn cost_card(ui: &mut Ui, s: &Ct, sim: Option<&Simulator>, prices: &[Arc<Ove
         } else if missing {
             note = format!("{note} {}", s.no_price_some);
         }
-        ui.label(RichText::new(note).size(10.5).color(skin().text_faint));
+        ui.label(RichText::new(note).size(11.0).color(skin().text_faint));
     });
 }

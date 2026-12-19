@@ -55,12 +55,12 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
             ui.set_width(width - 28.0);
             if with_slot {
                 ui.horizontal(|ui| {
-                    ui.label(sb(slot_label(s, &item.slot).to_uppercase(), 9.5).color(skin().text_faint));
+                    ui.label(sb(slot_label(s, &item.slot).to_uppercase(), 11.0).color(skin().text_faint));
                     if let Some(l) = item.item_level {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             ui.label(
                                 RichText::new(fmt1(t.build_ilvl_fmt, l))
-                                    .size(10.5)
+                                    .size(11.0)
                                     .color(skin().text_faint),
                             );
                         });
@@ -152,7 +152,7 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
                 if !with_slot && let Some(l) = item.item_level {
                     parts.push(fmt1(t.build_ilvl_fmt, l));
                 }
-                ui.label(RichText::new(parts.join("  ·  ")).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(parts.join("  ·  ")).size(12.0).color(skin().text_faint));
             });
         }
         let mut last: Option<u8> = None;
@@ -176,7 +176,7 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
                             t.build_runes,
                             item.socketed.iter().map(|r| gt::name(r)).collect::<Vec<_>>().join(", ")
                         ))
-                        .size(11.5)
+                        .size(12.0)
                         .color(MOD_ENCHANT.gamma_multiply(0.8)),
                     )
                     .wrap(),
@@ -191,7 +191,7 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
         }
         if first {
             centered(ui, |ui| {
-                ui.label(RichText::new(s.no_mods).size(11.5).color(skin().text_faint));
+                ui.label(RichText::new(s.no_mods).size(12.0).color(skin().text_faint));
             });
         }
     });

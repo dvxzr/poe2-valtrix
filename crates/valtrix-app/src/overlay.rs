@@ -16,6 +16,8 @@ use egui::{
     pos2, vec2,
 };
 
+use valtrix_core::config::OverlayStyle;
+
 use crate::card::{self, CardAction};
 use crate::i18n::tr;
 use crate::shared::{Shared, SharedRef, lock};
@@ -73,9 +75,19 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
     }
     let t = tr(sh.config.general.language);
     crate::game_text::set_lang(sh.config.general.language);
-    // Compact style is flat (Exiled Exchange-like): no glow, gradients or rarity light.
-    let compact = sh.config.overlay.style == valtrix_core::config::OverlayStyle::Compact;
+    // Every style but the detailed one is flat: no glow, gradients or rarity light.
+    let style = sh.config.overlay.style;
+    let compact = style != OverlayStyle::Detailed;
+    // The game-like card brings its own colours and type, for the price check only.
+    let game = style == OverlayStyle::Game && sh.craft_peek.is_none();
     let _flat = FlatScope::new(compact);
+    let _game = GameScope::new(game);
+    if game {
+        *ui.visuals_mut() = visuals();
+        for font in ui.style_mut().text_styles.values_mut() {
+            *font = game_font(font.size);
+        }
+    }
 
     if ctx.input(|i| i.key_pressed(Key::Escape) || i.viewport().close_requested()) {
         close(&ctx, &mut sh);
@@ -140,7 +152,11 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
     let frame = Frame::new()
         .fill(skin().bg1)
         .stroke(Stroke::new(1.0, skin().border))
-        .corner_radius(CornerRadius::same(if compact { R_SM } else { R_LG }))
+        .corner_radius(CornerRadius::same(match style {
+            OverlayStyle::Detailed => R_LG,
+            _ if game => 2,
+            _ => R_SM,
+        }))
         .inner_margin(Margin {
             left: 16,
             right: 8, // the scroll gutter (8 px) completes the 16 px right margin
@@ -267,6 +283,11 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
                 sh.overlay.fit_pending = false; // the user places it now
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
+            CardAction::Settings => {
+                // The card stays: the settings change it live.
+                sh.settings_request = true;
+                ctx.request_repaint_of(ViewportId::ROOT);
+            }
             CardAction::Craft => {
                 // The hub picks the request up and comes to the front.
                 sh.craft_request = sh.last_text.clone();
@@ -290,7 +311,11 @@ fn clicked_outside(ctx: &Context, sh: &mut Shared) -> bool {
     let down = valtrix_platform::window::mouse_button_down();
     let pressed = down && !sh.overlay.mouse_was_down;
     sh.overlay.mouse_was_down = down;
-    if !pressed || sh.overlay.pinned || sh.overlay.shown_at.elapsed() < std::time::Duration::from_millis(200) {
+    if !pressed
+        || sh.overlay.pinned
+        || sh.preview
+        || sh.overlay.shown_at.elapsed() < std::time::Duration::from_millis(200)
+    {
         return false;
     }
     let (Some((x, y)), Some(outer)) = (

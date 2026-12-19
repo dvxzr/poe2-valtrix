@@ -1,5 +1,5 @@
 //! Visual language: graphite near-black surfaces, one neon accent gradient used
-//! sparingly, soft glows instead of hard borders, Inter typography.
+//! sparingly, soft glows instead of hard borders, Arial typography (Inter without it).
 //!
 //! The accent gradient and glow strength are user-editable at runtime
 //! ([`set_palette`]); read them through [`accent`], [`accent2`], ….
@@ -116,6 +116,9 @@ static THEME_FLAT: AtomicBool = AtomicBool::new(false);
 
 /// Colours of the active theme.
 pub fn skin() -> Skin {
+    if game_look() {
+        return GAME_SKIN;
+    }
     let c = |i: usize| unpack(SKIN[i].load(Ordering::Relaxed));
     Skin {
         bg0: c(0),
@@ -189,11 +192,17 @@ static GLOW_K: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0f32
 
 /// Main neon colour (first gradient stop).
 pub fn accent() -> Color32 {
+    if game_look() {
+        return GAME_GOLD;
+    }
     unpack(PRIMARY.load(Ordering::Relaxed))
 }
 
 /// Second gradient stop.
 pub fn accent2() -> Color32 {
+    if game_look() {
+        return GAME_GOLD;
+    }
     unpack(SECONDARY.load(Ordering::Relaxed))
 }
 
@@ -242,6 +251,37 @@ impl Drop for FlatScope {
     }
 }
 
+thread_local! {
+    /// Colours and type of the game's own tooltip (game-like overlay).
+    static GAME_LOOK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// True while the game-like overlay is being drawn (see [`GameScope`]).
+pub fn game_look() -> bool {
+    GAME_LOOK.with(|g| g.get())
+}
+
+/// Black and gold surfaces, the gold accent and the small-capitals face for the current
+/// pass, whatever the theme; everything goes back on drop.
+pub struct GameScope(bool);
+
+impl GameScope {
+    pub fn new(on: bool) -> Self {
+        Self(GAME_LOOK.with(|g| g.replace(on)))
+    }
+}
+
+impl Drop for GameScope {
+    fn drop(&mut self) {
+        GAME_LOOK.with(|g| g.set(self.0));
+    }
+}
+
+const GAME_SKIN: Skin = skin_of([
+    0x0b0907, 0x000000, 0x0d0b08, 0x17130d, 0x2a2217, 0x5c4726, 0x2e2414, 0xf4f0e6, 0xa79c88, 0x7f7665,
+]);
+const GAME_GOLD: Color32 = rgb(0xc9a15a);
+
 /// Global glow multiplier (0 = flat UI, 1 = default, 1.5 = strong).
 pub fn glow_k() -> f32 {
     f32::from_bits(GLOW_K.load(Ordering::Relaxed))
@@ -279,9 +319,26 @@ pub const R_SM: u8 = 6;
 pub const R_MD: u8 = 9;
 pub const R_LG: u8 = 14;
 
-/// Semibold Inter (egui has no weight axis; bold text uses this family).
+/// Bold Arial (egui has no weight axis; bold text uses this family). In the game-like
+/// overlay: that overlay's own face.
 pub fn semibold(size: f32) -> FontId {
+    if game_look() {
+        return game_font(size);
+    }
     FontId::new(size, FontFamily::Name("semibold".into()))
+}
+
+/// Regular text for painted labels: follows the overlay's look, as [`semibold`] does.
+pub fn regular(size: f32) -> FontId {
+    if game_look() {
+        return game_font(size);
+    }
+    FontId::proportional(size)
+}
+
+/// Small-capitals serif of the game-like overlay.
+pub fn game_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("game".into()))
 }
 
 pub fn rarity_color(r: Option<&valtrix_poe_data::Rarity>) -> Color32 {
@@ -651,18 +708,45 @@ fn fonts() -> FontDefinitions {
         include_bytes!("../assets/fonts/inter-cyrillic-600.ttf"),
     );
 
+    add(
+        &mut f,
+        "alegreya-sc",
+        include_bytes!("../assets/fonts/alegreya-sc-500.ttf"),
+    );
+
+    // Arial comes with Windows and may not be bundled. Drawn a little larger: at the same
+    // size its letters are smaller than Inter's. Without the files Inter is the main face.
+    let mut system = |name: &str, file: &str| -> Option<String> {
+        let dir = std::env::var_os("WINDIR")?;
+        let bytes = std::fs::read(std::path::Path::new(&dir).join("Fonts").join(file)).ok()?;
+        let tweak = egui::FontTweak {
+            scale: 1.04,
+            ..Default::default()
+        };
+        f.font_data
+            .insert(name.to_owned(), FontData::from_owned(bytes).tweak(tweak).into());
+        Some(name.to_owned())
+    };
+    // Both or none: a mix of the two faces looks broken.
+    let arial = system("arial", "arial.ttf").zip(system("arial-bold", "arialbd.ttf"));
+    let (arial, arial_bold) = arial.unzip();
+
     // Keep egui's defaults as fallbacks (symbols such as ≈ → ✕).
     let fallback = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let regular = ["inter", "inter-ext", "inter-cyr"].map(String::from);
     let semi = ["inter-sb", "inter-sb-ext", "inter-sb-cyr"].map(String::from);
-    f.families.insert(
-        FontFamily::Proportional,
-        regular.into_iter().chain(fallback.iter().cloned()).collect(),
-    );
-    f.families.insert(
-        FontFamily::Name("semibold".into()),
-        semi.into_iter().chain(fallback.iter().cloned()).collect(),
-    );
+    let regular: Vec<String> = arial
+        .into_iter()
+        .chain(regular)
+        .chain(fallback.iter().cloned())
+        .collect();
+    let semi = arial_bold.into_iter().chain(semi).chain(fallback).collect();
+    let game = std::iter::once("alegreya-sc".to_owned())
+        .chain(regular.iter().cloned())
+        .collect();
+    f.families.insert(FontFamily::Proportional, regular);
+    f.families.insert(FontFamily::Name("semibold".into()), semi);
+    f.families.insert(FontFamily::Name("game".into()), game);
     f
 }
 
@@ -745,7 +829,8 @@ pub fn apply(ctx: &egui::Context, scale: f32, pal: Palette) {
     ctx.set_zoom_factor(scale.clamp(0.7, 1.6));
 }
 
-fn visuals() -> Visuals {
+/// egui's own widget colours from the current [`skin`] and accent.
+pub fn visuals() -> Visuals {
     let (accent, accent_hi, accent_lo) = (accent(), accent_hi(), accent_lo());
     let mut v = Visuals::dark();
     v.override_text_color = Some(skin().text);

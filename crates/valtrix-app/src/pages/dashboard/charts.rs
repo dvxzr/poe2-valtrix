@@ -72,7 +72,7 @@ pub fn stacked_bars(
                 pos2(rect.left(), y),
                 Align2::LEFT_CENTER,
                 tick(v),
-                FontId::proportional(10.5),
+                FontId::proportional(11.0),
                 skin().text_faint,
             );
         }
@@ -128,11 +128,11 @@ pub fn stacked_bars(
             }
         }
         let (font, color) = if bar.today {
-            (semibold(10.5), accent_hi())
+            (semibold(11.0), accent_hi())
         } else if is_hover {
-            (FontId::proportional(10.5), skin().text)
+            (FontId::proportional(11.0), skin().text)
         } else {
-            (FontId::proportional(10.5), skin().text_faint)
+            (FontId::proportional(11.0), skin().text_faint)
         };
         p.text(
             pos2(cx, rect.bottom() - 1.0),
@@ -214,7 +214,7 @@ pub fn area_chart(
             pos2(rect.left(), y),
             Align2::LEFT_CENTER,
             tick(v),
-            FontId::proportional(10.5),
+            FontId::proportional(11.0),
             skin().text_faint,
         );
     }

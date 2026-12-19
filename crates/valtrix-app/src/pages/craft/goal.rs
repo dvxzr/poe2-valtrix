@@ -176,7 +176,7 @@ fn pool_row(ui: &mut Ui, s: &Ct, f: &Family) -> bool {
     let w = ui.available_width();
     let g = ui.painter().layout(
         label.clone(),
-        FontId::proportional(11.5),
+        FontId::proportional(12.0),
         egui::Color32::PLACEHOLDER,
         w - 30.0,
     );
@@ -190,7 +190,7 @@ fn pool_row(ui: &mut Ui, s: &Ct, f: &Family) -> bool {
     let side = Rect::from_center_size(pos2(r.left() + 11.0, r.center().y), vec2(15.0, 15.0));
     p.rect_filled(side, CornerRadius::same(4), skin().bg4);
     let mark = if f.side == Side::Prefix { "P" } else { "S" };
-    p.text(side.center(), Align2::CENTER_CENTER, mark, semibold(9.5), accent_hi());
+    p.text(side.center(), Align2::CENTER_CENTER, mark, semibold(11.0), accent_hi());
     p.galley(pos2(r.left() + 24.0, r.center().y - g.size().y / 2.0), g, color);
     let best = gt::stat_string(data().m(f.mods[0]).render(&[]));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)

@@ -27,6 +27,9 @@ use valtrix_core::paths::AppPaths;
 /// Per-user lock and "show yourself" signal shared by all launches.
 pub const INSTANCE_NAME: &str = "Valtrix.SingleInstance";
 
+/// Name of the "start with Windows" entry.
+pub const AUTOSTART_NAME: &str = "Valtrix";
+
 const WINDOW_TITLE: &str = "Valtrix — PoE 2 Companion";
 
 fn main() -> eframe::Result {

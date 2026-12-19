@@ -403,6 +403,7 @@ mod tests {
             online: true,
             base_type: String::new(),
             item_level: None,
+            quality: 0,
             stats: Vec::new(),
         }
     }

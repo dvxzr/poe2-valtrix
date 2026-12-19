@@ -65,7 +65,7 @@ pub(super) fn show(ui: &mut Ui, s: &Bt, lang: Language, svc: &EngineService, xml
                 });
             }
         });
-        ui.label(RichText::new(s.cond_hint).size(11.5).color(skin().text_faint));
+        ui.label(RichText::new(s.cond_hint).size(12.0).color(skin().text_faint));
         ui.add_space(8.0);
         match (svc.defence_plain(xml), svc.defence(xml)) {
             (Poll::Ready(a), Poll::Ready(b)) => {
@@ -178,7 +178,7 @@ pub(super) fn show(ui: &mut Ui, s: &Bt, lang: Language, svc: &EngineService, xml
                 Some(others.len().to_string()),
                 false,
                 |ui| {
-                    ui.label(RichText::new(s.cond_others_hint).size(11.5).color(skin().text_faint));
+                    ui.label(RichText::new(s.cond_others_hint).size(12.0).color(skin().text_faint));
                     ui.add_space(6.0);
                     let mut last = "";
                     ui.spacing_mut().item_spacing.y = 4.0;
@@ -186,7 +186,7 @@ pub(super) fn show(ui: &mut Ui, s: &Bt, lang: Language, svc: &EngineService, xml
                         if o.section != last {
                             last = &o.section;
                             ui.add_space(6.0);
-                            ui.label(sb(o.section.to_uppercase(), 10.0).color(skin().text_faint));
+                            ui.label(sb(o.section.to_uppercase(), 11.0).color(skin().text_faint));
                         }
 
                         option(ui, s, svc, xml, o, &o.label, changed(&o.var));
@@ -212,7 +212,7 @@ fn effect(ui: &mut Ui, w: f32, color: Color32, label: &str, value: String, chang
         pos2(r.left() + 14.0, r.top() + 10.0),
         Align2::LEFT_TOP,
         label.to_uppercase(),
-        semibold(10.0),
+        semibold(11.0),
         skin().text_faint,
     );
     let v = p.text(
