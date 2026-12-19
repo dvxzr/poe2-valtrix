@@ -310,7 +310,7 @@ pub fn parse_hex(s: &str) -> Option<[u8; 3]> {
 pub struct GeneralConfig {
     pub language: Language,
     pub autostart: bool,
-    /// Start hidden in the tray (the overlay hotkey still works).
+    /// Started by Windows, stay hidden in the tray (the overlay hotkey still works).
     pub start_minimized: bool,
     /// Closing the window hides it to the tray instead of quitting.
     pub close_to_tray: bool,
@@ -332,8 +332,9 @@ impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
             language: Language::En,
-            autostart: false,
-            start_minimized: false,
+            // A new installation starts with Windows, in the tray.
+            autostart: true,
+            start_minimized: true,
             close_to_tray: true,
             client_log: ClientLogConfig::default(),
         }

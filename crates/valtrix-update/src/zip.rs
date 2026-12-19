@@ -42,7 +42,7 @@ pub struct Entry {
 impl Entry {
     /// Last path component.
     pub fn file_name(&self) -> &str {
-        self.name.rsplit('/').next().unwrap_or(&self.name)
+        self.name.rsplit(['/', '\\']).next().unwrap_or(&self.name)
     }
 }
 
@@ -238,6 +238,13 @@ mod tests {
         // Root-level entry wins over the nested one; name match ignores case.
         extract_named(&zp, "VALTRIX.EXE", &out).unwrap();
         assert_eq!(std::fs::read(&out).unwrap(), exe);
+        // A package with everything in one folder (either separator).
+        for name in ["Valtrix/valtrix.exe", "Valtrix\\valtrix.exe"] {
+            let zip = write_zip(&[("Valtrix/README.md", b"readme", false), (name, &exe, true)]);
+            std::fs::write(&zp, &zip).unwrap();
+            extract_named(&zp, "valtrix.exe", &out).unwrap();
+            assert_eq!(std::fs::read(&out).unwrap(), exe);
+        }
         assert!(matches!(
             extract_named(&zp, "missing.exe", &out),
             Err(UpdateError::BadPackage(_))

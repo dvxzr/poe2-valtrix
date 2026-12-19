@@ -4,9 +4,19 @@
 #[cfg(windows)]
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
-/// The command Windows runs: the program's full path in quotes (it may hold spaces).
+/// The argument of a start by Windows: only then may the program start hidden in the
+/// tray. Started by hand, it always shows its window.
+pub const STARTUP_ARG: &str = "--startup";
+
+/// True when Windows started the program at sign-in.
+pub fn started_by_windows() -> bool {
+    std::env::args().skip(1).any(|a| a == STARTUP_ARG)
+}
+
+/// The command Windows runs: the program's full path in quotes (it may hold spaces)
+/// and [`STARTUP_ARG`].
 fn command(exe: &std::path::Path) -> String {
-    format!("\"{}\"", exe.display())
+    format!("\"{}\" {STARTUP_ARG}", exe.display())
 }
 
 /// Adds this program to the apps started at sign-in under `name`, or removes it. Called
@@ -58,7 +68,7 @@ mod tests {
     #[test]
     fn the_path_is_quoted() {
         let exe = std::path::Path::new(r"C:\My Apps\valtrix.exe");
-        assert_eq!(command(exe), r#""C:\My Apps\valtrix.exe""#);
+        assert_eq!(command(exe), r#""C:\My Apps\valtrix.exe" --startup"#);
     }
 
     #[cfg(windows)]

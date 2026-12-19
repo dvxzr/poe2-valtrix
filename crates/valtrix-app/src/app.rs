@@ -193,7 +193,7 @@ impl ValtrixApp {
         let tray = {
             let t = crate::i18n::tr(config.general.language);
             let tray = crate::tray::Tray::new(&ctx, t.tray_open, t.tray_quit);
-            if tray.is_none() && config.general.start_minimized {
+            if tray.is_none() && config.general.start_minimized && valtrix_platform::autostart::started_by_windows() {
                 // Started hidden but there is no tray to come back from.
                 ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Visible(true));
             }

@@ -70,8 +70,13 @@ fn main() -> eframe::Result {
                 width: 64,
                 height: 64,
             }))
-            // Start in the tray when asked (the app shows the window if the tray fails).
-            .with_visible(!(config.general.start_minimized && std::env::var_os("VALTRIX_DEV_SHOT").is_none()))
+            // Started by Windows: in the tray when asked (the app shows the window if the
+            // tray fails). Started by hand, the window is always shown.
+            .with_visible(
+                !(config.general.start_minimized
+                    && valtrix_platform::autostart::started_by_windows()
+                    && std::env::var_os("VALTRIX_DEV_SHOT").is_none()),
+            )
             .with_inner_size([1120.0, if devshot::tall() { 1500.0 } else { 760.0 }])
             .with_min_inner_size([900.0, 600.0])
             // Own rounded chrome (see app.rs `window_chrome`): no Windows title bar.
