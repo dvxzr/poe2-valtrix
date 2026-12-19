@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.15]
+
+### Changed
+
+- **Text** of the app and of the Detailed and Compact price check looks is set in Onest
+  instead of Fira Sans: wider letters, lighter bold text and smoother edges. It comes with
+  Valtrix.
+
+### Fixed
+
+- An item without a name of its own (unidentified or normal) showed its base twice.
+- The base of an unidentified item with quality is searched without the word "Superior".
+
 ## [0.2.14]
 
 ### Added
@@ -488,7 +501,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.14...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.15...HEAD
+[0.2.15]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.14...v0.2.15
 [0.2.14]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.13...v0.2.14
 [0.2.13]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.12...v0.2.13
 [0.2.12]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.11...v0.2.12

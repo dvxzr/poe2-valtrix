@@ -126,7 +126,8 @@ pub fn item_line(en: &str) -> Cow<'_, str> {
     Cow::Borrowed(en)
 }
 
-/// Title and base line of a parsed item.
+/// Title and base line of a parsed item. An item without a name of its own (normal or
+/// unidentified) has its base for the title and no second line.
 pub fn item_title(item: &ItemData) -> (Cow<'_, str>, Option<&str>) {
     let base = item.base_type.as_deref();
     let title = match (&item.rarity, item.name.as_deref()) {
@@ -137,13 +138,24 @@ pub fn item_title(item: &ItemData) -> (Cow<'_, str>, Option<&str>) {
         (_, Some(n)) => item_line(n),
         (_, None) => Cow::Borrowed(base.map_or("?", name)),
     };
-    let base = base.filter(|b| Some(*b) != item.name.as_deref()).map(name);
+    let base = base.filter(|b| item.name.as_deref().is_some_and(|n| n != *b)).map(name);
     (title, base)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_item_without_a_name_shows_its_base_once() {
+        let item = |text: &str| valtrix_poe_data::parse_item(text).unwrap().item;
+        let unidentified = item(include_str!("../../../tests/fixtures/items/ee2/UnidentifiedBase.txt"));
+        let (title, base) = item_title(&unidentified);
+        assert_eq!(Some(title.as_ref()), unidentified.base_type.as_deref());
+        assert_eq!(base, None);
+        let rare = item(include_str!("../../../tests/fixtures/items/ee2/RareItem.txt"));
+        assert_eq!(item_title(&rare), ("Oblivion Strike".into(), Some("Rider Bow")));
+    }
 
     #[test]
     fn follows_the_interface_language() {

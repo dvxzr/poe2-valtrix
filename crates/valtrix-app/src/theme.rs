@@ -1,5 +1,5 @@
 //! Visual language: graphite near-black surfaces, one neon accent gradient used
-//! sparingly, soft glows instead of hard borders, Fira Sans typography.
+//! sparingly, soft glows instead of hard borders, Onest typography.
 //!
 //! The accent gradient and glow strength are user-editable at runtime
 //! ([`set_palette`]); read them through [`accent`], [`accent2`], ….
@@ -698,7 +698,7 @@ fn gradient_image() -> ColorImage {
 // Style
 // ---------------------------------------------------------------------------
 
-/// Fira Sans for the app, Alegreya Sans SC (close to the game's own small capitals) for
+/// Onest for the app, Alegreya Sans SC (close to the game's own small capitals) for
 /// the minimal and game-like overlays. Both cover every interface language; their digits
 /// are the lining ones of equal width.
 fn fonts() -> FontDefinitions {
@@ -707,16 +707,16 @@ fn fonts() -> FontDefinitions {
     let fallback = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
     let faces: [(&str, FontFamily, &'static [u8], f32); 4] = [
         (
-            "fira",
+            "onest",
             FontFamily::Proportional,
-            include_bytes!("../assets/fonts/fira-sans-400.ttf"),
-            1.04,
+            include_bytes!("../assets/fonts/onest-400.ttf"),
+            1.0,
         ),
         (
-            "fira-sb",
+            "onest-sb",
             FontFamily::Name("semibold".into()),
-            include_bytes!("../assets/fonts/fira-sans-600.ttf"),
-            1.04,
+            include_bytes!("../assets/fonts/onest-600.ttf"),
+            1.0,
         ),
         // Its letters are small for the point size.
         (
@@ -735,6 +735,8 @@ fn fonts() -> FontDefinitions {
     for (name, family, bytes, scale) in faces {
         let tweak = egui::FontTweak {
             scale,
+            // Without grid fitting the curves of Onest stay smooth.
+            hinting: name.starts_with("onest").then_some(false),
             ..Default::default()
         };
         f.font_data

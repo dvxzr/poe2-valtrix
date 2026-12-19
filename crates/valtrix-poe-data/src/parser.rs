@@ -262,12 +262,12 @@ fn resolve_base_type(item: &mut ItemData, warnings: &mut Vec<ParseWarning>) {
             item.name = None;
         }
         Some(Rarity::Rare) | Some(Rarity::Unique) if item.flags.unidentified => {
-            item.base_type = Some(name);
+            item.base_type = Some(name.strip_prefix("Superior ").unwrap_or(&name).to_owned());
             item.name = None;
         }
         Some(Rarity::Magic) => {
             if item.flags.unidentified {
-                item.base_type = Some(name);
+                item.base_type = Some(name.strip_prefix("Superior ").unwrap_or(&name).to_owned());
                 item.name = None;
                 return;
             }
