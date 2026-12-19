@@ -1,10 +1,10 @@
 //! Listings found by the search ladder, cheapest first, in aligned columns:
-//! asking price as listed · seller · similarity · listed ago · what it is worth in the
-//! card's currency, when it was listed in another one.
+//! asking price as listed · item level · seller · similarity · listed ago. Why a listing
+//! is left out of the estimate, and its price in the card's currency, are in the tooltip.
 
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align2, CornerRadius, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
-use valtrix_pricecheck::currency::{Currency, most_common};
+use valtrix_pricecheck::currency::Currency;
 use valtrix_pricecheck::session::Phase;
 use valtrix_pricecheck::valuation::{Exclusion, ScoredListing, ValuationResult};
 
@@ -20,7 +20,7 @@ const ROW_H: f32 = 26.0;
 /// Which columns the table has.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Table {
-    /// Price · seller · similarity · listed.
+    /// Price · item level · seller · similarity · listed.
     Full,
     /// Price · item level · seller · listed.
     Compact,
@@ -46,17 +46,15 @@ struct Cols {
 }
 
 impl Cols {
-    /// `right_w`: width of the widest right-hand cell (≈ value / exclusion chip).
-    fn new(width: f32, right_w: f32, table: Table) -> Self {
-        let right = if right_w > 0.0 { right_w + 12.0 } else { 0.0 };
-        let age_right = width - 6.0 - right;
+    fn new(width: f32, table: Table) -> Self {
+        let age_right = width - 6.0;
         let sim_w = 72.0;
-        let sim_x = age_right - 38.0 - 10.0 - sim_w;
-        // Compact: price · ilvl · seller (fills the middle) · listed; no similarity bar.
-        let ilvl_right = 124.0;
+        let sim_x = age_right - 48.0 - 10.0 - sim_w;
+        let ilvl_right = 118.0;
+        let seller_x = ilvl_right + 14.0;
+        // Compact has no similarity bar: the seller fills the middle.
         let compact = table == Table::Compact;
-        let seller_x = if compact { ilvl_right + 18.0 } else { 94.0 };
-        let seller_end = if compact { age_right - 48.0 } else { sim_x - 12.0 };
+        let seller_end = if compact { age_right - 48.0 } else { sim_x - 10.0 };
         Self {
             price_right: 58.0,
             icon_x: 64.0,
@@ -68,47 +66,6 @@ impl Cols {
             table,
             ilvl_right,
         }
-    }
-}
-
-/// The currency prices in other ones are compared in: the forced display currency, else
-/// the one most rows are listed in (the cheaper one on a tie).
-fn column_currency(rows: &[&ScoredListing], forced: Option<Currency>) -> Currency {
-    if let Some(c) = forced {
-        return c;
-    }
-    // Rows come cheapest first, so the cheaper currency wins a tie.
-    most_common(rows.iter().map(|s| s.listing.price.currency)).unwrap_or(Currency::Exalted)
-}
-
-/// Text in the right-hand cell of a row, if any.
-fn right_cell(t: &Tr, r: &ValuationResult, s: &ScoredListing, unit: Currency) -> Option<RightCell> {
-    if let Some(ex) = s.excluded {
-        return Some(RightCell::Excluded(match ex {
-            Exclusion::LowSimilarity => t.excl_low_similarity,
-            Exclusion::SellerCap => t.excl_seller_cap,
-            Exclusion::Outlier => t.excl_outlier,
-        }));
-    }
-    (s.listing.price.currency != unit).then(|| {
-        let v = r.rates.from_exalted(s.price_ex, unit);
-        let v = if v >= 100.0 { v.round() } else { v };
-        RightCell::Worth(format!("≈ {} {}", value(v), unit.short()))
-    })
-}
-
-enum RightCell {
-    Excluded(&'static str),
-    /// The asking price in the currency of most listings ("≈ 0.2 chaos").
-    Worth(String),
-}
-
-fn right_cell_width(ui: &Ui, cell: &RightCell) -> f32 {
-    let text_w =
-        |s: &str, size: f32| ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), regular(size), skin().text).size().x);
-    match cell {
-        RightCell::Excluded(s) => text_w(s, 11.0) + 12.0,
-        RightCell::Worth(s) => text_w(s, 11.5),
     }
 }
 
@@ -140,20 +97,12 @@ pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, table: Table)
     }
 
     let width = ui.available_width();
-    let shown = &rows[..rows.len().min(MAX_ROWS)];
-    let unit = column_currency(shown, forced);
-    let right_w = shown
-        .iter()
-        .filter_map(|s| right_cell(t, r, s, unit))
-        .map(|c| right_cell_width(ui, &c))
-        .fold(0.0, f32::max)
-        .min(width * 0.26);
-    let cols = Cols::new(width, right_w, table);
+    let cols = Cols::new(width, table);
     header(ui, t, &cols, width);
     let estimate = r.estimate.filter(|_| sh.config.price_check.show_estimate);
     let band = estimate.map(|e| (e.low_ex, e.high_ex));
     for (i, s) in rows.iter().take(MAX_ROWS).enumerate() {
-        ui.push_id(i, |ui| row(ui, sh, t, r, s, unit, &cols, band));
+        ui.push_id(i, |ui| row(ui, sh, t, r, s, &cols, band));
     }
     if rows.len() > MAX_ROWS {
         ui.label(
@@ -225,15 +174,14 @@ fn header(ui: &mut Ui, t: &Tr, c: &Cols, width: f32) {
         f.clone(),
         col,
     );
-    if c.table == Table::Compact {
-        p.text(
-            pos2(rect.left() + c.ilvl_right, y),
-            Align2::RIGHT_CENTER,
-            t.col_ilvl.to_uppercase(),
-            f.clone(),
-            col,
-        );
-    } else {
+    p.text(
+        pos2(rect.left() + c.ilvl_right, y),
+        Align2::RIGHT_CENTER,
+        t.col_ilvl.to_uppercase(),
+        f.clone(),
+        col,
+    );
+    if c.table != Table::Compact {
         p.text(
             pos2(rect.left() + c.sim_x, y),
             Align2::LEFT_CENTER,
@@ -252,16 +200,7 @@ fn header(ui: &mut Ui, t: &Tr, c: &Cols, width: f32) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn row(
-    ui: &mut Ui,
-    sh: &Shared,
-    t: &Tr,
-    r: &ValuationResult,
-    s: &ScoredListing,
-    unit: Currency,
-    c: &Cols,
-    band: Option<(f64, f64)>,
-) {
+fn row(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, s: &ScoredListing, c: &Cols, band: Option<(f64, f64)>) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
     let excluded = s.excluded.is_some();
     // The estimate range is in roll-adjusted terms.
@@ -292,16 +231,14 @@ fn row(
     let icon = Rect::from_center_size(pos2(x0 + c.icon_x + 9.0, y), vec2(20.0, 20.0));
     currency_icon(p, icon, price.currency);
 
-    if c.table == Table::Compact {
-        let ilvl = s.listing.item_level.map_or_else(|| "—".to_owned(), |l| l.to_string());
-        p.text(
-            pos2(x0 + c.ilvl_right, y),
-            Align2::RIGHT_CENTER,
-            ilvl,
-            regular(12.5),
-            skin().text_dim.gamma_multiply(alpha),
-        );
-    }
+    let ilvl = s.listing.item_level.map_or_else(|| "—".to_owned(), |l| l.to_string());
+    p.text(
+        pos2(x0 + c.ilvl_right, y),
+        Align2::RIGHT_CENTER,
+        ilvl,
+        regular(12.5),
+        skin().text_dim.gamma_multiply(alpha),
+    );
     {
         // Seller account: the name truncates with "…", the #discriminator always stays.
         let seller = &s.listing.seller;
@@ -366,33 +303,6 @@ fn row(
         regular(12.0),
         skin().text_dim.gamma_multiply(alpha),
     );
-
-    // Right column: exclusion reason, or the price in the card's currency when it differs.
-    let right = rect.right() - 6.0;
-    match right_cell(t, r, s, unit) {
-        Some(RightCell::Excluded(txt)) => {
-            let g = p.layout_no_wrap(txt.to_owned(), regular(11.0), skin().text_dim);
-            let chip = Rect::from_min_max(pos2(right - g.size().x - 12.0, y - 9.0), pos2(right, y + 9.0));
-            p.rect(
-                chip,
-                CornerRadius::same(R_SM),
-                skin().bg3,
-                Stroke::new(1.0, skin().border_soft),
-                egui::StrokeKind::Inside,
-            );
-            p.galley(pos2(chip.left() + 6.0, y - g.size().y / 2.0), g, skin().text_dim);
-        }
-        Some(RightCell::Worth(text)) => {
-            p.text(
-                pos2(right, y),
-                Align2::RIGHT_CENTER,
-                text,
-                regular(12.0),
-                skin().text_faint,
-            );
-        }
-        None => {}
-    }
 
     row_actions(ui, resp, sh, t, r, s);
 }
@@ -558,15 +468,23 @@ fn tooltip(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, s: &ScoredList
             .size(12.0)
             .color(skin().text_dim),
     );
-    ui.label(
-        RichText::new(format!(
-            "{} {}",
-            value(s.listing.price.amount),
-            currency_name(t, s.listing.price.currency)
-        ))
-        .size(12.0)
-        .color(currency_color(s.listing.price.currency)),
-    );
+    let listed = s.listing.price;
+    let mut price = format!("{} {}", value(listed.amount), currency_name(t, listed.currency));
+    let unit = price_currency(sh, r);
+    if listed.currency != unit {
+        let v = r.rates.from_exalted(s.price_ex, unit);
+        let v = if v >= 100.0 { v.round() } else { v };
+        price.push_str(&format!(" ≈ {} {}", value(v), unit.short()));
+    }
+    ui.label(RichText::new(price).size(12.0).color(currency_color(listed.currency)));
+    if let Some(ex) = s.excluded {
+        let why = match ex {
+            Exclusion::LowSimilarity => t.excl_low_similarity,
+            Exclusion::SellerCap => t.excl_seller_cap,
+            Exclusion::Outlier => t.excl_outlier,
+        };
+        ui.label(RichText::new(why).size(12.0).color(WARN));
+    }
     if (s.similarity.roll_factor - 1.0).abs() >= 0.03 {
         let (a, cur) = price_parts(&r.rates, s.adjusted_ex, Some(price_currency(sh, r)));
         ui.label(

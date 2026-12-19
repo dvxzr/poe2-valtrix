@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Text** of the app and of the Detailed and Compact price check looks is set in Onest
   instead of Fira Sans: wider letters, lighter bold text and smoother edges. It comes with
   Valtrix.
+- **Listings** of the Detailed look have an item level column. The column on the right with
+  "dissimilar" and converted prices is gone from the Detailed and Compact looks: unlike
+  listings are still dimmed, and the reason is in the tooltip.
 
 ### Fixed
 
