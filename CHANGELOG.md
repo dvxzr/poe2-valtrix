@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.18]
+
+### Changed
+
+- **Build: "Find similar"** starts from the item of the build itself: its exact base, with
+  every modifier and every number of the item ticked. The class and the wider groups are one
+  click away, and what is too much can be unticked.
+- **Build comparison: gear by slot** is easier to read. The target's modifiers are an even
+  list: what your item lacks, what it has with a lower roll (your value and the target's) and,
+  under "Everything", what it has already. Slots with the same unique are one line, every slot
+  has a "Find on trade" button.
+
 ## [0.2.17]
 
 ### Changed
@@ -545,7 +557,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.17...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.18...HEAD
+[0.2.18]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.17...v0.2.18
 [0.2.17]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.16...v0.2.17
 [0.2.16]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.15...v0.2.16
 [0.2.15]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.14...v0.2.15

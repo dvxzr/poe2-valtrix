@@ -544,7 +544,17 @@ impl BuildPage {
         ui.add_space(20.0);
         self.dev_scroll(ui, "gear");
         let trade = self.trade_ctx(lang);
-        gear_section(ui, t, s, &self.icons, &cmp, &key_mods, &trade, &words);
+        gear_section(
+            ui,
+            t,
+            s,
+            &self.icons,
+            &cmp,
+            &key_mods,
+            &trade,
+            &words,
+            &mut self.gear_everything,
+        );
         self.open_similar(&trade);
         ui.add_space(20.0);
         self.dev_scroll(ui, "tree");
@@ -1955,6 +1965,68 @@ fn gem_chip(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, g: &GemDiff, i: usize, w
 // Gear
 // ---------------------------------------------------------------------------
 
+/// Missing mods listed per slot before "+ N more" (the "To do" view).
+const MISSING_SHOWN: usize = 6;
+
+/// How a target mod stands on the user's item.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModMark {
+    /// The user's item does not have it.
+    Missing,
+    /// It has it with a lower roll.
+    Raise,
+    /// It has it.
+    Have,
+}
+
+impl ModMark {
+    fn color(self) -> Color32 {
+        match self {
+            Self::Missing => skin().text_faint,
+            Self::Raise => WARN,
+            Self::Have => OK,
+        }
+    }
+}
+
+/// The mark's dot: hollow for a missing mod, filled otherwise.
+fn mark_dot(p: &egui::Painter, c: egui::Pos2, mark: ModMark) {
+    match mark {
+        ModMark::Missing => {
+            p.circle_stroke(c, 3.4, Stroke::new(1.4, mark.color()));
+        }
+        _ => {
+            p.circle_filled(c, 3.8, mark.color());
+        }
+    }
+}
+
+/// A line with one number (`26% increased Attack Speed`, `+32% to Fire Resistance`) as
+/// the number with its sign and `%`, and the rest: `("26%", "increased Attack Speed")`.
+/// `None` for a line without a number or with several.
+fn split_value(text: &str) -> Option<(String, String)> {
+    let bytes = text.as_bytes();
+    let start = bytes.iter().position(u8::is_ascii_digit)?;
+    let mut end = start;
+    while end < bytes.len() && (bytes[end].is_ascii_digit() || bytes[end] == b'.') {
+        end += 1;
+    }
+    if bytes[end..].iter().any(u8::is_ascii_digit) {
+        return None;
+    }
+    let mut from = start;
+    if from > 0 && matches!(bytes[from - 1], b'+' | b'-') {
+        from -= 1;
+    }
+    let mut to = end;
+    if bytes.get(to) == Some(&b'%') {
+        to += 1;
+    }
+    let rest = format!("{} {}", text[..from].trim(), text[to..].trim());
+    let rest = rest.trim();
+    (!rest.is_empty()).then(|| (text[from..to].to_owned(), rest.to_owned()))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn gear_section(
     ui: &mut Ui,
@@ -1965,35 +2037,108 @@ fn gear_section(
     key_mods: &[HashSet<String>],
     trade: &trade::TradeCtx,
     words: &Words,
+    everything: &mut bool,
 ) {
-    section_title(
-        ui,
-        s.cmp_gear_title,
-        Some(format!("{}%", (cmp.scores.gear * 100.0).round() as i32)),
-    );
-    ui.label(RichText::new(s.gear_hint).size(12.0).color(skin().text_faint));
+    // Title, how close the gear is, and what is listed.
+    ui.horizontal(|ui| {
+        caption(ui, s.cmp_gear_title);
+        ui.add_space(8.0);
+        let (bar, _) = ui.allocate_exact_size(vec2(120.0, 14.0), Sense::hover());
+        let track = Rect::from_center_size(bar.center(), vec2(120.0, 5.0));
+        let p = ui.painter();
+        p.rect_filled(track, CornerRadius::same(3), skin().bg3);
+        let mut fill = track;
+        fill.set_width(track.width() * cmp.scores.gear.clamp(0.0, 1.0));
+        p.rect_filled(fill, CornerRadius::same(3), accent());
+        let pct = (cmp.scores.gear * 100.0).round() as i32;
+        ui.label(
+            RichText::new(fmt1(s.gear_of_target_fmt, pct))
+                .size(12.0)
+                .color(skin().text_dim),
+        );
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            segmented(ui, everything, &[(false, s.gear_todo), (true, s.gear_everything)]);
+        });
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 14.0;
+        for (mark, label) in [
+            (ModMark::Missing, s.lg_mod_missing),
+            (ModMark::Raise, s.lg_mod_raise),
+            (ModMark::Have, s.lg_mod_have),
+        ] {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                let (r, _) = ui.allocate_exact_size(vec2(9.0, 14.0), Sense::hover());
+                mark_dot(ui.painter(), r.center(), mark);
+                ui.label(RichText::new(label).size(12.0).color(skin().text_faint));
+            });
+        }
+    });
     ui.add_space(8.0);
     card(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut first = true;
+        let divider = |ui: &mut Ui| {
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 13.0), Sense::hover());
+            ui.painter().line_segment(
+                [pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)],
+                Stroke::new(1.0, skin().border_soft.gamma_multiply(0.7)),
+            );
+        };
+        // The same unique on both sides: one line at the end instead of a row each.
+        let mut same: Vec<&SlotDiff> = Vec::new();
         for (i, g) in cmp.gear.iter().enumerate() {
             // A swap weapon only the user carries is not worth a row.
             if g.target.is_none() && matches!(g.slot.as_str(), "Weapon2" | "Offhand2") {
                 continue;
             }
+            if g.same_unique {
+                same.push(g);
+                continue;
+            }
             if !first {
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 13.0), Sense::hover());
-                ui.painter().line_segment(
-                    [pos2(r.left(), r.center().y), pos2(r.right(), r.center().y)],
-                    Stroke::new(1.0, skin().border_soft.gamma_multiply(0.7)),
-                );
+                divider(ui);
             }
             first = false;
             let empty = HashSet::new();
             ui.push_id(("cmp-slot", i), |ui| {
-                slot_row(ui, t, s, icons, g, key_mods.get(i).unwrap_or(&empty), trade, words);
+                let keys = key_mods.get(i).unwrap_or(&empty);
+                slot_row(ui, t, s, icons, g, keys, trade, words, *everything);
             });
+        }
+        if !same.is_empty() {
+            if !first {
+                divider(ui);
+            }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(6.0, 2.0);
+                let (r, _) = ui.allocate_exact_size(vec2(12.0, 16.0), Sense::hover());
+                let c = r.center();
+                ui.painter().line(
+                    vec![c + vec2(-4.5, 0.0), c + vec2(-1.5, 3.5), c + vec2(4.5, -3.5)],
+                    Stroke::new(1.8, OK),
+                );
+                ui.label(
+                    RichText::new(format!("{}:", s.same_unique))
+                        .size(12.5)
+                        .color(skin().text_faint),
+                );
+                for (n, g) in same.iter().enumerate() {
+                    if let Some(item) = &g.target {
+                        let name = crate::game_text::item_line(item.title());
+                        let resp = ui.label(sb(name, 12.5).color(gear::rarity(item.rarity)));
+                        gear::item_tooltip(ui, t, s, icons, item, &resp, None);
+                        let mut slot = format!("({})", gear::slot_label(s, &g.slot));
+                        if n + 1 < same.len() {
+                            slot.push_str("  ·");
+                        }
+                        ui.label(RichText::new(slot).size(12.0).color(skin().text_faint));
+                    }
+                }
+            });
+            ui.add_space(2.0);
         }
     });
 }
@@ -2008,14 +2153,24 @@ fn slot_row(
     key_mods: &HashSet<String>,
     trade: &trade::TradeCtx,
     words: &Words,
+    everything: bool,
 ) {
     let w = ui.available_width();
-    let label_w = 112.0;
+    let label_w = 118.0;
     let arrow_w = 28.0;
-    let tile_w = ((w - label_w - arrow_w) / 2.0).floor();
+    let find_g = ui
+        .painter()
+        .layout_no_wrap(s.find_on_trade.to_owned(), FontId::proportional(12.0), skin().text_dim);
+    // The button goes when the row is too narrow for it.
+    let find_w = if g.target.is_some() && w > 620.0 {
+        find_g.size().x + 36.0
+    } else {
+        0.0
+    };
+    let tile_w = ((w - label_w - arrow_w - find_w) / 2.0).floor();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
-        // Slot and match.
+        // Slot and how close the user's item is.
         let (r, _) = ui.allocate_exact_size(vec2(label_w, TILE_H), Sense::hover());
         let p = ui.painter();
         p.text(
@@ -2026,15 +2181,19 @@ fn slot_row(
             skin().text,
         );
         if g.target.is_some() {
-            let (text, c) = if g.same_unique {
-                (s.same_unique.to_owned(), OK)
-            } else {
-                (format!("{}%", (g.score * 100.0).round() as i32), score_color(g.score))
-            };
-            let gl = p.layout_no_wrap(text, semibold(11.0), c);
-            let pill = Rect::from_min_size(pos2(r.left(), r.center().y + 3.0), vec2(gl.size().x + 12.0, 17.0));
-            p.rect_filled(pill, CornerRadius::same(8), c.gamma_multiply(0.12));
-            p.galley(pill.center() - gl.size() / 2.0, gl, c);
+            let c = score_color(g.score);
+            let track = Rect::from_min_size(pos2(r.left(), r.center().y + 8.0), vec2(54.0, 4.0));
+            p.rect_filled(track, CornerRadius::same(2), skin().bg3);
+            let mut fill = track;
+            fill.set_width(track.width() * g.score.clamp(0.0, 1.0));
+            p.rect_filled(fill, CornerRadius::same(2), c);
+            p.text(
+                pos2(track.right() + 7.0, track.center().y),
+                Align2::LEFT_CENTER,
+                format!("{}%", (g.score * 100.0).round() as i32),
+                semibold(11.0),
+                lerp_color(c, skin().text_faint, 0.35),
+            );
         }
         item_tile(ui, t, s, icons, g.mine.as_ref(), tile_w, None, &g.slot);
         let (ar, _) = ui.allocate_exact_size(vec2(arrow_w, TILE_H), Sense::hover());
@@ -2045,55 +2204,185 @@ fn slot_row(
             skin().text_faint,
         );
         item_tile(ui, t, s, icons, g.target.as_ref(), tile_w, Some(trade), &g.slot);
+        if find_w > 0.0
+            && let Some(item) = &g.target
+        {
+            let (cell, _) = ui.allocate_exact_size(vec2(find_w, TILE_H), Sense::hover());
+            let br = Rect::from_center_size(cell.center() + vec2(3.0, 0.0), vec2(find_w - 6.0, 26.0));
+            let resp = ui.interact(br, ui.make_persistent_id("find-on-trade"), Sense::click());
+            let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+            let p = ui.painter();
+            p.rect(
+                br,
+                CornerRadius::same(R_SM),
+                lerp_color(skin().bg2, skin().bg3, h),
+                Stroke::new(1.0, lerp_color(skin().border, accent().gamma_multiply(0.7), h)),
+                StrokeKind::Inside,
+            );
+            paint_icon(
+                p,
+                Rect::from_center_size(pos2(br.left() + 13.0, br.center().y), vec2(10.0, 10.0)),
+                Icon::External,
+                accent_hi(),
+            );
+            let color = lerp_color(skin().text_dim, skin().text, h);
+            p.galley(
+                pos2(br.left() + 24.0, br.center().y - find_g.size().y / 2.0),
+                find_g,
+                color,
+            );
+            if resp.clicked() {
+                trade.open(item);
+            }
+            resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(s.gear_hint);
+        }
     });
-    // Mods the target item has that the user's lacks (key mods first), lower rolls.
-    if g.target.is_some() && !g.same_unique && (!g.missing.is_empty() || !g.lower.is_empty()) {
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.add_space(label_w);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(6.0, 5.0);
-                let mut missing: Vec<_> = g.missing.iter().collect();
-                missing.sort_by_key(|m| !key_mods.contains(&m.template));
-                let take = take_color();
-                for m in missing {
-                    let key = key_mods.contains(&m.template);
-                    let text = format!("+ {}", m.text);
-                    let resp = pill(
-                        ui,
-                        &text,
-                        if key {
-                            semibold(12.0)
-                        } else {
-                            FontId::proportional(12.0)
-                        },
-                        lerp_color(take, skin().text, if key { 0.2 } else { 0.45 }),
-                        take.gamma_multiply(if key { 0.14 } else { 0.06 }),
-                        take.gamma_multiply(if key { 0.6 } else { 0.3 }),
-                        vec2(8.0, 3.0),
-                    );
-                    if key {
-                        resp.on_hover_text(s.key_mod);
-                    }
-                }
-                for m in &g.lower {
-                    let resp = pill(
-                        ui,
-                        &format!("↑ {}", m.text),
-                        FontId::proportional(12.0),
-                        lerp_color(WARN, skin().text, 0.35),
-                        WARN.gamma_multiply(0.06),
-                        WARN.gamma_multiply(0.3),
-                        vec2(8.0, 3.0),
-                    );
-                    if let Some(mine) = &m.mine_text {
-                        resp.on_hover_text(format!("{}\n{}", s.lower_rolls, fmt1(words.a_fmt, mine)));
-                    }
-                }
-            });
-        });
+    if g.target.is_some() {
+        slot_mods(ui, s, g, key_mods, words, label_w + 10.0, everything);
     }
     ui.add_space(2.0);
+}
+
+/// The target item's mods against the user's: what is missing (key mods first), what
+/// has a lower roll and, in the "Everything" view, what is there already.
+fn slot_mods(
+    ui: &mut Ui,
+    s: &Bt,
+    g: &SlotDiff,
+    key_mods: &HashSet<String>,
+    words: &Words,
+    indent: f32,
+    everything: bool,
+) {
+    if g.missing.is_empty() && g.lower.is_empty() && g.have.is_empty() {
+        return;
+    }
+    let mut missing: Vec<_> = g.missing.iter().collect();
+    missing.sort_by_key(|m| !key_mods.contains(&m.template));
+    let shown = if everything {
+        missing.len()
+    } else {
+        missing.len().min(MISSING_SHOWN)
+    };
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        // Narrow: the list takes the whole width.
+        let indent = if ui.available_width() > 560.0 { indent } else { 0.0 };
+        ui.add_space(indent);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let gap = 22.0;
+            let cols = if ui.available_width() > 520.0 { 2 } else { 1 };
+            let col_w = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).floor();
+            let group = |ui: &mut Ui, title: String| {
+                ui.add_space(5.0);
+                ui.label(sb(title.to_uppercase(), 10.5).color(skin().text_faint));
+                ui.add_space(1.0);
+            };
+            let grid = |ui: &mut Ui, mark: ModMark, mods: &[&valtrix_build::compare::ModDiff]| {
+                for (n, pair) in mods.chunks(cols).enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for (k, m) in pair.iter().enumerate() {
+                            ui.push_id((mark as u8, n, k), |ui| {
+                                mod_line(ui, s, words, m, mark, key_mods.contains(&m.template), col_w);
+                            });
+                        }
+                    });
+                }
+            };
+            let note = |ui: &mut Ui, text: String| {
+                ui.add_space(2.0);
+                ui.label(RichText::new(text).size(11.5).color(skin().text_faint));
+            };
+            if !missing.is_empty() {
+                group(ui, fmt1(s.gear_grp_missing_fmt, missing.len()));
+                grid(ui, ModMark::Missing, &missing[..shown]);
+                if shown < missing.len() {
+                    note(ui, fmt1(s.gear_more_missing_fmt, missing.len() - shown));
+                }
+            }
+            if !g.lower.is_empty() {
+                group(ui, fmt1(s.gear_grp_raise_fmt, g.lower.len()));
+                grid(ui, ModMark::Raise, &g.lower.iter().collect::<Vec<_>>());
+            }
+            if !g.have.is_empty() {
+                if everything {
+                    group(ui, fmt1(s.gear_grp_have_fmt, g.have.len()));
+                    grid(ui, ModMark::Have, &g.have.iter().collect::<Vec<_>>());
+                } else {
+                    note(ui, fmt1(s.gear_more_have_fmt, g.have.len()));
+                }
+            }
+        });
+    });
+}
+
+/// One mod of the list: its mark, the text and, for a lower roll, the user's value and
+/// the target's.
+fn mod_line(ui: &mut Ui, s: &Bt, words: &Words, m: &valtrix_build::compare::ModDiff, mark: ModMark, key: bool, w: f32) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 21.0), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    mark_dot(ui.painter(), pos2(rect.left() + 5.0, rect.center().y), mark);
+    // A lower roll with one number: "increased Attack Speed   12% → 26%".
+    let values = (mark == ModMark::Raise)
+        .then(|| {
+            let (target, label) = split_value(&m.text)?;
+            let (mine, mine_label) = split_value(m.mine_text.as_deref()?)?;
+            (mine_label == label).then_some((label, mine, target))
+        })
+        .flatten();
+    let (text, font, color) = match mark {
+        ModMark::Missing if key => (m.text.clone(), semibold(12.5), skin().text),
+        ModMark::Missing => (m.text.clone(), FontId::proportional(12.5), skin().text_dim),
+        ModMark::Raise => (
+            values.as_ref().map_or_else(|| m.text.clone(), |v| v.0.clone()),
+            FontId::proportional(12.5),
+            skin().text,
+        ),
+        ModMark::Have => (m.text.clone(), FontId::proportional(12.5), skin().text_faint),
+    };
+    let x = rect.left() + 16.0;
+    let mut right = rect.right();
+    if let Some((_, mine, target)) = &values {
+        let p = ui.painter();
+        let tg = p.layout_no_wrap(target.clone(), semibold(12.0), WARN);
+        let mg = p.layout_no_wrap(format!("{mine} → "), FontId::proportional(12.0), skin().text_faint);
+        right -= tg.size().x;
+        p.galley(pos2(right, rect.center().y - tg.size().y / 2.0), tg, WARN);
+        right -= mg.size().x;
+        p.galley(pos2(right, rect.center().y - mg.size().y / 2.0), mg, skin().text_faint);
+        right -= 10.0;
+    }
+    let room = (right - x).max(40.0);
+    let full = ui.painter().layout_no_wrap(text.clone(), font.clone(), color);
+    let cut = full.size().x > room;
+    let galley = if cut {
+        truncated(ui, &text, font, color, room)
+    } else {
+        full
+    };
+    ui.painter()
+        .galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, color);
+    let mut tip = Vec::new();
+    if cut || values.is_some() {
+        tip.push(m.text.clone());
+    }
+    if mark == ModMark::Raise
+        && let Some(mine) = &m.mine_text
+    {
+        tip.push(format!("{}: {}", s.lower_rolls, fmt1(words.a_fmt, mine)));
+    }
+    if key && mark == ModMark::Missing {
+        tip.push(s.key_mod.to_owned());
+    }
+    if !tip.is_empty() {
+        resp.on_hover_text(tip.join("\n"));
+    }
 }
 
 /// An item as a compact tile: picture, name in its rarity colour, base. Hover shows
@@ -2149,8 +2438,7 @@ fn item_tile(
         );
         item_pic(ui, pic, icons, item);
         let x = pic.right() + 10.0;
-        let ext = if trade.is_some() { 18.0 } else { 0.0 };
-        let tw = (rect.right() - 6.0 - ext - x).max(40.0);
+        let tw = (rect.right() - 6.0 - x).max(40.0);
         let g1 = truncated(
             ui,
             &crate::game_text::item_line(item.title()),
@@ -2171,14 +2459,6 @@ fn item_tile(
         if let Some(g2) = g2 {
             p.galley(pos2(x, y + h1), g2, skin().text_faint);
         }
-        if trade.is_some() {
-            paint_icon(
-                p,
-                Rect::from_center_size(pos2(rect.right() - 12.0, rect.center().y), vec2(10.0, 10.0)),
-                Icon::External,
-                lerp_color(skin().text_faint, accent_hi(), h),
-            );
-        }
     }
     match trade {
         Some(tc) => {
@@ -2189,5 +2469,29 @@ fn item_tile(
             resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         }
         None => gear::item_tooltip(ui, t, s, icons, item, &resp, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_number_lines_split() {
+        let v = |t: &str| split_value(t);
+        assert_eq!(
+            v("26% increased Attack Speed"),
+            Some(("26%".into(), "increased Attack Speed".into()))
+        );
+        assert_eq!(
+            v("+32% to Fire Resistance"),
+            Some(("+32%".into(), "to Fire Resistance".into()))
+        );
+        assert_eq!(
+            v("+122 to maximum Life"),
+            Some(("+122".into(), "to maximum Life".into()))
+        );
+        assert_eq!(v("Adds 5 to 10 Fire Damage"), None);
+        assert_eq!(v("Charms cannot be Used"), None);
     }
 }

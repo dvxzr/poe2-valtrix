@@ -237,6 +237,8 @@ pub struct BuildPage {
     cmp_tree: tree::TreeView,
     /// Every next step shown (not only the first few).
     all_steps: bool,
+    /// Gear comparison: every mod of the target items is listed, not only what is left to do.
+    gear_everything: bool,
     /// Every skill's damage from the embedded Path of Building engine.
     engine: engine::DamageEngine,
     /// Character view: which tab is open.
@@ -315,6 +317,7 @@ impl BuildPage {
             cmp: None,
             cmp_tree: tree::TreeView::default(),
             all_steps: false,
+            gear_everything: false,
             engine: engine::DamageEngine::new(engine),
             char_tab: CharTab::Character,
             power: power::PowerView::default(),

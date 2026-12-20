@@ -351,6 +351,8 @@ pub struct SlotDiff {
     pub missing: Vec<ModDiff>,
     /// Target mods the user's item has with a clearly lower roll.
     pub lower: Vec<ModDiff>,
+    /// Target mods the user's item has with about the same roll or a better one.
+    pub have: Vec<ModDiff>,
     /// Target mods matched (any roll).
     pub matched: usize,
     /// The same unique on both sides.
@@ -415,6 +417,7 @@ fn diff_slot(slot: &str, mine: Option<&Item>, target: Option<&Item>) -> SlotDiff
         target: target.cloned(),
         missing: Vec::new(),
         lower: Vec::new(),
+        have: Vec::new(),
         matched: 0,
         same_unique: false,
         score: 1.0,
@@ -459,13 +462,16 @@ fn diff_slot(slot: &str, mine: Option<&Item>, target: Option<&Item>) -> SlotDiff
                     _ => 1.0,
                 };
                 credit += ratio;
+                let diff = ModDiff {
+                    kind: *kind,
+                    text: text.clone(),
+                    template: tpl,
+                    mine_text: Some(h.2.to_owned()),
+                };
                 if ratio < 0.85 {
-                    d.lower.push(ModDiff {
-                        kind: *kind,
-                        text: text.clone(),
-                        template: tpl,
-                        mine_text: Some(h.2.to_owned()),
-                    });
+                    d.lower.push(diff);
+                } else {
+                    d.have.push(diff);
                 }
             }
             None => d.missing.push(ModDiff {
@@ -1368,6 +1374,7 @@ mod tests {
         // The life ring was paired with the target's life ring.
         assert_eq!(ring.mine.as_ref().unwrap().name, "B");
         assert_eq!(ring.matched, 2);
+        assert_eq!(ring.have.len() + ring.lower.len(), 2);
         assert_eq!(ring.missing.len(), 1);
         assert_eq!(ring.missing[0].text, "+12 to Strength");
         // 71 of 92 life and 28 of 40 fire res are lower rolls.

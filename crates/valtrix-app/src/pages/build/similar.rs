@@ -10,7 +10,7 @@ use valtrix_build::Item;
 use valtrix_craft::ItemStats;
 use valtrix_poe_data::trade_data::{self, Lang};
 use valtrix_poe_data::{ItemData, ModKind, Rarity, parse_item};
-use valtrix_pricecheck::filters::{FilterDefaults, SearchFilters, StatFilter, key_stats};
+use valtrix_pricecheck::filters::{FilterDefaults, SearchFilters, StatFilter};
 use valtrix_pricecheck::trade_url::{self, Scope};
 
 use super::strings::Bt;
@@ -123,40 +123,15 @@ impl Similar {
         filters.single_mod = None;
         let category = parsed.item_class.as_deref().and_then(trade_data::category_for_class);
         let unique = parsed.rarity == Some(Rarity::Unique);
-        let by_base = unique
-            || category.is_none_or(|c| c == "jewel" || c.starts_with("flask"))
-            || parsed.rarity == Some(Rarity::Normal);
 
-        if unique {
-            // The name finds it; the rolls are there to narrow the search down.
-            for s in &mut filters.stats {
-                s.enabled = false;
-            }
-        } else {
-            let keys = key_stats(&filters);
-            if keys.iter().any(|k| *k) {
-                for (s, key) in filters.stats.iter_mut().zip(keys) {
-                    s.enabled = key;
-                }
-            } else if filters.enabled_stats().next().is_none() {
-                // Nothing stands out (e.g. a jewel's small mods): all its explicit mods.
-                for s in &mut filters.stats {
-                    s.enabled = s.kind == ModKind::Explicit && s.item_value.is_some();
-                }
-            }
-        }
-
-        // The item's numbers stand for the local mods behind them.
-        let mut props = properties(item, &parsed, category);
-        if unique {
-            props.iter_mut().for_each(|p| p.on = false);
-        } else if !props.is_empty() {
-            for s in filters.stats.iter_mut().filter(|s| is_local(&s.template, category)) {
-                s.enabled = false;
-            }
-        }
+        // The aim is this very item: every line the trade site can search is on, and so
+        // is every number of the item. What is too much is unticked by hand.
         for s in &mut filters.stats {
-            s.enabled &= searchable(s, category);
+            s.enabled = searchable(s, category);
+        }
+        let mut props = properties(item, &parsed, category);
+        for p in &mut props {
+            p.on = p.kind.id().is_some();
         }
 
         let mut options = Vec::new();
@@ -170,8 +145,9 @@ impl Similar {
                 options.push(By::Category("weapon"));
             }
         }
+        // The same base as in the build; the class and the wider groups are a click away.
         let by = match category {
-            Some(c) if !by_base => By::Category(c),
+            Some(c) if parsed.base_type.is_none() => By::Category(c),
             _ => By::Base,
         };
         let mut out = Self {
@@ -509,37 +485,6 @@ fn weapon_group(category: &str) -> Option<&'static str> {
     })
 }
 
-/// Local mods already counted in the item's DPS or defences.
-fn is_local(template: &str, category: Option<&str>) -> bool {
-    let t = template.trim_start_matches('+');
-    let Some(c) = category else {
-        return false;
-    };
-    if c.starts_with("weapon.") {
-        return matches!(
-            t,
-            "Adds # to # Physical Damage"
-                | "Adds # to # Fire Damage"
-                | "Adds # to # Cold Damage"
-                | "Adds # to # Lightning Damage"
-                | "Adds # to # Chaos Damage"
-                | "#% increased Physical Damage"
-                | "#% increased Attack Speed"
-                | "#% increased Critical Hit Chance"
-                | "#% to Critical Hit Chance"
-        );
-    }
-    let defence = |s: &str| {
-        s.split(" and ")
-            .flat_map(|p| p.split(", "))
-            .all(|p| matches!(p, "Armour" | "Evasion" | "Evasion Rating" | "Energy Shield"))
-    };
-    c.starts_with("armour.")
-        && c != "armour.quiver"
-        && (matches!(t, "# to Armour" | "# to Evasion Rating" | "# to maximum Energy Shield")
-            || t.strip_prefix("#% increased ").is_some_and(defence))
-}
-
 /// The item's numbers: DPS, attack speed and crit of a weapon (from its base, quality and
 /// local mods, the way the game and Path of Building compute them), defences of armour
 /// (as Path of Building wrote them). The DPS / the defences start enabled.
@@ -670,11 +615,12 @@ mod tests {
         let q = query(&url);
         assert_eq!(q["query"]["name"], "Crown of Eyes");
         assert_eq!(q["query"]["type"], "Twig Circlet");
-        assert!(q["query"]["stats"].is_null());
+        // Its rolls are searched too.
+        assert_eq!(q["query"]["stats"][0]["filters"].as_array().unwrap().len(), 1);
     }
 
     #[test]
-    fn rare_by_class_and_key_mods() {
+    fn rare_by_its_base_and_every_mod() {
         let it = item(
             "Ring",
             R::Rare,
@@ -687,17 +633,27 @@ mod tests {
                 (K::Explicit, "+40% to Fire Resistance"),
             ],
         );
-        let q = query(&similar(&it).url());
+        let mut s = similar(&it);
+        // The item of the build itself: its base and all four lines.
+        let q = query(&s.url());
+        assert_eq!(q["query"]["type"], "Sapphire Ring");
+        assert!(q["query"]["name"].is_null());
+        assert!(q["query"]["filters"]["equipment_filters"].is_null());
+        let stats = q["query"]["stats"][0]["filters"].as_array().unwrap();
+        assert_eq!(stats.len(), 4, "{stats:?}");
+        let mins: Vec<f64> = stats.iter().filter_map(|s| s["value"]["min"].as_f64()).collect();
+        assert!(
+            mins.len() == 4 && mins.iter().all(|m| *m > 0.0 && *m <= 92.0),
+            "{mins:?}"
+        );
+        // Any ring is one click away.
+        s.by = By::Category("accessory.ring");
+        let q = query(&s.url());
         assert_eq!(
             q["query"]["filters"]["type_filters"]["filters"]["category"]["option"],
             "accessory.ring"
         );
-        assert!(q["query"]["type"].is_null() && q["query"]["name"].is_null());
-        assert!(q["query"]["filters"]["equipment_filters"].is_null());
-        let stats = q["query"]["stats"][0]["filters"].as_array().unwrap();
-        assert!(!stats.is_empty() && stats.len() <= 3, "{stats:?}");
-        let mins: Vec<f64> = stats.iter().filter_map(|s| s["value"]["min"].as_f64()).collect();
-        assert!(mins.iter().all(|m| *m > 0.0 && *m <= 92.0), "{mins:?}");
+        assert!(q["query"]["type"].is_null());
     }
 
     #[test]
@@ -740,14 +696,18 @@ mod tests {
         assert_eq!(get(PropKind::Aps), 2.4);
         assert_eq!(get(PropKind::Crit), 22.65);
 
-        // The DPS replaces the local mods behind it.
+        // Everything is searched: the base, the item's numbers and its lines.
+        assert_eq!(s.by, By::Base);
         s.share = 0.8;
         s.apply_share();
         let q = query(&s.url());
+        assert_eq!(q["query"]["type"], "Honed Dagger");
         let eq = &q["query"]["filters"]["equipment_filters"]["filters"];
         assert_eq!(eq["dps"]["min"], 609.0);
-        assert!(eq["pdps"].is_null());
-        assert!(q["query"]["stats"].is_null(), "{q}");
+        for id in ["pdps", "edps", "aps", "crit"] {
+            assert!(eq[id]["min"].as_f64().is_some_and(|v| v > 0.0), "{id}: {eq}");
+        }
+        assert!(!q["query"]["stats"][0]["filters"].as_array().unwrap().is_empty(), "{q}");
 
         // Wider groups.
         assert_eq!(
@@ -786,6 +746,7 @@ mod tests {
             q["query"]["filters"]["equipment_filters"]["filters"]["es"]["min"],
             460.0
         );
-        assert_eq!(q["query"]["stats"][0]["filters"].as_array().unwrap().len(), 1);
+        assert_eq!(q["query"]["type"], "Vile Robe");
+        assert_eq!(q["query"]["stats"][0]["filters"].as_array().unwrap().len(), 3);
     }
 }
