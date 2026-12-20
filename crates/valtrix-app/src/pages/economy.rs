@@ -124,7 +124,7 @@ impl EconomyPage {
                 }
             });
         });
-        let updated = match st.fetched_at.and_then(|at| at.elapsed().ok()) {
+        let updated = match st.data_time().and_then(|at| at.elapsed().ok()) {
             Some(age) if age.as_secs() < 60 => t.econ_updated_now.to_owned(),
             Some(age) => fmt1(t.econ_updated_fmt, age_text(t, age.as_secs())),
             None if st.loading => t.econ_loading.to_owned(),

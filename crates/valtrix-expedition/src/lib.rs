@@ -148,9 +148,16 @@ fn prepare(pic: Picture) -> Option<(Gray, Gray, f32)> {
 pub fn read(pic: Picture, last: Option<GameLang>, chinese: Option<OtherReader>) -> Option<Panel> {
     // Rows are looked for at one size; the text is read from the original pixels.
     let (full, small, k) = prepare(pic)?;
-    LIGHT.into_iter().find_map(|light| {
+    let usual = LIGHT.into_iter().find_map(|light| {
         let lines = panel::lines(&small, light);
         read_lines(&full, &lines, k, last, chinese)
+    });
+    // Nothing read: once more, looking for the rows less strictly (a single reward).
+    usual.or_else(|| {
+        LIGHT.into_iter().find_map(|light| {
+            let lines = panel::lines_loose(&small, light);
+            read_lines(&full, &lines, k, last, chinese)
+        })
     })
 }
 

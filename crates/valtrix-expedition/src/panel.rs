@@ -42,7 +42,30 @@ const WINDOW: usize = 48;
 /// Reward-like lines on `g` (already about [`BASE_H`] high), for parchment lighter than
 /// `light`.
 pub fn lines(g: &Gray, light: u8) -> Vec<Line> {
-    let rough: Vec<Line> = strips(g, light).into_iter().filter_map(|s| text_of(g, s)).collect();
+    lines_with(g, light, EDGE_DRIFT, MIN_TEXT_STRIP)
+}
+
+/// [`lines`] looked for less strictly, for a picture no reward was read on. A panel with
+/// a single reward has no second row to give its edge away, and the page beside the strip
+/// is light too, so the strip's right end wanders from row to row and the usual look
+/// cuts it into pieces. This way one of the pieces still shows where the text ends.
+pub fn lines_loose(g: &Gray, light: u8) -> Vec<Line> {
+    lines_with(g, light, EDGE_DRIFT_LOOSE, STRIP_H_MIN)
+}
+
+/// How far the right end of a strip may move from one pixel row to the next, and how
+/// tall a strip has to be for its text to be looked for; the looser pair is for
+/// [`lines_loose`].
+const EDGE_DRIFT: usize = 26;
+const EDGE_DRIFT_LOOSE: usize = 48;
+const MIN_TEXT_STRIP: usize = 26;
+const STRIP_H_MIN: usize = 18;
+
+fn lines_with(g: &Gray, light: u8, drift: usize, min_h: usize) -> Vec<Line> {
+    let rough: Vec<Line> = strips(g, light, drift)
+        .into_iter()
+        .filter_map(|s| text_of(g, s, min_h))
+        .collect();
     // All strips of a panel end at one edge. Knowing it, their rows are found exactly
     // (the first look also saw what is beside the panel).
     let mut edges: Vec<(usize, usize)> = Vec::new();
@@ -56,7 +79,9 @@ pub fn lines(g: &Gray, light: u8) -> Vec<Line> {
     edges.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
     let mut found: Vec<Line> = Vec::new();
     for (edge, _) in edges.into_iter().take(4) {
-        let exact = strips_at(g, light, edge).into_iter().filter_map(|s| text_of(g, s));
+        let exact = strips_at(g, light, edge)
+            .into_iter()
+            .filter_map(|s| text_of(g, s, MIN_TEXT_STRIP));
         let mut here: Vec<Line> = exact.collect();
         for l in rough
             .iter()
@@ -143,14 +168,16 @@ fn runs(g: &Gray, y: usize, light: u8) -> Vec<(usize, usize)> {
     out
 }
 
-fn strips(g: &Gray, light: u8) -> Vec<Strip> {
+fn strips(g: &Gray, light: u8, drift: usize) -> Vec<Strip> {
     let mut open: Vec<Strip> = Vec::new();
     let mut done = Vec::new();
     for y in 0..g.h {
         let mut next: Vec<Strip> = Vec::new();
         for (a, b) in runs(g, y, light) {
             // Continues a strip above it with about the same right edge.
-            let above = open.iter().position(|s| s.x1.abs_diff(b) <= 26 && s.x0 < b && a < s.x1);
+            let above = open
+                .iter()
+                .position(|s| s.x1.abs_diff(b) <= drift && s.x0 < b && a < s.x1);
             match above {
                 Some(i) => {
                     let s = open.swap_remove(i);
@@ -186,7 +213,7 @@ fn strips(g: &Gray, light: u8) -> Vec<Strip> {
 
 /// The text at the right end of a strip. The layout is always the same: the letters'
 /// middle is [`TEXT_UP`] above the strip's lower edge.
-fn text_of(g: &Gray, s: Strip) -> Option<Line> {
+fn text_of(g: &Gray, s: Strip, min_h: usize) -> Option<Line> {
     let (w, h) = (s.x1 - s.x0, s.y1 - s.y0);
     let middle = s.y1.checked_sub(TEXT_UP)?;
     let (top, bottom) = (middle.saturating_sub(10).max(s.y0), (middle + 10).min(s.y1));
@@ -211,7 +238,7 @@ fn text_of(g: &Gray, s: Strip) -> Option<Line> {
     // what is behind it (a scroll bar, the page): go left from there until text is found.
     let stop = s.x0 + w / 2;
     let mut right = s.x1;
-    while h >= 26 && right > stop.max(s.x1.saturating_sub(130)) {
+    while h >= min_h && right > stop.max(s.x1.saturating_sub(130)) {
         let mut clean = 0;
         while clean < 4 {
             right = right.checked_sub(1).filter(|&x| x > stop)?;

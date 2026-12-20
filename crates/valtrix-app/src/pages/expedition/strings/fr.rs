@@ -59,6 +59,7 @@ pub static ET: Et = Et {
     tip_runes: "Runes dorées qui se transmettent : Opulent d’abord, puis Power, Death, Bond, Time. Ne prenez pas Wisdom dans la même chaîne qu’Opulent : seule la première reste.",
     sources: "Sources",
     ov_each: "l’unité",
+    ov_no_price: "le prix dépend de l'objet",
     ov_close: "Échap : masquer",
     ov_nothing: "Panneau de récompenses introuvable. Ouvrez-le en jeu et appuyez de nouveau.",
 };

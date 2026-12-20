@@ -615,6 +615,7 @@ fn parse_listing(r: &Value, map: &StatMap, now_unix: i64) -> Option<Listing> {
         base_type: item["baseType"].as_str().unwrap_or_default().to_owned(),
         item_level: item["ilvl"].as_u64().map(|l| l as u32),
         quality: listing_quality(item),
+        frame_type: item["frameType"].as_u64().and_then(|f| u8::try_from(f).ok()),
         stats,
     })
 }
@@ -908,6 +909,7 @@ mod tests {
         assert_eq!(first.price.currency, Currency::Transmutation);
         assert_eq!(first.price.amount, 1.0);
         assert_eq!(first.base_type, "Artillery Bow");
+        assert!(matches!(first.frame_type, Some(1 | 2)), "{:?}", first.frame_type);
         assert_eq!(first.item_level, Some(47));
         assert!(first.seller.contains('#'));
         assert!(

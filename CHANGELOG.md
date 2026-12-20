@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.20]
+
+### Added
+
+- **Price Checker: "Filters on at a check"** in the settings, for magic and rare items: the
+  key modifiers as before, the totals (total life and resistances, movement speed, the
+  item's damage or defence: a wide search), or every modifier.
+
+### Changed
+
+- **Price Checker**: an exchange item's rate is shown in the currency it is traded for most,
+  the one poe.ninja measured. Another currency is marked as a conversion: the game's own
+  market for it may stand elsewhere.
+- **Price Checker**: the item's name in a listing's tooltip has the colour of its rarity.
+- **Economy, Price Checker, Expedition reward prices**: "updated … ago" is the age of the
+  prices themselves (when they were taken from poe.ninja), not of the download.
+- **Expedition reward prices**: every price is in Exalted Orbs.
+- **Expedition reward prices**: a reward without one price (a random unique, a skill gem) says
+  so beside its row instead of staying empty.
+
+### Fixed
+
+- **Expedition reward prices**: a panel with a single reward was not found.
+- **Expedition reward prices**: Unique Sword, Rune of Liberation and the Ancient Runes of
+  Blades, Extraction and Mechanism are known now.
+- **Price Checker**: when the game does not answer the advanced copy (Ctrl+Alt+C), the plain
+  one (Ctrl+C) is tried once before "the game copied nothing".
+
 ## [0.2.19]
 
 ### Fixed
@@ -565,7 +593,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.19...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.20...HEAD
+[0.2.20]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.19...v0.2.20
 [0.2.19]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.18...v0.2.19
 [0.2.18]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.17...v0.2.18
 [0.2.17]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.16...v0.2.17

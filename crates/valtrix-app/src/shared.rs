@@ -228,6 +228,11 @@ fn apply_config(
     session.defaults.damage_defence_pct = c.price_check.damage_defence_pct;
     session.defaults.core_stat_pct = c.price_check.core_stat_pct;
     session.defaults.max_age_days = c.price_check.max_listing_age_days;
+    session.defaults.ticks = match c.price_check.default_ticks {
+        valtrix_core::config::DefaultTicks::KeyMods => valtrix_pricecheck::filters::DefaultTicks::KeyMods,
+        valtrix_core::config::DefaultTicks::Totals => valtrix_pricecheck::filters::DefaultTicks::Totals,
+        valtrix_core::config::DefaultTicks::All => valtrix_pricecheck::filters::DefaultTicks::All,
+    };
     session.config.max_steps = match c.network.mode {
         valtrix_core::config::NetworkMode::Economy => 2,
         valtrix_core::config::NetworkMode::Standard => 3,

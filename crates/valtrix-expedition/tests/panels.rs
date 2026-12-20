@@ -31,6 +31,32 @@ fn a_russian_panel() {
     }
 }
 
+/// A single reward (its runes above the name), on a strip of the whole window.
+#[test]
+fn a_panel_with_one_reward() {
+    let (lang, rows) = rewards("en-one-row");
+    assert_eq!(lang, GameLang::En);
+    assert_eq!(rows, [("Transcendent Alloy".to_owned(), Some(1))]);
+}
+
+#[test]
+fn a_panel_of_uniques() {
+    let (lang, rows) = rewards("en-uniques");
+    assert_eq!(lang, GameLang::En);
+    let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Unique Sword",
+            "Unique Two Hand Mace",
+            "Unique Talisman",
+            "Unique Spear",
+            "Unique Quarterstaff",
+            "Unique One Hand Mace"
+        ]
+    );
+}
+
 #[test]
 fn a_japanese_panel() {
     let (lang, rows) = rewards("ja");

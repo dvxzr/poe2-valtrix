@@ -640,9 +640,14 @@ fn overlay_ui(ui: &mut Ui, st: &mut State) {
             // Of the window, not of the rows: these are found a pixel aside now and then.
             let x = v.window.left() + MARGIN * scale(v.game);
             let p = ui.painter();
-            let cells: Vec<Option<Cell>> = worths
+            let cells: Vec<Option<Cell>> = rows
                 .iter()
-                .map(|w| cell(p, s, k, *w, rates.as_ref(), loading))
+                .zip(&worths)
+                .map(|(row, w)| {
+                    // Read, but a random unique or a gem: it has no one price.
+                    let unpriced = row.found.is_some_and(|m| m.reward.unpriced);
+                    cell(p, s, k, *w, rates.as_ref(), loading, unpriced)
+                })
                 .collect();
             let most = worths.iter().flatten().map(|w| w.total()).fold(0.0, f64::max);
             for (i, ((row, c), w)) in rows.iter().zip(&cells).zip(&worths).enumerate() {
@@ -711,7 +716,7 @@ fn prices(econ: &EconomyService, league: &str) -> Prices {
     (
         states.iter().filter_map(|s| s.data.clone()).collect(),
         states.iter().any(|s| s.loading),
-        states.iter().filter_map(|s| s.fetched_at).min(),
+        states.iter().filter_map(|s| s.data_time()).min(),
     )
 }
 
@@ -726,13 +731,37 @@ struct Cell {
     amount: Arc<egui::Galley>,
     currency: Option<Currency>,
     note: Option<Arc<egui::Galley>>,
+    /// A remark instead of a price (a reward without one price), drawn quieter.
+    dim: bool,
 }
 
 /// The price of a row. `None`: no market price, or not read, so nothing to say about it.
-fn cell(p: &egui::Painter, s: &Et, k: f32, w: Option<Worth>, rates: Option<&Rates>, loading: bool) -> Option<Cell> {
+fn cell(
+    p: &egui::Painter,
+    s: &Et,
+    k: f32,
+    w: Option<Worth>,
+    rates: Option<&Rates>,
+    loading: bool,
+    unpriced: bool,
+) -> Option<Cell> {
+    if w.is_none() && unpriced {
+        // The row was recognised: say so, instead of leaving it as if it was not seen.
+        return Some(Cell {
+            amount: p.layout_no_wrap(
+                s.ov_no_price.to_owned(),
+                FontId::proportional(14.0 * k),
+                Color32::PLACEHOLDER,
+            ),
+            currency: None,
+            note: None,
+            dim: true,
+        });
+    }
     let (text, currency) = match (w, rates) {
+        // Always in exalted orbs: rows in one currency are compared at a glance.
         (Some(w), Some(r)) => {
-            let (a, c) = price_parts(r, w.total(), None);
+            let (a, c) = price_parts(r, w.total(), Some(Currency::Exalted));
             (a, Some(c))
         }
         (Some(w), None) => (format!("{:.1}", w.total()), Some(Currency::Exalted)),
@@ -754,6 +783,7 @@ fn cell(p: &egui::Painter, s: &Et, k: f32, w: Option<Worth>, rates: Option<&Rate
         amount: galley(text, semibold(19.5 * k)),
         currency,
         note: note.map(|n| galley(n, FontId::proportional(14.0 * k))),
+        dim: false,
     })
 }
 
@@ -792,7 +822,12 @@ fn price(p: &egui::Painter, at: egui::Pos2, k: f32, cell: &Cell, share: f32, top
     let x = at.x + TEXT_X * k;
     let middle = at.y - 3.0 * k;
     let put = |x: f32, g: &Arc<egui::Galley>, c: Color32| outlined(p, pos2(x, middle - g.size().y / 2.0), g, k, c);
-    put(x, &cell.amount, if top { accent_hi() } else { Color32::WHITE });
+    let color = match (cell.dim, top) {
+        (true, _) => Color32::from_gray(185),
+        (false, true) => accent_hi(),
+        (false, false) => Color32::WHITE,
+    };
+    put(x, &cell.amount, color);
     let mut right = x + cell.amount.size().x;
     if let Some(n) = &cell.note {
         put(right + SPACE * k, n, Color32::from_gray(200));

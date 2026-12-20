@@ -47,7 +47,9 @@ static TABLE: LazyLock<Table> = LazyLock::new(|| {
         rewards: Vec::new(),
         entries: Default::default(),
     };
-    for line in raw.lines() {
+    // Rewards added to the game since the list was made.
+    let extra = include_str!("../data/rewards_extra.tsv");
+    for line in raw.lines().chain(extra.lines()).filter(|l| !l.starts_with('#')) {
         let mut cells = line.split('\t');
         let (Some(kind), Some(quantities)) = (cells.next(), cells.next()) else {
             continue;
@@ -230,6 +232,13 @@ mod tests {
         assert_eq!(read("Skill: Skyfall", En), Some(("Skyfall", Some(1))));
         assert_eq!(read("Reforging Bench", En), None);
         assert_eq!(read("5x Random Currency", En), Some(("Random Currency", Some(5))));
+        // From the extra list.
+        assert_eq!(read("Unique SwOrd", En), Some(("Unique Sword", Some(1))));
+        assert_eq!(read("1x Rune of Liberation", En), Some(("Rune of Liberation", Some(1))));
+        assert_eq!(
+            read("Древняя руна клинков", Ru),
+            Some(("Ancient Rune of Blades", Some(1)))
+        );
     }
 
     #[test]

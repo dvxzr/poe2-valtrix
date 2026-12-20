@@ -17,14 +17,22 @@ const API: &str = "https://poe.ninja/poe2/api/economy/exchange/current/overview"
 #[derive(Debug, Clone, Default)]
 pub struct CategoryState {
     pub data: Option<Arc<Overview>>,
-    /// When `data` was fetched from poe.ninja (file time for disk-cached data).
+    /// When `data` was downloaded (file time for disk-cached data).
     pub fetched_at: Option<SystemTime>,
+    /// When the mirror took `data` from poe.ninja, when the mirror said so: the prices
+    /// are at least this old, however recently they were downloaded.
+    pub data_at: Option<SystemTime>,
     pub loading: bool,
     pub error: Option<String>,
     last_request: Option<Instant>,
 }
 
 impl CategoryState {
+    /// How old the prices are: since the mirror took them, else since the download.
+    pub fn data_time(&self) -> Option<SystemTime> {
+        self.data_at.or(self.fetched_at)
+    }
+
     pub fn is_fresh(&self) -> bool {
         self.fetched_at
             .and_then(|t| t.elapsed().ok())
@@ -192,6 +200,7 @@ fn data_worker(rx: Receiver<(Key, Mode)>, inner: &Mutex<Inner>, agent: &ureq::Ag
             if st.data.is_none() || force {
                 st.data = Some(Arc::new(data));
                 st.fetched_at = at;
+                st.data_at = read_data_time(&file);
             }
             if fresh_on_disk && !force {
                 st.loading = false;
@@ -208,10 +217,11 @@ fn data_worker(rx: Receiver<(Key, Mode)>, inner: &Mutex<Inner>, agent: &ureq::Ag
         let st = g.categories.entry(key).or_default();
         st.loading = false;
         match result {
-            Ok((data, text)) => {
+            Ok((data, text, data_at)) => {
                 tracing::info!("poe.ninja {} / {}: {} items", league, cat.api_type(), data.items.len());
                 st.data = Some(Arc::new(data));
                 st.fetched_at = Some(SystemTime::now());
+                st.data_at = data_at;
                 st.error = None;
                 drop(g);
                 if let Some(parent) = file.parent() {
@@ -220,6 +230,7 @@ fn data_worker(rx: Receiver<(Key, Mode)>, inner: &Mutex<Inner>, agent: &ureq::Ag
                 if let Err(e) = std::fs::write(&file, text) {
                     tracing::warn!("economy cache write failed: {e}");
                 }
+                write_data_time(&file, data_at);
             }
             Err(e) => {
                 tracing::warn!("poe.ninja {} / {} failed: {e}", league, cat.api_type());
@@ -231,13 +242,88 @@ fn data_worker(rx: Receiver<(Key, Mode)>, inner: &Mutex<Inner>, agent: &ureq::Ag
     }
 }
 
+/// Next to a cached file: when the mirror took its data from poe.ninja (Unix seconds).
+fn data_time_file(file: &Path) -> PathBuf {
+    file.with_extension("at")
+}
+
+fn read_data_time(file: &Path) -> Option<SystemTime> {
+    let secs: u64 = std::fs::read_to_string(data_time_file(file))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(SystemTime::UNIX_EPOCH + Duration::from_secs(secs))
+}
+
+fn write_data_time(file: &Path, at: Option<SystemTime>) {
+    let path = data_time_file(file);
+    match at.and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()) {
+        Some(d) => {
+            let _ = std::fs::write(path, d.as_secs().to_string());
+        }
+        None => {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// `Sun, 20 Dec 2026 12:31:04 GMT` (an HTTP date) as a time.
+fn http_date(text: &str) -> Option<SystemTime> {
+    let mut parts = text.split_whitespace().skip(1);
+    let day: i64 = parts.next()?.parse().ok()?;
+    let month = match parts.next()? {
+        "Jan" => 1,
+        "Feb" => 2,
+        "Mar" => 3,
+        "Apr" => 4,
+        "May" => 5,
+        "Jun" => 6,
+        "Jul" => 7,
+        "Aug" => 8,
+        "Sep" => 9,
+        "Oct" => 10,
+        "Nov" => 11,
+        "Dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = parts.next()?.parse().ok()?;
+    let mut clock = parts.next()?.split(':').map(|v| v.parse::<i64>().ok());
+    let (h, m, s) = (clock.next()??, clock.next()??, clock.next()??);
+    // Days since 1970-01-01 (Howard Hinnant's `days_from_civil`).
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let doy = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days * 86_400 + h * 3600 + m * 60 + s;
+    u64::try_from(secs)
+        .ok()
+        .map(|s| SystemTime::UNIX_EPOCH + Duration::from_secs(s))
+}
+
 /// The project's mirror first; poe.ninja itself only while the mirror is unavailable.
-fn fetch(agent: &ureq::Agent, league: &str, cat: Category) -> Result<(Overview, String), String> {
+/// With the data comes the time the mirror took it from poe.ninja: the mirror's files are
+/// published together right after the crawl, so that is their `Last-Modified`.
+fn fetch(agent: &ureq::Agent, league: &str, cat: Category) -> Result<(Overview, String, Option<SystemTime>), String> {
     let get_text = |req: ureq::RequestBuilder<ureq::typestate::WithoutBody>| {
         req.call()
-            .and_then(|mut r| r.body_mut().read_to_string())
             .map_err(|e| e.to_string())
-            .and_then(|text| parse_overview(&text).map(|o| (o, text)).map_err(|e| e.to_string()))
+            .and_then(|mut r| {
+                let modified = r
+                    .headers()
+                    .get("last-modified")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(http_date);
+                let text = r.body_mut().read_to_string().map_err(|e| e.to_string())?;
+                Ok((text, modified))
+            })
+            .and_then(|(text, modified)| {
+                parse_overview(&text)
+                    .map(|o| (o, text, modified))
+                    .map_err(|e| e.to_string())
+            })
     };
     let mirror = std::env::var("VALTRIX_NINJA_MIRROR").unwrap_or_else(|_| MIRROR.to_owned());
     if mirror != "off" {
@@ -252,7 +338,8 @@ fn fetch(agent: &ureq::Agent, league: &str, cat: Category) -> Result<(Overview, 
             Err(e) => tracing::warn!("economy mirror unavailable ({url}): {e}; asking poe.ninja directly"),
         }
     }
-    get_text(agent.get(API).query("league", league).query("type", cat.api_type()))
+    // poe.ninja itself does not say when it counted the prices.
+    get_text(agent.get(API).query("league", league).query("type", cat.api_type())).map(|(o, text, _)| (o, text, None))
 }
 
 fn icon_file(dir: &Path, url: &str) -> PathBuf {
@@ -303,6 +390,35 @@ fn icon_worker(rx: Receiver<String>, inner: &Mutex<Inner>, agent: &ureq::Agent, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_dates() {
+        let at = |s: u64| Some(SystemTime::UNIX_EPOCH + Duration::from_secs(s));
+        assert_eq!(http_date("Sun, 20 Dec 2026 12:31:04 GMT"), at(1_797_769_864));
+        assert_eq!(http_date("Thu, 01 Jan 1970 00:00:00 GMT"), at(0));
+        assert_eq!(http_date("Tue, 29 Feb 2000 23:59:59 GMT"), at(951_868_799));
+        assert_eq!(http_date("yesterday"), None);
+    }
+
+    #[test]
+    fn the_data_time_is_kept_next_to_the_cache() {
+        let dir = std::env::temp_dir().join(format!("valtrix-econ-at-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Currency.json");
+        assert_eq!(read_data_time(&file), None);
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_797_769_864);
+        write_data_time(&file, Some(at));
+        assert_eq!(read_data_time(&file), Some(at));
+        write_data_time(&file, None);
+        assert_eq!(read_data_time(&file), None);
+        let state = CategoryState {
+            fetched_at: Some(SystemTime::now()),
+            data_at: Some(at),
+            ..Default::default()
+        };
+        assert_eq!(state.data_time(), Some(at));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn refetch_waits_for_the_data_to_age_or_for_the_retry_limit() {

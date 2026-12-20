@@ -127,6 +127,7 @@ strings! {
         "Gilded runes that carry over: Opulent first, then Power, Death, Bond, Time. Do not take Wisdom in one chain with Opulent: only the one taken first stays.";
     sources: "Источники", "Sources";
     ov_each: "за 1 шт.", "for 1";
+    ov_no_price: "цена зависит от предмета", "the price depends on the item";
     ov_close: "Esc: скрыть", "Esc: hide";
     ov_nothing: "Панель наград не найдена. Откройте её в игре и нажмите клавишу ещё раз.",
         "No reward panel found. Open it in game and press the hotkey again.";

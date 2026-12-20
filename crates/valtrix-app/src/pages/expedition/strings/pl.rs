@@ -59,6 +59,7 @@ pub static ET: Et = Et {
     tip_runes: "Złocone runy, które przechodzą dalej: najpierw Opulent, potem Power, Death, Bond, Time. Nie bierz Wisdom w jednym łańcuchu z Opulent: zostaje tylko pierwsza.",
     sources: "Źródła",
     ov_each: "za 1 szt.",
+    ov_no_price: "cena zależy od przedmiotu",
     ov_close: "Esc: ukryj",
     ov_nothing: "Nie znaleziono panelu nagród. Otwórz go w grze i naciśnij skrót ponownie.",
 };

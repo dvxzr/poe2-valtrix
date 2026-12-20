@@ -86,6 +86,10 @@ pub struct Listing {
     /// Item quality in percent (0: none).
     #[serde(default)]
     pub quality: u32,
+    /// The trade site's `frameType`: 0 normal, 1 magic, 2 rare, 3 unique (the colour of
+    /// the item's name). `None` when not known.
+    #[serde(default)]
+    pub frame_type: Option<u8>,
     pub stats: Vec<ListingStat>,
 }
 
@@ -227,6 +231,7 @@ mod tests {
             base_type: "b".into(),
             item_level: None,
             quality: 0,
+            frame_type: None,
             stats: [("a", 10.0), ("b", 5.0), ("c", 1.0)]
                 .iter()
                 .map(|(t, v)| ListingStat {

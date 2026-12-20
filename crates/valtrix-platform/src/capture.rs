@@ -49,15 +49,29 @@ pub fn capture_item_text(
 
     let previous = if restore_clipboard { imp::read_text().ok() } else { None };
     let seq_before = imp::sequence_number();
-    imp::send_copy(keys)?;
-
-    let deadline = Instant::now() + timeout;
-    loop {
-        std::thread::sleep(Duration::from_millis(15));
-        if imp::sequence_number() != seq_before {
-            break;
+    // True once the game has put something into the clipboard.
+    let copied = |wait: Duration| {
+        let deadline = Instant::now() + wait;
+        loop {
+            std::thread::sleep(Duration::from_millis(15));
+            if imp::sequence_number() != seq_before {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
         }
-        if Instant::now() >= deadline {
+    };
+    imp::send_copy(keys)?;
+    if !copied(timeout) {
+        // The game answers the advanced copy for some items only (with Alt held it offers
+        // "Inspect" on currency instead): the plain copy once, with Alt let go.
+        if keys != CopyKeys::CtrlAltC {
+            return Err(CaptureError::Timeout);
+        }
+        tracing::info!("no answer to Ctrl+Alt+C: trying Ctrl+C");
+        imp::send_copy(CopyKeys::CtrlC)?;
+        if !copied(timeout / 2) {
             return Err(CaptureError::Timeout);
         }
     }

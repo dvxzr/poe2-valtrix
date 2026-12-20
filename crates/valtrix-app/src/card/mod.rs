@@ -995,6 +995,7 @@ mod tests {
                 base_type: String::new(),
                 item_level: None,
                 quality: 0,
+                frame_type: None,
                 stats: Vec::new(),
             },
             place: 0,

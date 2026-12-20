@@ -21,6 +21,10 @@ pub struct EconItem {
     pub change_7d: Option<f64>,
     /// Daily % change relative to the first day (gaps where poe.ninja has no data).
     pub sparkline: Vec<Option<f64>>,
+    /// The currency the item is traded for most and its price in it: what poe.ninja
+    /// measured. Every other currency is this one converted at poe.ninja's rates, and
+    /// the game's own market for that pair may stand elsewhere.
+    pub pair: Option<(String, f64)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +72,11 @@ struct RawLine {
     volume: Option<f64>,
     #[serde(default)]
     sparkline: Option<RawSpark>,
+    #[serde(rename = "maxVolumeCurrency", default)]
+    pair_currency: Option<String>,
+    /// Items per one unit of `pair_currency`.
+    #[serde(rename = "maxVolumeRate", default)]
+    pair_rate: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -113,6 +122,10 @@ pub fn parse_overview(json: &str) -> Result<Overview, ParseError> {
                 volume_div: l.volume.unwrap_or(0.0),
                 change_7d: spark.and_then(|s| s.total_change),
                 sparkline: spark.map(|s| s.data.clone()).unwrap_or_default(),
+                pair: l
+                    .pair_currency
+                    .clone()
+                    .zip(l.pair_rate.filter(|r| r.is_finite() && *r > 0.0).map(|r| 1.0 / r)),
             })
         })
         .collect();
@@ -138,6 +151,10 @@ mod tests {
         assert!(o.items.len() > 20);
         let alch = o.items.iter().find(|i| i.id == "alch").unwrap();
         assert_eq!(alch.name, "Orb of Alchemy");
+        // Traded for chaos most: its price there is the divine value at poe.ninja's rate.
+        let (pair, each) = alch.pair.clone().unwrap();
+        assert_eq!(pair, "chaos");
+        assert!((each - alch.value_div * o.chaos_per_div).abs() < 0.001, "{each}");
         assert!(alch.icon_url.as_deref().unwrap().starts_with("https://"));
         assert!(alch.value_div > 0.0);
     }

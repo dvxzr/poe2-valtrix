@@ -270,7 +270,14 @@ fn item_text(class: &str, item: &Value) -> Option<String> {
 }
 
 fn load_rates(dir: &Path) -> Rates {
-    serde_json::from_str(&std::fs::read_to_string(dir.join("rates.json")).expect("run `record` first")).unwrap()
+    // A recording made before a currency was added has fewer rates: the new ones stay
+    // unknown (0) for it.
+    let text = std::fs::read_to_string(dir.join("rates.json")).expect("run `record` first");
+    let mut v: Value = serde_json::from_str(&text).unwrap();
+    if let Some(list) = v["ex_per_unit"].as_array_mut() {
+        list.resize(Currency::ALL.len(), json!(0.0));
+    }
+    serde_json::from_value(v).unwrap()
 }
 
 fn record() {

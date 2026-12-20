@@ -14,6 +14,9 @@ pub struct FilterDefaults {
     pub enable_weight_threshold: f32,
     /// Ignore listings indexed more than this many days ago.
     pub max_age_days: u32,
+    /// What a search starts with.
+    #[serde(default)]
+    pub ticks: DefaultTicks,
 }
 
 impl Default for FilterDefaults {
@@ -23,8 +26,23 @@ impl Default for FilterDefaults {
             core_stat_pct: 0.95,
             enable_weight_threshold: 0.5,
             max_age_days: 14,
+            ticks: DefaultTicks::default(),
         }
     }
+}
+
+/// Which filters of a magic or rare item are on when it is checked. Normal and unique
+/// items have their own rules either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DefaultTicks {
+    /// The item's valuable modifiers, one by one: a narrow search among items like it.
+    #[default]
+    KeyMods,
+    /// No single modifier: total life, total elemental and chaos resistance, movement
+    /// speed, and the item's damage or defence. A wide search: any item as good in sum.
+    Totals,
+    /// Every modifier of the item.
+    All,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,7 +179,7 @@ fn total_shares(template: &str) -> Option<[bool; 10]> {
 /// The totals worth a row: those that add up at least two modifiers. Runes are left out
 /// (they can be swapped), and so is the life that strength gives: a total that is too
 /// high would hide matching listings, one that is too low only shows more of them.
-fn total_filters(stats: &[StatFilter], defaults: &FilterDefaults) -> Vec<TotalFilter> {
+fn total_filters(stats: &[StatFilter], defaults: &FilterDefaults, wide: bool) -> Vec<TotalFilter> {
     const TOTALS: [(&str, &str, std::ops::Range<usize>); 11] = [
         ("pseudo_total_life", "+# total maximum Life", 4..5),
         ("pseudo_total_mana", "+# total maximum Mana", 5..6),
@@ -199,7 +217,9 @@ fn total_filters(stats: &[StatFilter], defaults: &FilterDefaults) -> Vec<TotalFi
                 parts.push(*i);
             }
         }
-        (parts.len() > 1 && value > 0.0).then(|| TotalFilter {
+        // A wide search stands on the totals: there one modifier is a total as well.
+        let enough = if wide && WIDE_TOTALS.contains(id) { 1 } else { 2 };
+        (parts.len() >= enough && value > 0.0).then(|| TotalFilter {
             id: (*id).to_owned(),
             text: text.replacen('#', &format!("{value:.0}"), 1),
             enabled: false,
@@ -212,6 +232,13 @@ fn total_filters(stats: &[StatFilter], defaults: &FilterDefaults) -> Vec<TotalFi
     };
     TOTALS.iter().filter_map(total).collect()
 }
+
+/// The totals a wide search ([`DefaultTicks::Totals`]) starts with.
+const WIDE_TOTALS: [&str; 3] = [
+    "pseudo_total_life",
+    "pseudo_total_elemental_resistance",
+    "pseudo_total_chaos_resistance",
+];
 
 /// Minimum of a property filter. Attack speed and crit are small numbers: two decimals.
 fn scaled_prop(value: f64, factor: f64) -> f64 {
@@ -342,7 +369,47 @@ impl SearchFilters {
                 });
             }
         }
-        let totals = total_filters(&stats, defaults);
+        // The choice is about magic and rare items: what a normal base or a unique is
+        // searched by does not depend on it.
+        let ticks = match item.rarity {
+            Some(Rarity::Magic | Rarity::Rare) => defaults.ticks,
+            _ => DefaultTicks::KeyMods,
+        };
+        let wide = ticks == DefaultTicks::Totals;
+        let mut totals = total_filters(&stats, defaults, wide);
+        let mut props = prop_filters(item, defaults);
+        match ticks {
+            DefaultTicks::KeyMods => {}
+            DefaultTicks::All => {
+                for s in &mut stats {
+                    s.enabled = s.item_value.is_some() && !matches!(s.kind, ModKind::Rune | ModKind::Enchant);
+                }
+            }
+            DefaultTicks::Totals => {
+                for s in &mut stats {
+                    // Movement speed has no total: the modifier itself, unless it is
+                    // only the base's own.
+                    s.enabled = s.item_value.is_some()
+                        && s.template.trim_start_matches('+') == "#% increased Movement Speed"
+                        && !matches!(s.kind, ModKind::Implicit | ModKind::Rune | ModKind::Enchant);
+                }
+                for t in &mut totals {
+                    t.enabled = WIDE_TOTALS.contains(&t.id.as_str());
+                }
+                // A weapon by its damage; armour with one kind of defence by that.
+                let defences = props
+                    .iter()
+                    .filter(|p| matches!(p.id.as_str(), "ar" | "ev" | "es"))
+                    .count();
+                for p in &mut props {
+                    p.enabled = match p.id.as_str() {
+                        "dps" => true,
+                        "ar" | "ev" | "es" => defences == 1,
+                        _ => false,
+                    };
+                }
+            }
+        }
         Self {
             base_type: item.base_type.clone(),
             item_class: item.item_class.clone(),
@@ -363,7 +430,7 @@ impl SearchFilters {
             stats,
             unique_name: item.name.clone().filter(|_| item.rarity == Some(Rarity::Unique)),
             single_mod: has_single_mod(item).then_some(true),
-            props: prop_filters(item, defaults),
+            props,
             totals,
         }
     }
@@ -664,6 +731,61 @@ Item Level: 79
 +10% to Chaos Resistance
 +9 to Strength
 ";
+
+    #[test]
+    fn the_starting_filters_follow_the_setting() {
+        let ring = parse_item(RING).unwrap().item;
+        let with = |ticks| {
+            SearchFilters::from_item(
+                &ring,
+                &FilterDefaults {
+                    ticks,
+                    ..Default::default()
+                },
+            )
+        };
+        // Totals: no single modifier, the sums instead (one chaos line is a total too).
+        let wide = with(DefaultTicks::Totals);
+        assert_eq!(
+            wide.enabled_stats().count(),
+            0,
+            "{:?}",
+            wide.enabled_stats().collect::<Vec<_>>()
+        );
+        let totals: Vec<&str> = wide.enabled_totals().map(|t| t.id.as_str()).collect();
+        assert!(totals.contains(&"pseudo_total_life") && totals.contains(&"pseudo_total_elemental_resistance"));
+        assert!(
+            wide.totals
+                .iter()
+                .filter(|t| !t.enabled)
+                .all(|t| !WIDE_TOTALS.contains(&t.id.as_str()))
+        );
+        // Every modifier with a number, runes aside; no totals.
+        let all = with(DefaultTicks::All);
+        assert_eq!(all.enabled_totals().count(), 0);
+        assert!(
+            all.stats
+                .iter()
+                .all(|s| s.enabled == (s.item_value.is_some() && !matches!(s.kind, ModKind::Rune | ModKind::Enchant)))
+        );
+        assert!(all.enabled_stats().count() > with(DefaultTicks::KeyMods).enabled_stats().count());
+        // A weapon starts from its damage, and a unique is not touched by the setting.
+        let wide = |name: &str| {
+            SearchFilters::from_item(
+                &item(name),
+                &FilterDefaults {
+                    ticks: DefaultTicks::Totals,
+                    ..Default::default()
+                },
+            )
+        };
+        let bow = wide("HighDamageRareItem");
+        assert!(bow.props.iter().any(|p| p.id == "dps" && p.enabled), "{:?}", bow.props);
+        assert_eq!(
+            wide("UniqueItem"),
+            SearchFilters::from_item(&item("UniqueItem"), &FilterDefaults::default())
+        );
+    }
 
     #[test]
     fn totals_add_up_lines_of_one_kind() {

@@ -274,6 +274,7 @@ mod tests {
             base_type: base.into(),
             item_level: Some(80),
             quality: 0,
+            frame_type: None,
             stats: stats
                 .iter()
                 .map(|(t, v)| ListingStat {

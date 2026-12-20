@@ -487,6 +487,7 @@ impl ValtrixApp {
 
     fn search_settings(&mut self, ui: &mut Ui) {
         let t = self.t();
+        let s = ss(self.cfg.general.language);
         settings_card(ui, t.s_search, |ui| {
             ui.label(RichText::new(t.s_search_hint).size(12.0).color(skin().text_faint));
             ui.add_space(4.0);
@@ -516,6 +517,29 @@ impl ValtrixApp {
                     &ages,
                 );
             });
+            row(ui, s.ticks_title, |ui| {
+                use valtrix_core::config::DefaultTicks;
+                let options = [
+                    (DefaultTicks::KeyMods, s.ticks_key.to_owned()),
+                    (DefaultTicks::Totals, s.ticks_totals.to_owned()),
+                    (DefaultTicks::All, s.ticks_all.to_owned()),
+                ];
+                dropdown(
+                    ui,
+                    "default-ticks",
+                    210.0,
+                    &mut self.cfg.price_check.default_ticks,
+                    &options,
+                );
+            });
+            hint(
+                ui,
+                match self.cfg.price_check.default_ticks {
+                    valtrix_core::config::DefaultTicks::KeyMods => s.ticks_key_hint,
+                    valtrix_core::config::DefaultTicks::Totals => s.ticks_totals_hint,
+                    valtrix_core::config::DefaultTicks::All => s.ticks_all_hint,
+                },
+            );
             row(ui, t.s_min_roll_damage, |ui| {
                 pct_slider(ui, &mut self.cfg.price_check.damage_defence_pct);
             });

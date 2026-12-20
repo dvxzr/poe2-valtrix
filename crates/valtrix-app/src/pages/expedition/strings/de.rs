@@ -59,6 +59,7 @@ pub static ET: Et = Et {
     tip_runes: "Vergoldete Runen, die weitergegeben werden: zuerst Opulent, dann Power, Death, Bond, Time. Wisdom nicht in einer Kette mit Opulent nehmen: Nur die zuerst gewählte bleibt.",
     sources: "Quellen",
     ov_each: "pro Stück",
+    ov_no_price: "der Preis hängt vom Gegenstand ab",
     ov_close: "Esc: ausblenden",
     ov_nothing: "Keine Belohnungsliste gefunden. Öffne sie im Spiel und drücke die Taste erneut.",
 };

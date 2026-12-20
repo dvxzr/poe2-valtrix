@@ -59,6 +59,7 @@ pub static ET: Et = Et {
     tip_runes: "Runas douradas que passam adiante: Opulent primeiro, depois Power, Death, Bond, Time. Não pegue Wisdom na mesma cadeia que Opulent: só a primeira fica.",
     sources: "Fontes",
     ov_each: "por unidade",
+    ov_no_price: "o preço depende do item",
     ov_close: "Esc: ocultar",
     ov_nothing: "Painel de recompensas não encontrado. Abra-o no jogo e pressione de novo.",
 };

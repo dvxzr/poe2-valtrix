@@ -59,6 +59,7 @@ pub static ET: Et = Et {
     tip_runes: "Runas doradas que se transmiten: primero Opulent, luego Power, Death, Bond, Time. No cojas Wisdom en la misma cadena que Opulent: solo queda la primera.",
     sources: "Fuentes",
     ov_each: "por unidad",
+    ov_no_price: "el precio depende del objeto",
     ov_close: "Esc: ocultar",
     ov_nothing: "No se encontró el panel de recompensas. Ábrelo en el juego y pulsa el atajo otra vez.",
 };

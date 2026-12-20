@@ -416,6 +416,19 @@ pub struct ExpeditionConfig {
     pub region: Option<[f32; 4]>,
 }
 
+/// Which filters are on when a magic or rare item is checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DefaultTicks {
+    /// The item's valuable modifiers: a narrow search among items like it.
+    #[default]
+    KeyMods,
+    /// Totals (life, resistances) and the item's damage or defence: a wide search.
+    Totals,
+    /// Every modifier of the item.
+    All,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PriceCheckConfig {
@@ -429,6 +442,8 @@ pub struct PriceCheckConfig {
     pub damage_defence_pct: f64,
     pub core_stat_pct: f64,
     pub max_listing_age_days: u32,
+    /// What the search of a magic or rare item starts with.
+    pub default_ticks: DefaultTicks,
     pub display_currency: DisplayCurrency,
     /// Show the estimated price in the overlay. It is computed on this PC from the
     /// listings already fetched, so hiding it changes no requests.
@@ -449,6 +464,7 @@ impl Default for PriceCheckConfig {
             damage_defence_pct: 0.90,
             core_stat_pct: 0.95,
             max_listing_age_days: 14,
+            default_ticks: DefaultTicks::KeyMods,
             display_currency: DisplayCurrency::Auto,
             show_estimate: true,
             open_trade_when_limited: false,

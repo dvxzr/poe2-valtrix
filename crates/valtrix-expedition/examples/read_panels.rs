@@ -1,6 +1,6 @@
 //! Developer check of the panel reader on a RuneHelper checkout (real panels in nine client
 //! languages with the right answers): `read_panels <RuneHelper>/tests/data [-v]`, or
-//! `read_panels <picture.png>` for one picture of a whole window.
+//! `read_panels <picture.png> [window height]` for one picture of a window (or of a part of it).
 
 use std::path::Path;
 
@@ -19,13 +19,15 @@ fn main() {
     let verbose = args.iter().any(|a| a == "-v");
     if root.is_file() {
         let (width, height, bgra) = load(root);
+        // A cut-out of a window: the window's own height as the second argument.
+        let window_height = args.get(1).and_then(|a| a.parse().ok()).unwrap_or(height);
         let t = std::time::Instant::now();
         let p = read(
             Picture {
                 width,
                 height,
                 bgra: &bgra,
-                window_height: height,
+                window_height,
             },
             None,
             None,

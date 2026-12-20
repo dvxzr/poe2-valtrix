@@ -147,12 +147,21 @@ impl Found {
             .collect()
     }
 
-    /// The currency chosen on the card or in the settings, else the most readable one.
+    /// The currency poe.ninja measured the price in (the one the item is traded for
+    /// most), when it is one of the main ones.
+    fn pair(&self) -> Option<Currency> {
+        let (id, _) = self.item.pair.as_ref()?;
+        Currency::from_trade_id(id).filter(|c| Some(*c) != self.own())
+    }
+
+    /// The currency chosen on the card or in the settings, else the one the price was
+    /// measured in (the others are that one converted), else the most readable one.
     fn currency(&self, sh: &Shared, ex: f64) -> Currency {
         let choices = self.choices(ex);
         sh.overlay
             .currency
             .or_else(|| super::forced_currency(sh.config.price_check.display_currency))
+            .or_else(|| self.pair())
             .or_else(|| Some(self.rates.display(ex).currency))
             .filter(|c| choices.contains(c))
             .or_else(|| choices.first().copied())
@@ -222,8 +231,19 @@ pub fn hero(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
             }
         }
     });
+    // Shown in another currency than the one the market trades it for: say that the
+    // number is a conversion.
+    if let Some(pair) = found.pair().filter(|p| *p != cur) {
+        ui.add_space(2.0);
+        ui.label(
+            RichText::new(fmt1(t.econ_converted_fmt, currency_name(t, pair)))
+                .size(11.5)
+                .color(WARN),
+        )
+        .on_hover_text(t.econ_converted_tip);
+    }
     ui.add_space(8.0);
-    let age = found.state.fetched_at.and_then(|at| at.elapsed().ok());
+    let age = found.state.data_time().and_then(|at| at.elapsed().ok());
     let updated = match age.map(|a| a.as_secs()) {
         Some(0..60) => t.econ_updated_now.to_owned(),
         Some(secs) => fmt1(t.econ_updated_fmt, age_text(t, secs)),

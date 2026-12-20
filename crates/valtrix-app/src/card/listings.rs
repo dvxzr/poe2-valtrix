@@ -469,7 +469,14 @@ fn tooltip(ui: &mut Ui, sh: &Shared, t: &Tr, r: &ValuationResult, s: &ScoredList
     ui.spacing_mut().item_spacing.y = 4.0;
     tip_row(
         ui,
-        sb(crate::game_text::name(&l.base_type), 14.0).color(skin().text),
+        // In the colour of its rarity, as the game writes an item's name.
+        sb(crate::game_text::name(&l.base_type), 14.0).color(match l.frame_type {
+            Some(0) => RARITY_NORMAL,
+            Some(1) => RARITY_MAGIC,
+            Some(2) => RARITY_RARE,
+            Some(3) => RARITY_UNIQUE,
+            _ => skin().text,
+        }),
         |ui| {
             let (icon, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
             currency_icon(ui.painter(), icon, l.price.currency);
