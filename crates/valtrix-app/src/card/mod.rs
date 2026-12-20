@@ -838,7 +838,10 @@ fn action_row(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
     let unsupported = sh.session.phase == Phase::Unsupported;
     // Stopped by the request limit: nothing is sent until the wait is over.
     let waiting = sh.session.limit_wait().is_some_and(|w| !w.is_zero());
-    ui.horizontal(|ui| {
+    // With changed filters there are up to four buttons: what does not fit goes to a
+    // second line instead of pushing the card wider than its window.
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
         let dirty = sh.session.filters_dirty();
         let label = if dirty { t.btn_research_dirty } else { t.btn_research };
         ui.add_enabled_ui(!searching && !unsupported && !waiting, |ui| {
@@ -861,9 +864,17 @@ fn action_row(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
             sh.session.reset_filters();
             sh.roll_multiplier = 1.0;
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        // At the right edge while the line has room for it, else next in the flow.
+        if ui.available_width() >= 46.0 {
+            let h = ui.spacing().interact_size.y;
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), h),
+                Layout::right_to_left(Align::Center),
+                |ui| trade_button(ui, sh, t),
+            );
+        } else {
             trade_button(ui, sh, t);
-        });
+        }
     });
 }
 
@@ -1164,6 +1175,22 @@ mod tests {
     }
 
     const ACCURACY: usize = 3;
+
+    /// Changed filters add buttons to the row under the estimate: they wrap, and nothing
+    /// of the card is pushed past the window's right edge.
+    #[test]
+    fn changed_filters_keep_the_card_inside_its_window() {
+        for style in [OverlayStyle::Detailed, OverlayStyle::Compact] {
+            let mut b = Bench::new(style);
+            let stats = &mut b.sh.session.filters.as_mut().unwrap().stats;
+            stats[ACCURACY].enabled = !stats[ACCURACY].enabled;
+            b.frame(Vec::new());
+            let texts = b.frame(Vec::new());
+            assert!(texts.iter().any(|(x, _)| x == "Filters changed — refresh"), "{style:?}");
+            let over: Vec<_> = texts.iter().filter(|(_, r)| r.right() > 390.5).collect();
+            assert!(over.is_empty(), "{style:?}: past the right edge: {over:?}");
+        }
+    }
 
     #[test]
     fn minimal_rows_switch_fold_and_search_again() {
