@@ -9,7 +9,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use std::sync::{Mutex, OnceLock};
-use valtrix_core::config::ThemeId;
+use valtrix_core::config::{FontChoice, ThemeId};
 
 use egui::epaint::{RectShape, Shadow};
 use egui::{
@@ -163,6 +163,7 @@ pub struct Palette {
     pub secondary: Color32,
     pub glow: f32,
     pub theme: ThemeId,
+    pub font: FontChoice,
 }
 
 impl Palette {
@@ -173,6 +174,7 @@ impl Palette {
             secondary: Color32::from_rgb(r1, g1, b1),
             glow: a.glow_intensity.clamp(0.0, 1.5),
             theme: a.theme,
+            font: a.font,
         }
     }
 }
@@ -693,50 +695,63 @@ fn gradient_image() -> ColorImage {
 // Style
 // ---------------------------------------------------------------------------
 
-/// Small capitals close to the game's own (Alegreya Sans SC) for Latin letters and digits,
-/// Philosopher for Cyrillic, as Exiled Exchange 2 pairs them. Digits are lining and of
-/// equal width.
-fn fonts() -> FontDefinitions {
+/// The interface font. `Game`: small capitals close to the game's own (Alegreya Sans SC)
+/// for Latin letters and digits, Philosopher for Cyrillic, as Exiled Exchange 2 pairs
+/// them; digits are lining and of equal width. `Clean`: Noto Sans for both.
+fn fonts(choice: FontChoice) -> FontDefinitions {
     let mut f = FontDefinitions::default();
     // Keep egui's defaults as fallbacks (symbols such as ✕).
     let fallback = f.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
-    let faces: [(&str, &'static [u8], f32); 4] = [
-        // Its letters are small for the point size.
-        (
-            "latin",
-            include_bytes!("../assets/fonts/alegreya-sans-sc-500.ttf"),
-            1.16,
-        ),
-        (
-            "latin-bold",
-            include_bytes!("../assets/fonts/alegreya-sans-sc-700.ttf"),
-            1.16,
-        ),
-        ("cyrillic", include_bytes!("../assets/fonts/philosopher-400.ttf"), 1.12),
-        (
-            "cyrillic-bold",
-            include_bytes!("../assets/fonts/philosopher-700.ttf"),
-            1.12,
-        ),
-    ];
+    let faces: &[(&str, &'static [u8], f32)] = match choice {
+        FontChoice::Game => &[
+            // Its letters are small for the point size.
+            (
+                "latin",
+                include_bytes!("../assets/fonts/alegreya-sans-sc-500.ttf"),
+                1.16,
+            ),
+            (
+                "latin-bold",
+                include_bytes!("../assets/fonts/alegreya-sans-sc-700.ttf"),
+                1.16,
+            ),
+            ("cyrillic", include_bytes!("../assets/fonts/philosopher-400.ttf"), 1.12),
+            (
+                "cyrillic-bold",
+                include_bytes!("../assets/fonts/philosopher-700.ttf"),
+                1.12,
+            ),
+        ],
+        FontChoice::Clean => &[
+            ("latin", include_bytes!("../assets/fonts/noto-sans-400.ttf"), 1.0),
+            ("latin-bold", include_bytes!("../assets/fonts/noto-sans-600.ttf"), 1.0),
+        ],
+    };
     for (name, bytes, scale) in faces {
         let tweak = egui::FontTweak {
-            scale,
+            scale: *scale,
             ..Default::default()
         };
         f.font_data
-            .insert(name.to_owned(), FontData::from_static(bytes).tweak(tweak).into());
+            .insert((*name).to_owned(), FontData::from_static(bytes).tweak(tweak).into());
     }
     let semibold = FontFamily::Name("semibold".into());
     for (family, own) in [
         (FontFamily::Proportional, ["latin", "cyrillic"]),
         (semibold, ["latin-bold", "cyrillic-bold"]),
     ] {
-        let chain = own.iter().map(|n| (*n).to_owned()).chain(fallback.iter().cloned());
-        f.families.insert(family, chain.collect());
+        let chain = own
+            .iter()
+            .filter(|n| f.font_data.contains_key(**n))
+            .map(|n| (*n).to_owned())
+            .chain(fallback.iter().cloned());
+        f.families.insert(family, chain.collect::<Vec<_>>());
     }
     f
 }
+
+/// The font the context was last given (`u32::MAX` = none yet).
+static FONT: AtomicU32 = AtomicU32::new(u32::MAX);
 
 /// Switches the theme and accent palette: updates the surface colours, the colour getters, the gradient texture and
 /// the egui visuals (selection, hover, active colours). Cheap enough to call while a
@@ -745,6 +760,9 @@ pub fn set_palette(ctx: &egui::Context, pal: Palette) {
     PRIMARY.store(pack(pal.primary), Ordering::Relaxed);
     SECONDARY.store(pack(pal.secondary), Ordering::Relaxed);
     GLOW_K.store(pal.glow.clamp(0.0, 1.5).to_bits(), Ordering::Relaxed);
+    if FONT.swap(pal.font as u32, Ordering::Relaxed) != pal.font as u32 {
+        ctx.set_fonts(fonts(pal.font));
+    }
     store_skin(Skin::of(pal.theme));
     THEME_FLAT.store(!pal.theme.neon(), Ordering::Relaxed);
     if let Ok(mut g) = GRADIENT.lock() {
@@ -759,7 +777,8 @@ pub fn set_palette(ctx: &egui::Context, pal: Palette) {
 
 /// Applies the Valtrix style to every viewport of the context.
 pub fn apply(ctx: &egui::Context, scale: f32, pal: Palette) {
-    ctx.set_fonts(fonts());
+    ctx.set_fonts(fonts(pal.font));
+    FONT.store(pal.font as u32, Ordering::Relaxed);
     CURRENCY_ICONS.get_or_init(|| {
         debug_assert!(
             valtrix_pricecheck::currency::Currency::ALL

@@ -185,6 +185,8 @@ impl TreeView {
         };
         let alloc: HashSet<u32> = spec.nodes.iter().copied().collect();
         let choice: HashMap<u32, Attribute> = spec.attributes.iter().copied().collect();
+        let sets: HashMap<u32, u8> = spec.weapon_sets.iter().copied().collect();
+        let set_colors = set_colors();
         let asc = ascendancy_index(tree, ch);
         let sum = tree.summarize(&spec.nodes);
         let attrs = attr_totals(tree, &spec.nodes, &choice);
@@ -225,6 +227,18 @@ impl TreeView {
                 ui.add_space(6.0);
                 attributes_line(ui, s, &attrs);
             }
+            let in_sets = set_counts(&alloc, &sets);
+            if in_sets.iter().any(|n| *n > 0) {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    for (i, n) in in_sets.into_iter().enumerate().filter(|(_, n)| *n > 0) {
+                        let label = format!("{} {}", s.weapon_set, set_numeral(i as u8 + 1));
+                        legend_pill(ui, &format!("{label}  {n}"), set_colors[i]);
+                    }
+                    ui.label(RichText::new(s.tree_sets_hint).size(12.0).color(skin().text_faint));
+                });
+            }
             ui.add_space(8.0);
             // A planned path: the tree with it, its new nodes drawn as "take".
             let what_if = overlay.and_then(|o| o.what_if.as_ref());
@@ -244,6 +258,9 @@ impl TreeView {
                 take: if planned.is_some() { take_color() } else { accent() },
                 refund: if what_if.is_some() { refund_color() } else { accent() },
                 overlay,
+                sets: &sets,
+                target_sets: None,
+                set_colors,
             };
             self.canvas(ui, s, &view, asc);
             let version = valtrix_build::data::passive_tree().version.clone();
@@ -345,6 +362,9 @@ impl TreeView {
         let talloc: HashSet<u32> = ts.nodes.iter().copied().collect();
         let choice: HashMap<u32, Attribute> = ms.attributes.iter().copied().collect();
         let tchoice: HashMap<u32, Attribute> = ts.attributes.iter().copied().collect();
+        let sets: HashMap<u32, u8> = ms.weapon_sets.iter().copied().collect();
+        let tsets: HashMap<u32, u8> = ts.weapon_sets.iter().copied().collect();
+        let set_colors = set_colors();
         // The inset shows the target's ascendancy (the one to work toward).
         let asc = match ascendancy_index(tree, target) {
             0 => ascendancy_index(tree, mine),
@@ -383,7 +403,21 @@ impl TreeView {
                     (s.take, diff.take.len(), take),
                     (s.refund, diff.refund.len(), refund),
                 ] {
-                    legend_pill(ui, label, n, color);
+                    legend_pill(ui, &format!("{label}  {n}"), color);
+                }
+                // Passives of one weapon set: how many each build has.
+                let (mine_n, target_n) = (set_counts(&alloc, &sets), set_counts(&talloc, &tsets));
+                for i in 0..3 {
+                    if mine_n[i] + target_n[i] == 0 {
+                        continue;
+                    }
+                    let label = format!("{} {}", s.weapon_set, set_numeral(i as u8 + 1));
+                    let text = if mine_n[i] == target_n[i] {
+                        format!("{label}  {}", mine_n[i])
+                    } else {
+                        format!("{label}  {} › {}", mine_n[i], target_n[i])
+                    };
+                    legend_pill(ui, &text, set_colors[i]);
                 }
                 ui.add_space(8.0);
                 ui.label(RichText::new(s.tree_controls).size(12.0).color(skin().text_faint));
@@ -434,6 +468,9 @@ impl TreeView {
                 take,
                 refund,
                 overlay: None,
+                sets: &sets,
+                target_sets: Some(&tsets),
+                set_colors,
             };
             self.canvas(ui, s, &view, asc);
         });
@@ -605,6 +642,12 @@ impl TreeView {
                     ui.add_space(4.0);
                     ui.label(sb(note, 12.0).color(take_color()));
                 }
+                let set = v.set_of(id);
+                if set > 0 && (v.alloc.contains(&id) || v.target.is_some_and(|t| t.contains(&id))) {
+                    ui.add_space(4.0);
+                    let text = format!("{} {}", s.weapon_set, set_numeral(set));
+                    ui.label(sb(text.to_uppercase(), 11.0).color(v.set_colors[set as usize - 1]));
+                }
                 if let Some((text, color)) = status.filter(|(t, _)| !t.is_empty()) {
                     ui.add_space(4.0);
                     ui.label(sb(text.to_uppercase(), 11.0).color(color));
@@ -687,16 +730,40 @@ struct View<'a> {
     take: Color32,
     refund: Color32,
     overlay: Option<&'a TreeOverlay>,
+    /// Passives of the shown build that belong to one weapon set only (node → set).
+    sets: &'a HashMap<u32, u8>,
+    /// The same for the comparison target.
+    target_sets: Option<&'a HashMap<u32, u8>>,
+    set_colors: [Color32; 3],
 }
 
 impl View<'_> {
+    /// Weapon set a node is allocated for (0 = both sets, or not allocated): the shown
+    /// build's when it has the node, else the target's.
+    fn set_of(&self, id: u32) -> u8 {
+        if self.alloc.contains(&id) {
+            self.sets.get(&id).copied().unwrap_or(0)
+        } else {
+            self.target_sets.and_then(|t| t.get(&id)).copied().unwrap_or(0)
+        }
+    }
+
+    /// `lit`, or the weapon set's colour for a passive of one set.
+    fn lit(&self, set: u8, lit: Color32) -> Color32 {
+        match set {
+            1..=3 => self.set_colors[set as usize - 1],
+            _ => lit,
+        }
+    }
+
     /// The colour a node is lit in (`None` = not allocated by either build).
     fn node_color(&self, id: u32, lit: Color32) -> Option<Color32> {
         let m = self.alloc.contains(&id);
+        let own = || self.lit(self.set_of(id), lit);
         match self.target {
-            None => m.then_some(lit),
+            None => m.then(own),
             Some(t) => match (m, t.contains(&id)) {
-                (true, true) => Some(lit),
+                (true, true) => Some(own()),
                 (true, false) => Some(self.refund),
                 (false, true) => Some(self.take),
                 _ => None,
@@ -704,13 +771,15 @@ impl View<'_> {
         }
     }
 
-    /// The colour of an edge (both ends allocated in the same build).
+    /// The colour of an edge (both ends allocated in the same build). An edge into a
+    /// weapon set's passive is that set's.
     fn edge_color(&self, a: u32, b: u32, lit: Color32) -> Option<Color32> {
         let in_m = self.alloc.contains(&a) && self.alloc.contains(&b);
+        let own = || self.lit(self.set_of(a).max(self.set_of(b)), lit);
         match self.target {
-            None => in_m.then_some(lit),
+            None => in_m.then(own),
             Some(t) => match (in_m, t.contains(&a) && t.contains(&b)) {
-                (true, true) => Some(lit),
+                (true, true) => Some(own()),
                 (true, false) => Some(self.refund),
                 (false, true) => Some(self.take),
                 _ => None,
@@ -750,6 +819,54 @@ pub(super) fn take_color() -> Color32 {
 /// Comparison colour of nodes / gems to refund or swap out.
 pub(super) fn refund_color() -> Color32 {
     DANGER
+}
+
+/// Colours of the passives allocated for weapon set I, II and III only: the first of
+/// a fixed list that are clearly apart from the accent and the comparison colours.
+fn set_colors() -> [Color32; 3] {
+    const LIST: [Color32; 6] = [
+        Color32::from_rgb(0xff, 0x9d, 0x3c),
+        Color32::from_rgb(0x2f, 0xd8, 0xc8),
+        Color32::from_rgb(0xff, 0x70, 0xb8),
+        Color32::from_rgb(0xf2, 0xe0, 0x5a),
+        Color32::from_rgb(0x5a, 0xa8, 0xff),
+        Color32::from_rgb(0xb8, 0xf0, 0x5a),
+    ];
+    let dist = |a: Color32, b: Color32| {
+        (i32::from(a.r()) - i32::from(b.r())).abs()
+            + (i32::from(a.g()) - i32::from(b.g())).abs()
+            + (i32::from(a.b()) - i32::from(b.b())).abs()
+    };
+    let taken = [accent(), accent2(), take_color(), refund_color()];
+    let mut out = [LIST[0], LIST[1], LIST[2]];
+    let mut free = LIST.into_iter().filter(|c| taken.iter().all(|t| dist(*c, *t) > 130));
+    for slot in &mut out {
+        match free.next() {
+            Some(c) => *slot = c,
+            None => break,
+        }
+    }
+    out
+}
+
+/// `I`, `II`, `III`.
+fn set_numeral(set: u8) -> &'static str {
+    match set {
+        1 => "I",
+        2 => "II",
+        _ => "III",
+    }
+}
+
+/// Passives per weapon set (index 0 = set I), counting only allocated ones.
+fn set_counts(alloc: &HashSet<u32>, sets: &HashMap<u32, u8>) -> [usize; 3] {
+    let mut out = [0; 3];
+    for (id, set) in sets {
+        if alloc.contains(id) && (1..=3).contains(set) {
+            out[*set as usize - 1] += 1;
+        }
+    }
+    out
 }
 
 /// Draws edges and nodes passing `show`; returns the node under `pointer`.
@@ -812,6 +929,7 @@ fn draw_tree(
     // Nodes.
     let mut hovered: Option<(u32, f32)> = None;
     let mut lit_frames = Vec::new();
+    let mut set_rings = Vec::new();
     let mut sprites = v
         .art
         .map(|a| (a, egui::Mesh::with_texture(a.icons), egui::Mesh::with_texture(a.frames)));
@@ -845,6 +963,14 @@ fn draw_tree(
             (Some(_), None) => {}
             (None, col) => shape_node(p, n, c, r, z, on, chosen, col.unwrap_or(lit)),
         }
+        // To take or refund, and for one weapon set only: that set's ring outside.
+        let set = v.set_of(n.id);
+        if let Some(col) = color
+            && set > 0
+            && col != v.lit(set, lit)
+        {
+            set_rings.push((c, drawn.unwrap_or(r) * 1.25 + 1.5, v.lit(set, lit)));
+        }
         if let Some(col) = color
             && glow_on
             && matches!(n.kind, NodeKind::Keystone | NodeKind::Notable)
@@ -860,6 +986,9 @@ fn draw_tree(
     for (c, r, col) in lit_frames {
         let w = if col == lit { 1.5 } else { 2.2 };
         p.circle_stroke(c, r * 0.9, Stroke::new(w, col.gamma_multiply(0.9)));
+    }
+    for (c, r, col) in set_rings {
+        p.circle_stroke(c, r, Stroke::new(1.2, col));
     }
     // Heat map: a ring around each node by how much it adds.
     if let Some(o) = v.overlay.filter(|o| !o.heat.is_empty()) {
@@ -1284,11 +1413,10 @@ fn node_pills(ui: &mut Ui, tree: &PassiveTree, nodes: &[&Node], color: Color32, 
 }
 
 /// `● take 14` legend entry.
-fn legend_pill(ui: &mut Ui, label: &str, n: usize, color: Color32) {
-    let text = format!("{label}  {n}");
+fn legend_pill(ui: &mut Ui, text: &str, color: Color32) {
     let g = ui
         .painter()
-        .layout_no_wrap(text, semibold(12.0), lerp_color(color, skin().text, 0.25));
+        .layout_no_wrap(text.to_owned(), semibold(12.0), lerp_color(color, skin().text, 0.25));
     let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 30.0, 22.0), Sense::hover());
     let p = ui.painter();
     p.rect(

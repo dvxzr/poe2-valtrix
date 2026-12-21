@@ -722,6 +722,9 @@ impl eframe::App for ValtrixApp {
             {
                 self.cfg.appearance.set_theme(th);
             }
+            if let Some(font) = crate::devshot::font() {
+                self.cfg.appearance.font = font;
+            }
             if let Some(glow) = shot.glow.take() {
                 let preset = valtrix_core::config::GlowPreset::ALL
                     .into_iter()

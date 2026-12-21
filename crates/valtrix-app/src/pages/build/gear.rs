@@ -3,6 +3,8 @@
 
 use egui::{Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use valtrix_build::{Item, ModKind, Rarity};
+use valtrix_craft::inspect::{Inspected, LineInfo, LineKind};
+use valtrix_craft::item::Side;
 
 use super::strings::Bt;
 use super::*;
@@ -126,6 +128,7 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
             Stroke::new(1.0, color.gamma_multiply(0.35)),
         );
     }
+    let read = inspect(item);
     Frame::new().inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
         ui.set_width(width - 28.0);
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -136,10 +139,16 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
             }
             first = false;
         };
-        if !item.properties.is_empty() {
+        // A weapon's own numbers, when the source did not give them (Path of Building).
+        let weapon = read.as_ref().filter(|r| r.weapon && r.stats.aps > 0.0).map(|r| r.stats);
+        let own_damage = item.properties.iter().any(|p| p.contains("Damage"));
+        if !item.properties.is_empty() || weapon.is_some() {
             sep(ui);
             for p in &item.properties {
                 property_line(ui, s, p);
+            }
+            if let Some(st) = weapon.filter(|_| !own_damage) {
+                weapon_lines(ui, s, &st);
             }
         }
         if item.level_req.is_some() || (!with_slot && item.item_level.is_some()) {
@@ -156,15 +165,20 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
             });
         }
         let mut last: Option<u8> = None;
-        for (kind, text) in &item.mods {
+        let mut tiers = false;
+        for (i, (kind, text)) in item.mods.iter().enumerate() {
             let group = mod_group(*kind);
             if last != Some(group) {
                 sep(ui);
                 last = Some(group);
             }
-            centered(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(gt::stat(text)).size(12.5).color(mod_color(*kind))).wrap());
-            });
+            let info = read.as_ref().and_then(|r| r.lines.get(i)?.as_ref());
+            tiers |= info.is_some_and(|l| l.tier.is_some());
+            mod_row(ui, s, *kind, text, info);
+        }
+        if let Some(st) = weapon.filter(|st| st.dps() > 0.0) {
+            sep(ui);
+            dps_line(ui, &st);
         }
         if !item.socketed.is_empty() {
             sep(ui);
@@ -194,7 +208,282 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
                 ui.label(RichText::new(s.no_mods).size(12.0).color(skin().text_faint));
             });
         }
+        if tiers {
+            ui.add_space(4.0);
+            centered(ui, |ui| {
+                ui.add(egui::Label::new(RichText::new(s.tip_tiers).size(10.5).color(skin().text_faint)).wrap());
+            });
+        }
     });
+}
+
+/// The item against the bundled crafting data: its modifiers' tiers and, for a weapon,
+/// its damage. `None` for bases the data does not have (flasks, charms, new bases).
+fn inspect(item: &Item) -> Option<Inspected> {
+    let quality = item
+        .properties
+        .iter()
+        .find_map(|p| p.strip_prefix("Quality: "))
+        .and_then(|v| v.chars().filter(char::is_ascii_digit).collect::<String>().parse().ok())
+        .unwrap_or(0);
+    let lines: Vec<(LineKind, &str)> = item
+        .mods
+        .iter()
+        .map(|(kind, text)| {
+            let kind = match kind {
+                ModKind::Explicit | ModKind::Fractured | ModKind::Crafted => LineKind::Affix,
+                ModKind::Desecrated => LineKind::Desecrated,
+                ModKind::Enchant | ModKind::Rune | ModKind::Implicit => LineKind::Other,
+            };
+            (kind, text.as_str())
+        })
+        .collect();
+    let affixes = matches!(item.rarity, Rarity::Magic | Rarity::Rare);
+    valtrix_craft::inspect::inspect(&item.base_type, &item.type_line, quality, affixes, &lines)
+}
+
+/// Words that name a damage type, per interface language (matched as word starts).
+const ELEMENT_WORDS: [(&[&str], Color32); 4] = [
+    (
+        &["fire", "огн", "вогн", "feuer", "feu", "fuego", "fogo", "ogni", "ognia"],
+        FIRE,
+    ),
+    (
+        &["cold", "холод", "kälte", "froid", "frío", "frio", "gelo", "zimn"],
+        COLD,
+    ),
+    (
+        &[
+            "lightning",
+            "молни",
+            "блискав",
+            "blitz",
+            "foudre",
+            "rayo",
+            "raio",
+            "błyskawic",
+        ],
+        LIGHTNING,
+    ),
+    (&["chaos", "хаос", "caos"], CHAOS),
+];
+
+fn element_of(word: &str) -> Option<Color32> {
+    let w = word.to_lowercase();
+    ELEMENT_WORDS
+        .iter()
+        .find(|(stems, _)| stems.iter().any(|st| w.starts_with(st)))
+        .map(|(_, c)| *c)
+}
+
+/// `text` in `color`, the damage types' names in their own colours.
+fn element_job(text: &str, color: Color32, size: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let fmt = |c: Color32| TextFormat {
+        font_id: FontId::proportional(size),
+        color: c,
+        ..Default::default()
+    };
+    let mut plain = 0;
+    let mut start: Option<usize> = None;
+    let ends = text
+        .char_indices()
+        .map(|(i, c)| (i, Some(c)))
+        .chain([(text.len(), None)]);
+    for (i, c) in ends {
+        let letter = c.is_some_and(char::is_alphabetic);
+        match (start, letter) {
+            (None, true) => start = Some(i),
+            (Some(w), false) => {
+                if let Some(el) = element_of(&text[w..i]) {
+                    job.append(&text[plain..w], 0.0, fmt(color));
+                    job.append(&text[w..i], 0.0, fmt(el));
+                    plain = i;
+                }
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    job.append(&text[plain..], 0.0, fmt(color));
+    job
+}
+
+/// Width of the columns beside the modifier lines (tier left, prefix / suffix right).
+const GUTTER: f32 = 30.0;
+
+/// Colour of a tier badge: the best tiers stand out.
+fn tier_color(tier: u32, of: u32) -> Color32 {
+    match tier {
+        1 => CUR_DIVINE,
+        2 => OK,
+        t if t * 2 <= of + 1 => skin().text,
+        _ => skin().text_faint,
+    }
+}
+
+/// A modifier line between its tier (left) and prefix / suffix mark (right); under an
+/// essence-only modifier, the essence it comes from.
+fn mod_row(ui: &mut Ui, s: &Bt, kind: ModKind, en: &str, info: Option<&LineInfo>) {
+    let width = ui.available_width();
+    let mut job = element_job(&gt::stat(en), mod_color(kind), 12.5);
+    job.wrap.max_width = width - GUTTER * 2.0;
+    job.halign = Align::Center;
+    let galley = ui.painter().layout_job(job);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y), Sense::hover());
+    let row_h = galley.rows.first().map_or(galley.size().y, |r| r.height());
+    let p = ui.painter();
+    p.galley(pos2(rect.center().x, rect.top()), galley, mod_color(kind));
+    let mid = rect.top() + row_h / 2.0;
+    let badge = |x: f32, text: &str, color: Color32, framed: bool| {
+        let g = p.layout_no_wrap(text.to_owned(), semibold(10.5), color);
+        let r = Rect::from_center_size(pos2(x, mid), vec2((g.size().x + 8.0).max(20.0), 15.0));
+        if framed {
+            p.rect_filled(r, CornerRadius::same(4), color.gamma_multiply(0.12));
+        }
+        p.galley(r.center() - g.size() / 2.0, g, color);
+    };
+    let left = rect.left() + GUTTER / 2.0 - 4.0;
+    let right = rect.right() - GUTTER / 2.0 + 4.0;
+    match (info, kind) {
+        (Some(l), _) if !l.continued => {
+            match l.tier {
+                Some((t, of)) => badge(left, &format!("T{t}"), tier_color(t, of), true),
+                None if l.essence_only => badge(left, "E", CUR_DIVINE, true),
+                None => {}
+            }
+            let side = match l.side {
+                Some(Side::Prefix) => "P",
+                Some(Side::Suffix) => "S",
+                None => "",
+            };
+            if !side.is_empty() {
+                badge(right, side, skin().text_faint, false);
+            }
+        }
+        (None, ModKind::Rune) => badge(left, "R", MOD_ENCHANT.gamma_multiply(0.8), false),
+        _ => {}
+    }
+    if let Some(essence) = info.filter(|l| !l.continued).and_then(|l| l.essence) {
+        centered(ui, |ui| {
+            ui.label(
+                RichText::new(fmt1(s.tip_essence_fmt, gt::name(essence)))
+                    .size(10.5)
+                    .color(CUR_DIVINE.gamma_multiply(0.75)),
+            );
+        });
+    }
+}
+
+/// `50-97`.
+fn dmg_range(r: [f64; 2]) -> String {
+    format!("{}-{}", r[0].round() as i64, r[1].round() as i64)
+}
+
+/// A centred `key: value, value` line; each value in its colour.
+fn colored_line(ui: &mut Ui, key: &str, values: &[(String, Color32)]) {
+    let mut job = LayoutJob::default();
+    let fmt = |font_id: FontId, color: Color32| TextFormat {
+        font_id,
+        color,
+        ..Default::default()
+    };
+    job.append(
+        &format!("{key}: "),
+        0.0,
+        fmt(FontId::proportional(12.5), skin().text_faint),
+    );
+    for (i, (v, c)) in values.iter().enumerate() {
+        if i > 0 {
+            job.append(", ", 0.0, fmt(FontId::proportional(12.5), skin().text_faint));
+        }
+        job.append(v, 0.0, fmt(semibold(12.5), *c));
+    }
+    centered(ui, |ui| {
+        ui.label(job);
+    });
+}
+
+/// A weapon's damage, critical hit chance and attack speed, damage types in their colours.
+fn weapon_lines(ui: &mut Ui, s: &Bt, st: &valtrix_craft::ItemStats) {
+    let has = |r: [f64; 2]| r[1] > 0.0;
+    if has(st.physical) {
+        colored_line(ui, s.w_physical, &[(dmg_range(st.physical), skin().text)]);
+    }
+    let elemental: Vec<(String, Color32)> = [(st.fire, FIRE), (st.cold, COLD), (st.lightning, LIGHTNING)]
+        .into_iter()
+        .filter(|(r, _)| has(*r))
+        .map(|(r, c)| (dmg_range(r), c))
+        .collect();
+    if !elemental.is_empty() {
+        colored_line(ui, s.w_elemental, &elemental);
+    }
+    if has(st.chaos) {
+        colored_line(ui, s.w_chaos, &[(dmg_range(st.chaos), CHAOS)]);
+    }
+    if st.crit > 0.0 {
+        colored_line(ui, s.w_crit, &[(format!("{:.2}%", st.crit), skin().text)]);
+    }
+    colored_line(ui, s.w_aps, &[(format!("{:.2}", st.aps), skin().text)]);
+}
+
+/// `DPS: 620 (175 + 445)` with the parts in their damage types' colours, and a bar
+/// split the same way.
+fn dps_line(ui: &mut Ui, st: &valtrix_craft::ItemStats) {
+    let avg = |r: [f64; 2]| (r[0] + r[1]) / 2.0 * st.aps;
+    let parts: Vec<(f64, Color32)> = [
+        (avg(st.physical), PHYSICAL),
+        (avg(st.fire), FIRE),
+        (avg(st.cold), COLD),
+        (avg(st.lightning), LIGHTNING),
+        (avg(st.chaos), CHAOS),
+    ]
+    .into_iter()
+    .filter(|(v, _)| *v > 0.0)
+    .collect();
+    let total: f64 = parts.iter().map(|p| p.0).sum();
+    let mut job = LayoutJob::default();
+    let fmt = |font_id: FontId, color: Color32| TextFormat {
+        font_id,
+        color,
+        ..Default::default()
+    };
+    let faint = skin().text_faint;
+    job.append("DPS: ", 0.0, fmt(FontId::proportional(12.5), faint));
+    job.append(
+        &format!("{}", total.round() as i64),
+        0.0,
+        fmt(semibold(13.0), skin().text),
+    );
+    if parts.len() > 1 {
+        job.append("  (", 0.0, fmt(FontId::proportional(12.0), faint));
+        for (i, (v, c)) in parts.iter().enumerate() {
+            if i > 0 {
+                job.append(" + ", 0.0, fmt(FontId::proportional(12.0), faint));
+            }
+            job.append(&format!("{}", v.round() as i64), 0.0, fmt(semibold(12.0), *c));
+        }
+        job.append(")", 0.0, fmt(FontId::proportional(12.0), faint));
+    }
+    centered(ui, |ui| {
+        ui.label(job);
+    });
+    if total <= 0.0 {
+        return;
+    }
+    ui.add_space(3.0);
+    let w = (ui.available_width() * 0.5).min(150.0);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 3.0), Sense::hover());
+    let mut x = r.center().x - w / 2.0;
+    for (v, c) in &parts {
+        let seg = w * (*v / total) as f32;
+        ui.painter().rect_filled(
+            Rect::from_min_max(pos2(x, r.top()), pos2(x + seg, r.bottom())),
+            CornerRadius::same(1),
+            *c,
+        );
+        x += seg;
+    }
 }
 
 fn centered(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
@@ -293,7 +582,7 @@ pub(super) fn item_tooltip(
             .corner_radius(CornerRadius::same(R_LG))
             .inner_margin(Margin::ZERO)
             .show(ui, |ui| {
-                ui.set_width(340.0);
+                ui.set_width(372.0);
                 item_body(ui, t, s, icons, item, true);
                 if let Some(league) = trade {
                     // Footer inside the frame: how to open the item on trade.
@@ -307,7 +596,7 @@ pub(super) fn item_tooltip(
                         })
                         .inner_margin(Margin::symmetric(14, 8))
                         .show(ui, |ui| {
-                            ui.set_width(340.0 - 28.0);
+                            ui.set_width(372.0 - 28.0);
                             ui.spacing_mut().item_spacing = egui::vec2(6.0, 2.0);
                             ui.horizontal(|ui| {
                                 let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
@@ -323,7 +612,20 @@ pub(super) fn item_tooltip(
                 }
             });
     };
-    smooth_tooltip(ui, resp, 360.0, add);
+    if crate::devshot::tip() == Some(item.slot.as_str()) {
+        egui::Area::new(resp.id.with("dev-tip"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(resp.rect.right_top() + vec2(8.0, -60.0))
+            .constrain(true)
+            .show(ui.ctx(), |ui| {
+                Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.set_max_width(392.0);
+                    add(ui);
+                });
+            });
+        return;
+    }
+    smooth_tooltip(ui, resp, 392.0, add);
 }
 
 fn mod_color(kind: ModKind) -> Color32 {

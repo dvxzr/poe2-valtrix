@@ -306,6 +306,19 @@ strings! {
     // Passive tree
     tree_none: "В этом билде нет дерева пассивок.", "This build has no passive tree.";
     tree_controls: "колесо — масштаб, перетаскивание — сдвиг", "wheel to zoom, drag to move";
+    tree_sets_hint: "— пассивки, работающие только с этим комплектом", "— passives that work with that weapon set only";
+    quests_title: "Награды за задания", "Quest rewards";
+    quests_choices: "Выбор", "Choices";
+    quests_all: "Все", "All";
+    quest_none: "не выбрано", "not chosen";
+    quest_off: "не получено", "not taken";
+    tip_tiers: "T1 — лучший тир · P / S — префикс / суффикс", "T1 is the best tier · P / S: prefix / suffix";
+    tip_essence_fmt: "получено: {}", "made with {}";
+    w_physical: "Физический урон", "Physical Damage";
+    w_elemental: "Урон от стихий", "Elemental Damage";
+    w_chaos: "Урон хаосом", "Chaos Damage";
+    w_crit: "Шанс критического удара", "Critical Hit Chance";
+    w_aps: "Атак в секунду", "Attacks per Second";
     fit: "Вписать", "Fit";
     points_fmt: "очков: {} + {} возвышения", "{} points + {} ascendancy";
     tree_version_note_fmt: "Встроенное дерево — версии {}, билд сделан для {}: часть узлов могла измениться.",

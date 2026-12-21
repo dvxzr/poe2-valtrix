@@ -474,5 +474,18 @@ pub static BT: Bt = Bt {
     refresh_page_tip_fmt: "Öffnet die poe.ninja-Seite von {}, übernimmt den Code und schließt den Tab. Name, Notiz und abgehakte Schritte bleiben.",
     add_page_open: "Seite öffnen",
     add_page_fmt: "{} auf poe.ninja: Valtrix übernimmt den Code von der Seite und merkt sich den Link.",
+    tree_sets_hint: "— Passive, die nur mit diesem Waffenset wirken",
+    quests_title: "Questbelohnungen",
+    quests_choices: "Auswahl",
+    quests_all: "Alle",
+    quest_none: "nicht gewählt",
+    quest_off: "nicht erhalten",
+    tip_tiers: "T1 ist die beste Stufe · P / S: Präfix / Suffix",
+    tip_essence_fmt: "hergestellt mit: {}",
+    w_physical: "Physischer Schaden",
+    w_elemental: "Elementarschaden",
+    w_chaos: "Chaosschaden",
+    w_crit: "Kritische Trefferchance",
+    w_aps: "Angriffe pro Sekunde",
     ..EN
 };

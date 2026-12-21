@@ -474,5 +474,18 @@ pub static BT: Bt = Bt {
     refresh_page_tip_fmt: "Ouvre la page poe.ninja de {}, y récupère le code et ferme l’onglet. Le nom, la note et les étapes cochées restent.",
     add_page_open: "Ouvrir la page",
     add_page_fmt: "{} sur poe.ninja : Valtrix récupère le code sur la page et garde le lien.",
+    tree_sets_hint: "— passifs actifs uniquement avec cet ensemble d'armes",
+    quests_title: "Récompenses de quête",
+    quests_choices: "Choix",
+    quests_all: "Toutes",
+    quest_none: "non choisi",
+    quest_off: "non obtenue",
+    tip_tiers: "T1 est le meilleur palier · P / S : préfixe / suffixe",
+    tip_essence_fmt: "obtenu avec : {}",
+    w_physical: "Dégâts physiques",
+    w_elemental: "Dégâts élémentaires",
+    w_chaos: "Dégâts de chaos",
+    w_crit: "Chances de coup critique",
+    w_aps: "Attaques par seconde",
     ..EN
 };

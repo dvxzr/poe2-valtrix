@@ -394,6 +394,9 @@ pub static TR: Tr = Tr {
     reason_few_close_fmt: "Tylko {} bliskich ofert (te same tiery kluczowych modów) — zakres jest szeroki, sprawdź najbliższe oferty; najbliższa: {}",
     reason_floor_fmt: "Wszystkie znalezione oferty są słabsze od tego przedmiotu — prawdopodobnie jest wart co najmniej {}",
     step_any_of_fmt: "Co najmniej {} z: {}",
+    s_font: "Czcionka",
+    s_font_game: "W stylu gry",
+    s_font_clean: "Prosta, jak na poe.ninja",
     ..EN
 };
 

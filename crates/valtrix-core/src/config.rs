@@ -243,10 +243,22 @@ impl ThemeId {
     }
 }
 
+/// Interface font.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FontChoice {
+    /// Small capitals close to the game's own (Alegreya Sans SC + Philosopher).
+    #[default]
+    Game,
+    /// A plain sans-serif (Noto Sans), as on poe.ninja.
+    Clean,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppearanceConfig {
     pub theme: ThemeId,
+    pub font: FontChoice,
     pub glow_preset: GlowPreset,
     /// `#rrggbb`, used when `glow_preset = "custom"`.
     pub custom_primary: String,
@@ -260,6 +272,7 @@ impl Default for AppearanceConfig {
         let (a, b) = GlowPreset::Amethyst.colors().unwrap_or_default();
         Self {
             theme: ThemeId::default(),
+            font: FontChoice::default(),
             glow_preset: GlowPreset::Amethyst,
             custom_primary: to_hex(a),
             custom_secondary: to_hex(b),

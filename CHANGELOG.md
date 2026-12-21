@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.21]
+
+### Added
+
+- **Build: passives of one weapon set** are shown on the passive tree. The passives
+  allocated for weapon set I or II only have their own colours, with a count of each above
+  the tree and the set named in a passive's tooltip. In a comparison the legend shows how
+  many each build has, and such a passive to take or refund keeps a ring in its set's colour.
+  Read from Path of Building builds and Build Planner files.
+- **Build: quest rewards.** A Path of Building build whose configuration lists them gets a
+  "Quest rewards" card: the choices the character made (the charm slot bonus, the Venom
+  Draught and so on), or every permanent reward.
+- **Build: an item's tooltip tells more.** Each modifier of a magic or rare item has its tier
+  beside it (T1 is the best) and whether it is a prefix or a suffix; a modifier only an
+  essence gives names that essence. A weapon shows its damage, critical hit chance, attacks
+  per second and DPS split by damage type. Fire, cold, lightning and chaos are written in
+  their colours.
+- **Settings › Appearance: the interface font.** Besides the game-style small capitals there
+  is a plain font (Noto Sans), as on poe.ninja.
+
 ## [0.2.20]
 
 ### Added
@@ -593,7 +613,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.20...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.21...HEAD
+[0.2.21]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.20...v0.2.21
 [0.2.20]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.19...v0.2.20
 [0.2.19]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.18...v0.2.19
 [0.2.18]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.17...v0.2.18

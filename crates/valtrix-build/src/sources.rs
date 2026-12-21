@@ -122,6 +122,7 @@ fn empty_character() -> Character {
         weapon_set: 0,
         pob_xml: None,
         notes: String::new(),
+        quests: Vec::new(),
     }
 }
 
@@ -170,16 +171,25 @@ pub fn parse_planner(text: &str) -> Result<Character, String> {
     let found = (!raw.ascendancy.is_empty())
         .then(|| tree.find_ascendancy(&raw.ascendancy))
         .flatten();
-    let nodes: Vec<u32> = raw
+    // (node, weapon set: 0 = both).
+    let passives: Vec<(u32, u8)> = raw
         .passives
         .iter()
         .filter_map(|p| match p {
-            Value::String(s) => Some(s.as_str()),
-            Value::Object(o) => o.get("id").and_then(Value::as_str),
+            Value::String(s) => Some((s.as_str(), 0)),
+            Value::Object(o) => Some((
+                o.get("id").and_then(Value::as_str)?,
+                o.get("weapon_set")
+                    .and_then(Value::as_u64)
+                    .filter(|s| (1..=3).contains(s))
+                    .unwrap_or(0) as u8,
+            )),
             _ => None,
         })
-        .filter_map(|id| tree.by_string_id(id))
+        .filter_map(|(id, set)| Some((tree.by_string_id(id)?, set)))
         .collect();
+    let nodes: Vec<u32> = passives.iter().map(|p| p.0).collect();
+    let weapon_sets: Vec<(u32, u8)> = passives.into_iter().filter(|p| p.1 > 0).collect();
     let gem = |id: &str, text: &str, support: bool| -> Gem {
         let info = gems().find(id, "", "");
         let (level, quality) = level_quality(&strip_planner_markup(text));
@@ -251,6 +261,7 @@ pub fn parse_planner(text: &str) -> Result<Character, String> {
             class_id,
             ascendancy_id,
             nodes,
+            weapon_sets,
             ..Default::default()
         }),
         ..empty_character()

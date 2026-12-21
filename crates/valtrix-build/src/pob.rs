@@ -27,8 +27,8 @@ use base64::Engine;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
 use crate::model::{
-    Attribute, Character, Gem, Item, MainSkillCalc, ModKind, Rarity, SkillDps, SkillGroup, Stats, TreeSpec, WeaponSets,
-    strip_markup,
+    Attribute, Character, Gem, Item, MainSkillCalc, ModKind, QuestReward, Rarity, SkillDps, SkillGroup, Stats,
+    TreeSpec, WeaponSets, strip_markup,
 };
 
 /// Decompressed builds larger than this are rejected (a real build is well under 1 MB).
@@ -287,6 +287,7 @@ pub fn parse_xml(xml: &str) -> Result<Character, PobError> {
                     .filter_map(|s| s.trim().parse().ok())
                     .collect(),
                 attributes: attribute_choices(*spec),
+                weapon_sets: weapon_set_nodes(*spec),
             });
             if let Some(sockets) = child(*spec, "Sockets") {
                 for s in sockets.children().filter(|n| n.has_tag_name("Socket")) {
@@ -481,7 +482,108 @@ pub fn parse_xml(xml: &str) -> Result<Character, PobError> {
             .and_then(|n| n.text())
             .map(strip_color_codes)
             .unwrap_or_default(),
+        quests: quest_rewards(root),
     })
+}
+
+/// `<Spec><WeaponSet1 nodes="1,2"/><WeaponSet2 …>`: the passives allocated for one
+/// weapon set only (PoB's `PassiveSpec:Save`; they are in the spec's `nodes` too).
+fn weapon_set_nodes(spec: roxmltree::Node<'_, '_>) -> Vec<(u32, u8)> {
+    let mut out = Vec::new();
+    for n in spec.children().filter(|n| n.is_element()) {
+        let Some(set) = n
+            .tag_name()
+            .name()
+            .strip_prefix("WeaponSet")
+            .and_then(|s| s.parse::<u8>().ok())
+            .filter(|s| (1..=3).contains(s))
+        else {
+            continue;
+        };
+        out.extend(
+            n.attribute("nodes")
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|s| s.trim().parse().ok())
+                .map(|id| (id, set)),
+        );
+    }
+    out
+}
+
+/// A quest reward of Path of Building's configuration (`data/quests.json`, from its
+/// `Data/QuestRewards.lua`).
+#[derive(serde::Deserialize)]
+struct QuestDef {
+    /// `Act 2`.
+    d: String,
+    area: String,
+    info: String,
+    /// A fixed reward (a checkbox, on unless turned off).
+    #[serde(default)]
+    stat: String,
+    /// A choice (nothing unless chosen).
+    #[serde(default)]
+    opts: Vec<String>,
+}
+
+/// The quest rewards of the active configuration (PoB's `ConfigOptions.lua`: the
+/// option `quest<Description><Area><Info>`, a checkbox or the chosen option's text).
+/// Empty when the configuration says nothing about quests: the fixed rewards are on
+/// by default, so nothing tells a real character from an untouched configuration.
+fn quest_rewards(root: roxmltree::Node<'_, '_>) -> Vec<QuestReward> {
+    static DEFS: std::sync::OnceLock<Vec<QuestDef>> = std::sync::OnceLock::new();
+    let defs = DEFS.get_or_init(|| serde_json::from_str(include_str!("../data/quests.json")).unwrap_or_default());
+    let Some(config) = child(root, "Config") else {
+        return Vec::new();
+    };
+    let sets: Vec<_> = config.children().filter(|n| n.has_tag_name("ConfigSet")).collect();
+    let active = config.attribute("activeConfigSet").unwrap_or("1");
+    let holder = sets
+        .iter()
+        .find(|s| s.attribute("id") == Some(active))
+        .or(sets.first())
+        .copied()
+        .unwrap_or(config);
+    let inputs: HashMap<&str, roxmltree::Node<'_, '_>> = holder
+        .children()
+        .filter(|n| n.has_tag_name("Input"))
+        .filter_map(|n| Some((n.attribute("name")?, n)))
+        .collect();
+    if !inputs.keys().any(|k| k.starts_with("quest")) {
+        return Vec::new();
+    }
+    let lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    defs.iter()
+        .map(|q| {
+            let input = inputs.get(format!("quest{}{}{}", q.d, q.area, q.info).as_str());
+            let choice = !q.opts.is_empty();
+            let stats = if choice {
+                input
+                    .and_then(|n| n.attribute("string"))
+                    .filter(|v| *v != "None")
+                    .map(lines)
+                    .unwrap_or_default()
+            } else if input.and_then(|n| n.attribute("boolean")) == Some("false") {
+                Vec::new()
+            } else {
+                lines(&q.stat)
+            };
+            QuestReward {
+                act: q.d.clone(),
+                area: q.area.clone(),
+                info: q.info.clone(),
+                stats,
+                choice,
+            }
+        })
+        .collect()
 }
 
 /// Drops Path of Building's colour codes (`^7`, `^xRRGGBB`) and trims the text.
@@ -1173,6 +1275,33 @@ second line</Notes>
             .unwrap();
         assert_eq!(coc.weapon_sets.sets(2), [2]);
         assert!(fb.weapon_sets.all_of(2) && fb.weapon_sets.all_of(3));
+    }
+
+    #[test]
+    fn weapon_set_passives_and_quest_rewards() {
+        let c = parse_xml(FIXTURE_XML).unwrap();
+        let spec = c.tree.as_ref().unwrap();
+        let of = |set: u8| spec.weapon_sets.iter().filter(|(_, s)| *s == set).count();
+        assert_eq!((of(1), of(2), of(3)), (3, 3, 0));
+        // They stay in the spec's node list.
+        assert!(spec.weapon_sets.iter().all(|(id, _)| spec.nodes.contains(id)));
+        // Quests: every configured reward, the two choices made, the fixed ones on.
+        let quest = |info: &str| c.quests.iter().find(|q| q.info == info).unwrap();
+        let medallion = quest("Medallion");
+        assert!(medallion.choice);
+        assert_eq!(medallion.stats, ["30% increased Charm Charges Gained", "+1 Charm Slot"]);
+        assert_eq!(quest("Venom Draught").stats, ["25% increased Stun Threshold"]);
+        assert!(quest("Goddess of Justice").stats.is_empty());
+        let beira = quest("Beira");
+        assert!(!beira.choice);
+        assert_eq!(beira.stats, ["+10% to Cold Resistance"]);
+        // A fixed reward turned off, and a build that says nothing about quests.
+        let xml = r#"<PathOfBuilding2><Build level="1" className="Monk"/><Config>
+            <Input name="questAct 1ClearfellBeira" boolean="false"/></Config></PathOfBuilding2>"#;
+        let off = parse_xml(xml).unwrap();
+        assert!(off.quests.iter().find(|q| q.info == "Beira").unwrap().stats.is_empty());
+        let none = parse_xml(r#"<PathOfBuilding2><Build level="1" className="Monk"/><Config/></PathOfBuilding2>"#);
+        assert!(none.unwrap().quests.is_empty());
     }
 
     #[test]

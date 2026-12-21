@@ -1211,6 +1211,7 @@ mod tests {
             weapon_set: 1,
             pob_xml: None,
             notes: String::new(),
+            quests: Vec::new(),
         }
     }
 

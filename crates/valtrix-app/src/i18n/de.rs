@@ -395,6 +395,9 @@ pub static TR: Tr = Tr {
     reason_few_close_fmt: "Nur {} nahe Vergleiche (gleiche Stufen der Schlüssel-Mods) — die Spanne ist breit, prüfe die nächsten Angebote; das nächste kostet {}",
     reason_floor_fmt: "Alle gefundenen Vergleiche sind schwächer als dieser Gegenstand — er ist wohl mindestens {} wert",
     step_any_of_fmt: "Mindestens {} von: {}",
+    s_font: "Schrift",
+    s_font_game: "Spielstil",
+    s_font_clean: "Schlicht, wie auf poe.ninja",
     ..EN
 };
 

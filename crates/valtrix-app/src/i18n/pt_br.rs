@@ -396,6 +396,9 @@ pub static TR: Tr = Tr {
     reason_few_close_fmt: "Poucos anúncios próximos ({}, mesmos tiers dos mods-chave) — a faixa é ampla, confira os lotes mais próximos; o mais próximo pede {}",
     reason_floor_fmt: "Todos os análogos encontrados são mais fracos que este item — ele provavelmente vale pelo menos {}",
     step_any_of_fmt: "Pelo menos {} de: {}",
+    s_font: "Fonte",
+    s_font_game: "Estilo do jogo",
+    s_font_clean: "Simples, como no poe.ninja",
     ..EN
 };
 

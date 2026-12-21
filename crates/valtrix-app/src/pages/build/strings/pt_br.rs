@@ -474,5 +474,18 @@ pub static BT: Bt = Bt {
     refresh_page_tip_fmt: "Abre a página de {} no poe.ninja, pega o código e fecha a aba. O nome, a nota e os passos marcados ficam.",
     add_page_open: "Abrir a página",
     add_page_fmt: "{} no poe.ninja: o Valtrix pega o código da página e guarda o link.",
+    tree_sets_hint: "— passivas que só funcionam com esse conjunto de armas",
+    quests_title: "Recompensas de missão",
+    quests_choices: "Escolhas",
+    quests_all: "Todas",
+    quest_none: "não escolhido",
+    quest_off: "não obtida",
+    tip_tiers: "T1 é o melhor tier · P / S: prefixo / sufixo",
+    tip_essence_fmt: "obtido com: {}",
+    w_physical: "Dano físico",
+    w_elemental: "Dano elemental",
+    w_chaos: "Dano de caos",
+    w_crit: "Chance de acerto crítico",
+    w_aps: "Ataques por segundo",
     ..EN
 };

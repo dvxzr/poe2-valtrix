@@ -388,6 +388,9 @@ pub static TR: Tr = Tr {
     reason_few_close_fmt: "Seulement {} annonces proches (mêmes paliers de mods clés) — la fourchette est large, regardez les lots les plus proches\u{a0}; le plus proche demande {}",
     reason_floor_fmt: "Tous les analogues trouvés sont plus faibles que cet objet — il vaut sans doute au moins {}",
     step_any_of_fmt: "Au moins {} parmi\u{a0}: {}",
+    s_font: "Police",
+    s_font_game: "Style du jeu",
+    s_font_clean: "Simple, comme sur poe.ninja",
     ..EN
 };
 

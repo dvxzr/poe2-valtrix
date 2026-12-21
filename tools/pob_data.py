@@ -388,6 +388,26 @@ def tree(src, version):
     }
 
 
+def quests(src):
+    """Quest rewards Path of Building keeps in its configuration (`Data/QuestRewards.lua`,
+    the entries with `useConfig`): a fixed stat, or a choice between options. The
+    configuration key is `quest<Description><Area><Info>`."""
+    out = []
+    for q in seq(read_lua_return(os.path.join(src, "src", "Data", "QuestRewards.lua"))):
+        if q.get("useConfig") is not True:
+            continue
+        clean = lambda text: "\n".join(l.strip() for l in text.splitlines() if l.strip())
+        e = {"a": q["Act"], "d": q["Description"], "area": q["Area"], "info": q["Info"]}
+        if q.get("Options"):
+            e["opts"] = [clean(o) for o in seq(q["Options"])]
+        elif q.get("Stat"):
+            e["stat"] = clean(q["Stat"])
+        else:
+            continue
+        out.append(e)
+    return out
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
@@ -401,7 +421,7 @@ def main():
     )
     version = args[2] if len(args) > 2 else versions[-1]
     os.makedirs(out, exist_ok=True)
-    for name, data in (("gems.json", gems(src)), ("tree.json", tree(src, version))):
+    for name, data in (("gems.json", gems(src)), ("tree.json", tree(src, version)), ("quests.json", quests(src))):
         path = os.path.join(out, name)
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f, ensure_ascii=False, separators=(",", ":"))

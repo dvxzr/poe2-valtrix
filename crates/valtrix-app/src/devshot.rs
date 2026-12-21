@@ -7,7 +7,7 @@
 //! (Build page state; default `pob`: the synthetic PoB code; `last`: the build saved on this PC, for local review
 //! only; `compare` / `edit` / `nomine`: the demo build library comparing with a synthetic target; `view`: that
 //! target on its own page; `pair`: two saved builds compared; `library`: adding a build),
-//! `VALTRIX_DEV_TAB=skills|tree|steps|gear` (Build page: scroll to that section; Crafting page: `db|paste|empty|assist`,
+//! `VALTRIX_DEV_TAB=skills|quests|tree|steps|gear` (Build page: scroll to that section; Crafting page: `db|paste|empty|assist`,
 //! or `peek`: the crafting assistant's card in the overlay; `VALTRIX_DEV_RUN=1` with `assist`: the whole craft played),
 //! `VALTRIX_DEV_WEAPON_SET=2` (Build page: the paper doll on weapon set II), `VALTRIX_DEV_ZOOM=<k>`
 //! (passive tree zoom after fitting),
@@ -43,6 +43,24 @@ pub struct DevShot {
     checked: bool,
     requested: bool,
     saved: Arc<AtomicUsize>,
+}
+
+/// `VALTRIX_DEV_TIP=<slot>` (`Weapon`, `Helm`, …): the Build page shows that slot's item tooltip without
+/// a pointer over it.
+pub fn tip() -> Option<&'static str> {
+    static TIP: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    TIP.get_or_init(|| {
+        std::env::var("VALTRIX_DEV_TIP")
+            .ok()
+            .filter(|_| std::env::var_os("VALTRIX_DEV_SHOT").is_some())
+    })
+    .as_deref()
+}
+
+/// `VALTRIX_DEV_FONT=clean`: the plain interface font for this run (not saved).
+pub fn font() -> Option<valtrix_core::config::FontChoice> {
+    (std::env::var_os("VALTRIX_DEV_SHOT").is_some() && std::env::var("VALTRIX_DEV_FONT").is_ok_and(|v| v == "clean"))
+        .then_some(valtrix_core::config::FontChoice::Clean)
 }
 
 /// `VALTRIX_DEV_TALL=1`: windows grow to their full content height (review shots).

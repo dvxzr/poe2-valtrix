@@ -96,19 +96,19 @@ fn fit(m: ModIdx, lines: &[&ModLine]) -> Option<(i32, Vec<f64>)> {
     Some((score, values))
 }
 
-struct Want<'a> {
-    base: usize,
-    kinds: &'a [ModKind],
-    side: Option<Side>,
-    name: Option<&'a str>,
-    tier: Option<u32>,
+pub(crate) struct Want<'a> {
+    pub(crate) base: usize,
+    pub(crate) kinds: &'a [ModKind],
+    pub(crate) side: Option<Side>,
+    pub(crate) name: Option<&'a str>,
+    pub(crate) tier: Option<u32>,
 }
 
 /// Ranking of a candidate: name match, on the base, value fit, tier closeness.
 type Rank = (i32, i32, i32, i32);
 
 /// Best bundled modifier for these lines.
-fn best(want: &Want, lines: &[&ModLine]) -> Option<(ModIdx, Vec<f64>)> {
+pub(crate) fn best(want: &Want, lines: &[&ModLine]) -> Option<(ModIdx, Vec<f64>)> {
     let first = lines.first()?;
     let cands = by_template().get(&first.template)?;
     let pool = base_pool(want.base);
@@ -281,7 +281,7 @@ pub fn import_text(text: &str) -> Result<Imported, ImportError> {
 
 /// The base by exact base type, else the longest base name inside the item name
 /// (magic items in the plain format).
-fn find_base(base_type: Option<&str>, name: Option<&str>) -> Option<usize> {
+pub(crate) fn find_base(base_type: Option<&str>, name: Option<&str>) -> Option<usize> {
     let d = data();
     if let Some(b) = base_type.and_then(|b| d.base_by_name(b.trim())) {
         return Some(b);

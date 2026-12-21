@@ -26,6 +26,7 @@ mod gear;
 mod gems;
 pub(crate) mod library;
 mod power;
+mod quests;
 mod sheet;
 mod similar;
 pub(crate) mod strings;
@@ -368,7 +369,7 @@ impl BuildPage {
             _ => CharTab::Character,
         };
         self.dev_similar = tab.strip_prefix("similar").map(|n| n.parse().unwrap_or(0));
-        self.dev_focus = Some(tab).filter(|v| matches!(v.as_str(), "skills" | "tree" | "steps" | "gear"));
+        self.dev_focus = Some(tab).filter(|v| matches!(v.as_str(), "skills" | "quests" | "tree" | "steps" | "gear"));
         self.tree.dev_zoom = std::env::var("VALTRIX_DEV_ZOOM")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -1520,6 +1521,8 @@ impl BuildPage {
                 });
             });
         }
+        self.dev_scroll(ui, "quests");
+        quests::quests_card(ui, s, ch);
         ui.add_space(20.0);
         self.dev_scroll(ui, "skills");
         gems::skills_section(ui, t, s, lang, &self.icons, ch, self.weapon_set, calc);

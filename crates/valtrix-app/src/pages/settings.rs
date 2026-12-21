@@ -5,8 +5,8 @@ pub mod strings;
 
 use egui::{RichText, Slider, Ui};
 use valtrix_core::config::{
-    AppearanceConfig, CopyMode, DisplayCurrency, GlowPreset, HotkeyConfig, Language, NetworkMode, OverlayAnchor,
-    OverlayConfig, OverlayStyle, PriceCheckConfig, ThemeId, to_hex,
+    AppearanceConfig, CopyMode, DisplayCurrency, FontChoice, GlowPreset, HotkeyConfig, Language, NetworkMode,
+    OverlayAnchor, OverlayConfig, OverlayStyle, PriceCheckConfig, ThemeId, to_hex,
 };
 use valtrix_poe_data::trade_data::{LEAGUES, latest_league};
 
@@ -680,6 +680,15 @@ impl ValtrixApp {
             ui.add_space(4.0);
         }
         ui.add_space(8.0);
+
+        caption(ui, t.s_font);
+        ui.add_space(2.0);
+        segmented(
+            ui,
+            &mut a.font,
+            &[(FontChoice::Game, t.s_font_game), (FontChoice::Clean, t.s_font_clean)],
+        );
+        ui.add_space(12.0);
 
         let neon = a.theme.neon();
         caption(ui, if neon { t.s_glow_color } else { t.s_accent });

@@ -385,6 +385,23 @@ pub struct TreeSpec {
     /// Attribute chosen on allocated "+5 to any Attribute" nodes (PoB
     /// `<Overrides><AttributeOverride strNodes dexNodes intNodes>`).
     pub attributes: Vec<(u32, Attribute)>,
+    /// Passives allocated for one weapon set only: (node id, set 1–3). They are in
+    /// [`Self::nodes`] as well (PoB `<Spec><WeaponSet1 nodes>`).
+    pub weapon_sets: Vec<(u32, u8)>,
+}
+
+/// A quest's permanent reward, as Path of Building's configuration has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuestReward {
+    /// `Act 2`, `Interlude 3`.
+    pub act: String,
+    pub area: String,
+    /// The quest or boss (`Medallion`, `Beira`).
+    pub info: String,
+    /// The reward's lines; empty = not taken / nothing chosen.
+    pub stats: Vec<String>,
+    /// The reward is a choice between options.
+    pub choice: bool,
 }
 
 /// An attribute passive's choice.
@@ -421,6 +438,8 @@ pub struct Character {
     pub pob_xml: Option<std::sync::Arc<str>>,
     /// The author's notes (Path of Building's Notes tab), colour codes removed.
     pub notes: String,
+    /// Quest rewards (Path of Building builds whose configuration has them).
+    pub quests: Vec<QuestReward>,
 }
 
 impl Character {
@@ -622,6 +641,7 @@ pub fn parse_character(text: &str) -> Result<Character, ParseError> {
         weapon_set: 0,
         pob_xml: None,
         notes: String::new(),
+        quests: Vec::new(),
     })
 }
 

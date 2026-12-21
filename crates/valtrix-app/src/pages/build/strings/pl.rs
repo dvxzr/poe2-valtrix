@@ -474,5 +474,18 @@ pub static BT: Bt = Bt {
     refresh_page_tip_fmt: "Otwiera stronę {} na poe.ninja, pobiera kod i zamyka kartę. Nazwa, notatka i odhaczone kroki zostają.",
     add_page_open: "Otwórz stronę",
     add_page_fmt: "{} na poe.ninja: Valtrix pobierze kod ze strony i zapamięta link.",
+    tree_sets_hint: "— pasywki działające tylko z tym zestawem broni",
+    quests_title: "Nagrody za zadania",
+    quests_choices: "Wybory",
+    quests_all: "Wszystkie",
+    quest_none: "nie wybrano",
+    quest_off: "nie zdobyto",
+    tip_tiers: "T1 to najlepszy tier · P / S: prefiks / sufiks",
+    tip_essence_fmt: "uzyskano: {}",
+    w_physical: "Obrażenia fizyczne",
+    w_elemental: "Obrażenia od żywiołów",
+    w_chaos: "Obrażenia od chaosu",
+    w_crit: "Szansa na trafienie krytyczne",
+    w_aps: "Ataki na sekundę",
     ..EN
 };

@@ -13,3 +13,6 @@ pob-target.xml        A second synthetic build in the same format (a stronger
                       and developer screenshots. Its Flame Wall group is enabled
                       on weapon set I only (set1="true" set2="false"), to show
                       per-skill weapon sets.
+                      Both builds have passives allocated for one weapon set
+                      (<WeaponSet1> / <WeaponSet2> in the <Spec>) and quest
+                      reward choices in the <Config>.

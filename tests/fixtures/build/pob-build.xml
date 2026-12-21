@@ -54,6 +54,8 @@
 			<Overrides>
 				<AttributeOverride dexNodes="10156,14654,18407,18448,19240" intNodes="20874,22419,22558,22616,27296,30141,30555,30979,32194,39037,42736,44733,46358,47263,47555,49357,51052,53697,53960,55933,56216,58295,59777,59785,59795,60685" strNodes="1200,1826,3041,4203,6744,9485"/>
 			</Overrides>
+			<WeaponSet1 nodes="4739,22419,18407"/>
+			<WeaponSet2 nodes="44871,56216,9485"/>
 		</Spec>
 		<Spec title="Levelling" treeVersion="1_0" classId="1" ascendClassId="1" nodes="54447,1826,2254">
 			<Sockets/>
@@ -290,5 +292,10 @@
 		</SkillSet>
 	</Skills>
 	<Notes>Synthetic test build — no real character.</Notes>
-	<Config activeConfigSet="1"/>
+	<Config activeConfigSet="1">
+		<ConfigSet id="1" title="Default">
+			<Input name="questAct 2Valley of the TitansMedallion" string="30% increased Charm Charges Gained&#10;&#9;+1 Charm Slot"/>
+			<Input name="questAct 3Venom CryptsVenom Draught" string="25% increased Stun Threshold"/>
+		</ConfigSet>
+	</Config>
 </PathOfBuilding2>
