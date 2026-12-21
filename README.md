@@ -108,15 +108,23 @@ Everything you would see on a character screen is on one page:
 
 - **Paper doll** with weapon sets I / II and real item art. Click any item to find
   similar ones: pick the base, DPS or defences and mods, then open the trade search.
+- **Item tooltips** with each modifier's tier, prefix / suffix mark and the rune or
+  essence it comes from; a weapon shows its damage and DPS by damage type.
 - **Character sheet**: life, ES, mana, spirit, defences, maximum hit taken and
   resistances.
 - **Skills** with gem art, DPS, damage split and damage types, and the weapon set each
   skill is enabled in.
-- **Passive tree** with allocated nodes, keystones and chosen attributes.
+- **Passive tree** with allocated nodes, keystones, chosen attributes and the passives
+  of each weapon set in their own colours.
+- **Quest rewards** the character chose, for builds whose configuration lists them.
 - **Calculations** by the embedded Path of Building engine: Defence (effective HP,
   maximum hit, mitigation), Passives (the best next points, as a heat map on the
   tree), Supports (what each support gives a skill) and Conditions (boss and
   enemy settings for the calculation).
+
+<img src="docs/screenshots/build-tooltip.png" alt="Item tooltip on the Build page: modifier tiers, prefix and suffix marks, rune pictures" width="860">
+
+<img src="docs/screenshots/build-tree.png" alt="Passive tree with the passives of weapon sets I and II in their own colours" width="860">
 
 #### Build library and comparison
 
@@ -335,6 +343,8 @@ Options:
 - `VALTRIX_DEV_TAB=…` (section or sub-tab)
 - `VALTRIX_DEV_THEME=valtrix|abyss|forge|venom|graphite|midnight|nord|exile`
 - `VALTRIX_DEV_LANG=en|ru|uk|de|fr|es|pt_br|pl`
+- `VALTRIX_DEV_TIP=<slot>` (Build page: that slot's item tooltip, e.g. `BodyArmour`),
+  `VALTRIX_DEV_FONT=clean`
 - `VALTRIX_DEV_TALL=1`, `VALTRIX_DEV_WIDTH=<px>`, `VALTRIX_DEV_ITEM=<n>`,
   `VALTRIX_DEV_OPEN=1`, `VALTRIX_DEV_LOG=off`
 - `VALTRIX_DEV_UPDATE=available|downloading|ready|error|uptodate|checking` (fake release)

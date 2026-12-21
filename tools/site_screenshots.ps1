@@ -46,18 +46,20 @@ function Invoke-Shot([string]$Name, [hashtable]$Vars) {
     return $out
 }
 
-# Top-left crop of a screenshot, saved as JPEG or PNG by the name of $Out.
-function Save-Crop([string]$Png, [string]$Out, [int]$Width, [int]$Height) {
+# A crop of a screenshot (from its top-left corner unless $Left / $Top say otherwise), saved
+# as JPEG or PNG by the name of $Out.
+function Save-Crop([string]$Png, [string]$Out, [int]$Width, [int]$Height, [int]$Left = 0, [int]$Top = 0) {
     if (-not (Test-Path $Png)) { throw "missing screenshot: $Png" }
     $src = [System.Drawing.Image]::FromFile($Png)
     try {
-        if ($src.Width -lt $Width -or $src.Height -lt $Height) {
-            throw "$Png is $($src.Width)x$($src.Height), expected at least ${Width}x$Height"
+        if ($src.Width -lt $Left + $Width -or $src.Height -lt $Top + $Height) {
+            throw "$Png is $($src.Width)x$($src.Height), expected at least $($Left + $Width)x$($Top + $Height)"
         }
         $bmp = New-Object System.Drawing.Bitmap $Width, $Height
         $g = [System.Drawing.Graphics]::FromImage($bmp)
         $rect = New-Object System.Drawing.Rectangle 0, 0, $Width, $Height
-        $g.DrawImage($src, $rect, $rect, [System.Drawing.GraphicsUnit]::Pixel)
+        $from = New-Object System.Drawing.Rectangle $Left, $Top, $Width, $Height
+        $g.DrawImage($src, $rect, $from, [System.Drawing.GraphicsUnit]::Pixel)
         if ($Out.EndsWith(".png")) {
             $bmp.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
         } else {
@@ -80,6 +82,10 @@ $pages = @(
     # The economy page needs a few seconds to load its data and icons.
     @{ name = "economy"; readme = "economy"; vars = @{ VALTRIX_DEV_PAGE = "economy"; VALTRIX_DEV_SHOT_AT = "7" } },
     @{ name = "build"; readme = "build"; vars = @{ VALTRIX_DEV_PAGE = "build" } },
+    # Parts of the Build page, cut out of the whole page (left / top / width / height). The item tooltip is
+    # shown without a pointer over the slot; the tree is the card under the skills.
+    @{ name = "tooltip"; readme = "build-tooltip"; site = $false; left = 240; top = 530; width = 864; height = 670; vars = @{ VALTRIX_DEV_PAGE = "build"; VALTRIX_DEV_TIP = "BodyArmour"; VALTRIX_DEV_TALL = "1" } },
+    @{ name = "tree"; readme = "build-tree"; site = $false; left = 240; top = 470; width = 864; height = 690; vars = @{ VALTRIX_DEV_PAGE = "build"; VALTRIX_DEV_TAB = "tree"; VALTRIX_DEV_TALL = "1" } },
     @{ name = "compare"; readme = "build-compare"; site = $false; vars = @{ VALTRIX_DEV_PAGE = "build"; VALTRIX_DEV_BUILD = "compare" } },
     @{ name = "craft"; readme = "crafting"; vars = @{ VALTRIX_DEV_PAGE = "craft" } },
     # The assistant with a pasted item and two goals, down to the "usable now" row.
@@ -91,8 +97,11 @@ foreach ($p in $pages) {
     $dir = Invoke-Shot $p.name $p.vars
     $hub = Join-Path $dir "hub.png"
     $h = if ($p.height) { $p.height } else { $PageHeight }
-    if ($p.site -ne $false) { Save-Crop $hub (Join-Path $img "$($p.name).jpg") 1120 $h }
-    Save-Crop $hub (Join-Path $docs "$($p.readme).png") 1120 $h
+    $w = if ($p.width) { $p.width } else { 1120 }
+    $left = if ($p.left) { $p.left } else { 0 }
+    $top = if ($p.top) { $p.top } else { 0 }
+    if ($p.site -ne $false) { Save-Crop $hub (Join-Path $img "$($p.name).jpg") $w $h $left $top }
+    Save-Crop $hub (Join-Path $docs "$($p.readme).png") $w $h $left $top
 }
 
 $dir = Invoke-Shot "overlay" @{ VALTRIX_DEV_PAGE = "pricecheck"; VALTRIX_DEV_ITEM = "0"; VALTRIX_DEV_TALL = "1"; VALTRIX_DEV_STYLE = "detailed" }
