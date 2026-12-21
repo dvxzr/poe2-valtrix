@@ -408,6 +408,22 @@ def quests(src):
     return out
 
 
+def runes(src):
+    """Rune / soul core / idol name → the modifier lines it gives, over every kind of
+    item it fits (`Data/ModRunes.lua`). Tells which socketed item a line comes from."""
+    out = {}
+    for name, slots in read_lua_return(os.path.join(src, "src", "Data", "ModRunes.lua")).items():
+        lines = []
+        for slot in slots.values():
+            for line in seq(slot):
+                for part in str(line).splitlines():
+                    if part.strip() and part.strip() not in lines:
+                        lines.append(part.strip())
+        if lines:
+            out[name] = lines
+    return dict(sorted(out.items()))
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
@@ -421,7 +437,8 @@ def main():
     )
     version = args[2] if len(args) > 2 else versions[-1]
     os.makedirs(out, exist_ok=True)
-    for name, data in (("gems.json", gems(src)), ("tree.json", tree(src, version)), ("quests.json", quests(src))):
+    for name, data in (("gems.json", gems(src)), ("tree.json", tree(src, version)), ("quests.json", quests(src)),
+                       ("runes.json", runes(src))):
         path = os.path.join(out, name)
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(data, f, ensure_ascii=False, separators=(",", ":"))

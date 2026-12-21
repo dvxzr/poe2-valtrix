@@ -174,7 +174,7 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
             }
             let info = read.as_ref().and_then(|r| r.lines.get(i)?.as_ref());
             tiers |= info.is_some_and(|l| l.tier.is_some());
-            mod_row(ui, s, *kind, text, info);
+            mod_row(ui, s, icons, item, *kind, text, info);
         }
         if let Some(st) = weapon.filter(|st| st.dps() > 0.0) {
             sep(ui);
@@ -310,7 +310,7 @@ fn element_job(text: &str, color: Color32, size: f32) -> LayoutJob {
 }
 
 /// Width of the columns beside the modifier lines (tier left, prefix / suffix right).
-const GUTTER: f32 = 30.0;
+const GUTTER: f32 = 40.0;
 
 /// Colour of a tier badge: the best tiers stand out.
 fn tier_color(tier: u32, of: u32) -> Color32 {
@@ -322,9 +322,10 @@ fn tier_color(tier: u32, of: u32) -> Color32 {
     }
 }
 
-/// A modifier line between its tier (left) and prefix / suffix mark (right); under an
-/// essence-only modifier, the essence it comes from.
-fn mod_row(ui: &mut Ui, s: &Bt, kind: ModKind, en: &str, info: Option<&LineInfo>) {
+/// A modifier line between its tier (left) and, on the right, its prefix / suffix mark
+/// and what it came from: the socketed rune's picture, or the essence's (named under
+/// the line too).
+fn mod_row(ui: &mut Ui, s: &Bt, icons: &Icons, item: &Item, kind: ModKind, en: &str, info: Option<&LineInfo>) {
     let width = ui.available_width();
     let mut job = element_job(&gt::stat(en), mod_color(kind), 12.5);
     job.wrap.max_width = width - GUTTER * 2.0;
@@ -343,8 +344,26 @@ fn mod_row(ui: &mut Ui, s: &Bt, kind: ModKind, en: &str, info: Option<&LineInfo>
         }
         p.galley(r.center() - g.size() / 2.0, g, color);
     };
-    let left = rect.left() + GUTTER / 2.0 - 4.0;
-    let right = rect.right() - GUTTER / 2.0 + 4.0;
+    let left = rect.left() + GUTTER / 2.0 - 8.0;
+    // The source's picture at the edge, the prefix / suffix mark beside it.
+    let source = match (kind, info) {
+        (ModKind::Rune, _) => {
+            valtrix_build::data::rune_for_line(&item.socketed, en).map(|rune| IconKey::Socketable(rune.to_owned()))
+        }
+        (_, Some(l)) if !l.continued => l.essence.map(|e| IconKey::Essence(e.to_owned())),
+        _ => None,
+    };
+    let picture = source.and_then(|key| icons.get(ui.ctx(), &key));
+    if let Some(tex) = picture {
+        let r = Rect::from_center_size(pos2(rect.right() - 9.0, mid), vec2(18.0, 18.0));
+        p.image(
+            tex,
+            r,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    }
+    let right = rect.right() - 28.0;
     match (info, kind) {
         (Some(l), _) if !l.continued => {
             match l.tier {
@@ -361,7 +380,7 @@ fn mod_row(ui: &mut Ui, s: &Bt, kind: ModKind, en: &str, info: Option<&LineInfo>
                 badge(right, side, skin().text_faint, false);
             }
         }
-        (None, ModKind::Rune) => badge(left, "R", MOD_ENCHANT.gamma_multiply(0.8), false),
+        (None, ModKind::Rune) if picture.is_none() => badge(left, "R", MOD_ENCHANT.gamma_multiply(0.8), false),
         _ => {}
     }
     if let Some(essence) = info.filter(|l| !l.continued).and_then(|l| l.essence) {

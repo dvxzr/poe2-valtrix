@@ -1,4 +1,4 @@
-"""Downloads the item, unique and skill gem art the Build page shows, for
+"""Downloads the item, unique, skill gem, rune and essence art the Build page shows, for
 `cargo run -p valtrix-app --example pack_icons` to downscale and pack.
 
 Developer-side, run once per game patch; the app itself never downloads art.
@@ -21,7 +21,8 @@ Usage (stdlib only):
   python -I tools/repoe_icons.py [--out target/icon-src] [--limit N] [--refresh-json]
 
 Writes `<out>/manifest.json`: {"commit", "version", "names": {"base:<base type>" |
-"unique:<unique name>" | "gem:<gem name>": "<art path>.dds"}} and the art as
+"unique:<unique name>" | "gem:<gem name>" | "socket:<rune, soul core or idol>" |
+"essence:<essence>": "<art path>.dds"}} and the art as
 `<out>/art/<art path>.webp`.
 """
 
@@ -91,6 +92,18 @@ def manifest(out, refresh):
         dds = (b.get("visual_identity") or {}).get("dds_file")
         if dds and b.get("name"):
             names.setdefault("base:" + b["name"], dds)
+    # What a modifier came from (the Build page's item tooltip): the socketed rune,
+    # soul core or idol, and the essence.
+    for b in bases.values():
+        if b.get("release_state") == "unreleased" or not b.get("name"):
+            continue
+        dds = (b.get("visual_identity") or {}).get("dds_file")
+        if not dds:
+            continue
+        if b.get("item_class") == "SoulCore":
+            names.setdefault("socket:" + b["name"], dds)
+        elif b.get("item_class") == "StackableCurrency" and "Essence of" in b["name"]:
+            names.setdefault("essence:" + b["name"], dds)
     for u in uniques.values():
         if u.get("is_alternate_art"):
             continue
@@ -124,7 +137,7 @@ def main():
     if limit is not None:
         # A few of each kind, to check the mapping.
         picked = {}
-        for kind in ("base:", "unique:", "gem:"):
+        for kind in ("base:", "unique:", "gem:", "socket:", "essence:"):
             for k in sorted(n for n in names if n.startswith(kind))[: max(1, limit // 3)]:
                 picked[k] = names[k]
         names = picked

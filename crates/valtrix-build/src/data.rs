@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 const GEMS_JSON: &str = include_str!("../data/gems.json");
 const TREE_JSON: &str = include_str!("../data/tree.json");
+const RUNES_JSON: &str = include_str!("../data/runes.json");
 
 // ---------------------------------------------------------------------------
 // Gems
@@ -350,6 +351,42 @@ pub struct TreeSummary<'a> {
     pub unknown: usize,
 }
 
+/// A modifier line's shape: its numbers replaced by `#`, lower case.
+fn line_shape(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut in_number = false;
+    for c in line.trim().chars() {
+        if c.is_ascii_digit() || (in_number && c == '.') {
+            if !in_number {
+                out.push('#');
+            }
+            in_number = true;
+        } else {
+            in_number = false;
+            out.extend(c.to_lowercase());
+        }
+    }
+    out
+}
+
+/// The rune, soul core or idol among an item's `socketed` ones that gives the modifier
+/// `line` (Path of Building's `Data/ModRunes.lua`; several of the same rune add up, so
+/// lines are compared by shape). `None` when none of them has such a line.
+pub fn rune_for_line<'a>(socketed: &'a [String], line: &str) -> Option<&'a str> {
+    static RUNES: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
+    let runes = RUNES.get_or_init(|| {
+        let raw: HashMap<String, Vec<String>> = serde_json::from_str(RUNES_JSON).unwrap_or_default();
+        raw.into_iter()
+            .map(|(name, lines)| (name, lines.iter().map(|l| line_shape(l)).collect()))
+            .collect()
+    });
+    let shape = line_shape(line);
+    socketed
+        .iter()
+        .find(|name| runes.get(name.as_str()).is_some_and(|l| l.contains(&shape)))
+        .map(String::as_str)
+}
+
 /// The bundled passive tree (parsed on first use).
 pub fn passive_tree() -> &'static PassiveTree {
     static TREE: OnceLock<PassiveTree> = OnceLock::new();
@@ -409,6 +446,22 @@ pub fn passive_tree() -> &'static PassiveTree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runes_by_line() {
+        let socketed = vec!["Greater Iron Rune".to_owned(), "Greater Desert Rune".to_owned()];
+        // Two of the same rune add up: the numbers differ, the shape does not.
+        assert_eq!(
+            rune_for_line(&socketed, "+36% to Fire Resistance"),
+            Some("Greater Desert Rune")
+        );
+        assert_eq!(
+            rune_for_line(&socketed, "20% increased Physical Damage"),
+            Some("Greater Iron Rune")
+        );
+        assert_eq!(rune_for_line(&socketed, "+30 to maximum Life"), None);
+        assert_eq!(rune_for_line(&[], "+36% to Fire Resistance"), None);
+    }
 
     #[test]
     fn gem_data() {

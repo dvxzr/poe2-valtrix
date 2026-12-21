@@ -7,7 +7,7 @@
 //! ```
 //!
 //! Item art is kept up to 192 px on its long side (aspect kept: weapons are tall),
-//! skill gem icons to 48 px; each is stored as a 128-colour PNG (or a lossless WebP
+//! skill gem icons to 48 px, runes and essences to 40 px; each is stored as a 128-colour PNG (or a lossless WebP
 //! when that is smaller). The passive tree sprite sheets of Path of
 //! Building (`src/TreeData/<version>/skills.webp`, `frame.webp`) are stored as they
 //! are, because the sprite rectangles in `valtrix-build/data/tree.json` refer to
@@ -31,6 +31,8 @@ type Image = (Vec<u8>, u32, u32);
 const LONG_SIDE: u32 = 192;
 /// Skill gem icons are drawn at 44 px at most.
 const GEM_SIDE: u32 = 48;
+/// Runes, soul cores and essences are drawn at 18 px beside a modifier.
+const MARK_SIDE: u32 = 40;
 /// Palette size of the PNGs (128 keeps the art clean at this size).
 const COLORS: usize = 128;
 const OUT: &str = "crates/valtrix-app/assets/icons/icons.pack";
@@ -65,6 +67,8 @@ fn main() {
         raw_bytes += bytes.len();
         let side = if art.contains("/SkillIcons/") {
             GEM_SIDE
+        } else if name.starts_with("socket:") || name.starts_with("essence:") {
+            MARK_SIDE
         } else {
             LONG_SIDE
         };

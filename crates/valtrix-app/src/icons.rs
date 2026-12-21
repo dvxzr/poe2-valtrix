@@ -1,7 +1,7 @@
 //! Icon layer: item, unique, gem and passive tree art as egui textures.
 //!
 //! The art ships in one bundled pack (`assets/icons/icons.pack`, built by
-//! `tools/repoe_icons.py` + `examples/pack_icons.rs`): item / unique / skill gem art
+//! `tools/repoe_icons.py` + `examples/pack_icons.rs`): item / unique / skill gem / rune / essence art
 //! extracted via RePoE and Path of Building's passive tree sprite sheets, all
 //! © Grinding Gear Games (see `assets/icons/SOURCE.txt`). Nothing is downloaded at
 //! runtime. An image is decoded on first use on a background thread (the UI never
@@ -12,7 +12,8 @@
 //! `u32 offset, u32 length, u16 width, u16 height` (offsets into the data block),
 //! `u32` name count, per name `u16 length, UTF-8 name, u32 image index`, then the
 //! image data (WebP). Names: `base:<base type>`, `unique:<unique name>`,
-//! `gem:<gem name>`, `sheet:tree-icons`, `sheet:tree-frames`.
+//! `gem:<gem name>`, `socket:<rune, soul core or idol>`, `essence:<essence>`,
+//! `sheet:tree-icons`, `sheet:tree-frames`.
 
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -38,6 +39,10 @@ pub enum IconKey {
     Unique(String),
     /// Gem name (`Fireball`, `Fire Penetration II`).
     Gem(String),
+    /// Rune, soul core or idol (`Greater Desert Rune`).
+    Socketable(String),
+    /// Essence (`Perfect Essence of Flames`).
+    Essence(String),
     Sheet(Sheet),
 }
 
@@ -55,6 +60,8 @@ impl IconKey {
             IconKey::Base(n) => format!("base:{n}"),
             IconKey::Unique(n) => format!("unique:{n}"),
             IconKey::Gem(n) => format!("gem:{n}"),
+            IconKey::Socketable(n) => format!("socket:{n}"),
+            IconKey::Essence(n) => format!("essence:{n}"),
             IconKey::Sheet(Sheet::TreeIcons) => "sheet:tree-icons".into(),
             IconKey::Sheet(Sheet::TreeFrames) => "sheet:tree-frames".into(),
         }
