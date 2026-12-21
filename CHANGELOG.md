@@ -42,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   per second and DPS split by damage type. Fire, cold, lightning and chaos are written in
   their colours.
 - **Settings › Appearance: the interface font.** Besides the game-style small capitals there
-  is a plain font (Noto Sans), as on poe.ninja.
+  is a plain font (Noto Sans).
 
 ## [0.2.20]
 

@@ -250,7 +250,7 @@ pub enum FontChoice {
     /// Small capitals close to the game's own (Alegreya Sans SC + Philosopher).
     #[default]
     Game,
-    /// A plain sans-serif (Noto Sans), as on poe.ninja.
+    /// A plain sans-serif (Noto Sans).
     Clean,
 }
 
