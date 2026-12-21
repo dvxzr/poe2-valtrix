@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.23]
+
+### Changed
+
+- **Build: weapon set passives** are red for set I and green for set II, as in the game. In
+  a comparison, where red and green mean refund and take, such a passive has a plain ring
+  with the set's numeral (I, II) beside it.
+- **Settings › Appearance**: the plain font is called just "Plain".
+
 ## [0.2.22]
 
 ### Added
@@ -621,7 +630,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.22...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.23...HEAD
+[0.2.23]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.22...v0.2.23
 [0.2.22]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.21...v0.2.22
 [0.2.21]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.20...v0.2.21
 [0.2.20]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.19...v0.2.20

@@ -396,7 +396,7 @@ pub static TR: Tr = Tr {
     step_any_of_fmt: "Принаймні {} з: {}",
     s_font: "Шрифт",
     s_font_game: "Ігровий",
-    s_font_clean: "Простий, як на poe.ninja",
+    s_font_clean: "Простий",
     ..EN
 };
 

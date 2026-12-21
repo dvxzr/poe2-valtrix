@@ -851,7 +851,7 @@ pub static RU: Tr = Tr {
     s_theme_calm: "Спокойные",
     s_font: "Шрифт",
     s_font_game: "Игровой",
-    s_font_clean: "Простой, как на poe.ninja",
+    s_font_clean: "Простой",
     s_accent: "Цвет акцента",
     theme_names: [
         "Valtrix",
@@ -1291,7 +1291,7 @@ pub static EN: Tr = Tr {
     s_theme_calm: "Calm",
     s_font: "Font",
     s_font_game: "Game style",
-    s_font_clean: "Plain, as on poe.ninja",
+    s_font_clean: "Plain",
     s_accent: "Accent colour",
     theme_names: [
         "Valtrix", "Abyss", "Forge", "Venom", "Graphite", "Midnight", "Nord", "Exile",

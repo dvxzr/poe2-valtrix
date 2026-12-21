@@ -261,6 +261,7 @@ impl TreeView {
                 sets: &sets,
                 target_sets: None,
                 set_colors,
+                set_paths: true,
             };
             self.canvas(ui, s, &view, asc);
             let version = valtrix_build::data::passive_tree().version.clone();
@@ -417,7 +418,7 @@ impl TreeView {
                     } else {
                         format!("{label}  {} › {}", mine_n[i], target_n[i])
                     };
-                    legend_pill(ui, &text, set_colors[i]);
+                    legend_pill(ui, &text, skin().text_dim);
                 }
                 ui.add_space(8.0);
                 ui.label(RichText::new(s.tree_controls).size(12.0).color(skin().text_faint));
@@ -471,6 +472,7 @@ impl TreeView {
                 sets: &sets,
                 target_sets: Some(&tsets),
                 set_colors,
+                set_paths: false,
             };
             self.canvas(ui, s, &view, asc);
         });
@@ -646,7 +648,7 @@ impl TreeView {
                 if set > 0 && (v.alloc.contains(&id) || v.target.is_some_and(|t| t.contains(&id))) {
                     ui.add_space(4.0);
                     let text = format!("{} {}", s.weapon_set, set_numeral(set));
-                    ui.label(sb(text.to_uppercase(), 11.0).color(v.set_colors[set as usize - 1]));
+                    ui.label(sb(text.to_uppercase(), 11.0).color(v.set_mark(set)));
                 }
                 if let Some((text, color)) = status.filter(|(t, _)| !t.is_empty()) {
                     ui.add_space(4.0);
@@ -735,6 +737,10 @@ struct View<'a> {
     /// The same for the comparison target.
     target_sets: Option<&'a HashMap<u32, u8>>,
     set_colors: [Color32; 3],
+    /// Draw a weapon set's passives and their path in the set's colour. Off in a
+    /// comparison, where red and green mean refund and take: there a passive of one
+    /// set has a plain ring and the set's numeral beside it.
+    set_paths: bool,
 }
 
 impl View<'_> {
@@ -748,10 +754,19 @@ impl View<'_> {
         }
     }
 
+    /// The colour a weapon set is named in: its own, or plain text in a comparison.
+    fn set_mark(&self, set: u8) -> Color32 {
+        if self.set_paths {
+            self.set_colors[(set.clamp(1, 3) - 1) as usize]
+        } else {
+            skin().text
+        }
+    }
+
     /// `lit`, or the weapon set's colour for a passive of one set.
     fn lit(&self, set: u8, lit: Color32) -> Color32 {
         match set {
-            1..=3 => self.set_colors[set as usize - 1],
+            1..=3 if self.set_paths => self.set_colors[set as usize - 1],
             _ => lit,
         }
     }
@@ -821,32 +836,14 @@ pub(super) fn refund_color() -> Color32 {
     DANGER
 }
 
-/// Colours of the passives allocated for weapon set I, II and III only: the first of
-/// a fixed list that are clearly apart from the accent and the comparison colours.
+/// Colours of the passives allocated for weapon set I, II and III only: red and green
+/// as in the game, blue for the third set.
 fn set_colors() -> [Color32; 3] {
-    const LIST: [Color32; 6] = [
-        Color32::from_rgb(0xff, 0x9d, 0x3c),
-        Color32::from_rgb(0x2f, 0xd8, 0xc8),
-        Color32::from_rgb(0xff, 0x70, 0xb8),
-        Color32::from_rgb(0xf2, 0xe0, 0x5a),
+    [
+        Color32::from_rgb(0xea, 0x4b, 0x3c),
+        Color32::from_rgb(0x4f, 0xcb, 0x5c),
         Color32::from_rgb(0x5a, 0xa8, 0xff),
-        Color32::from_rgb(0xb8, 0xf0, 0x5a),
-    ];
-    let dist = |a: Color32, b: Color32| {
-        (i32::from(a.r()) - i32::from(b.r())).abs()
-            + (i32::from(a.g()) - i32::from(b.g())).abs()
-            + (i32::from(a.b()) - i32::from(b.b())).abs()
-    };
-    let taken = [accent(), accent2(), take_color(), refund_color()];
-    let mut out = [LIST[0], LIST[1], LIST[2]];
-    let mut free = LIST.into_iter().filter(|c| taken.iter().all(|t| dist(*c, *t) > 130));
-    for slot in &mut out {
-        match free.next() {
-            Some(c) => *slot = c,
-            None => break,
-        }
-    }
-    out
+    ]
 }
 
 /// `I`, `II`, `III`.
@@ -963,13 +960,10 @@ fn draw_tree(
             (Some(_), None) => {}
             (None, col) => shape_node(p, n, c, r, z, on, chosen, col.unwrap_or(lit)),
         }
-        // To take or refund, and for one weapon set only: that set's ring outside.
+        // A comparison: a passive of one weapon set has a ring and the set's numeral.
         let set = v.set_of(n.id);
-        if let Some(col) = color
-            && set > 0
-            && col != v.lit(set, lit)
-        {
-            set_rings.push((c, drawn.unwrap_or(r) * 1.25 + 1.5, v.lit(set, lit)));
+        if color.is_some() && (1..=3).contains(&set) && !v.set_paths {
+            set_rings.push((c, drawn.unwrap_or(r) * 1.25 + 1.5, set));
         }
         if let Some(col) = color
             && glow_on
@@ -987,8 +981,15 @@ fn draw_tree(
         let w = if col == lit { 1.5 } else { 2.2 };
         p.circle_stroke(c, r * 0.9, Stroke::new(w, col.gamma_multiply(0.9)));
     }
-    for (c, r, col) in set_rings {
-        p.circle_stroke(c, r, Stroke::new(1.2, col));
+    for (c, r, set) in set_rings {
+        let col = v.set_mark(set);
+        p.circle_stroke(c, r, Stroke::new(1.2, col.gamma_multiply(0.85)));
+        // The numeral on a dark disc at the ring's upper right.
+        let off = (r * 0.78).max(8.0);
+        let at = c + vec2(off, -off);
+        let g = p.layout_no_wrap(set_numeral(set).to_owned(), semibold(9.0), col);
+        p.circle_filled(at, g.size().x.max(g.size().y) / 2.0 + 2.0, skin().bg0);
+        p.galley(at - g.size() / 2.0, g, col);
     }
     // Heat map: a ring around each node by how much it adds.
     if let Some(o) = v.overlay.filter(|o| !o.heat.is_empty()) {

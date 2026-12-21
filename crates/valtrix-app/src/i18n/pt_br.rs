@@ -398,7 +398,7 @@ pub static TR: Tr = Tr {
     step_any_of_fmt: "Pelo menos {} de: {}",
     s_font: "Fonte",
     s_font_game: "Estilo do jogo",
-    s_font_clean: "Simples, como no poe.ninja",
+    s_font_clean: "Simples",
     ..EN
 };
 

@@ -3212,7 +3212,7 @@ checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 
 [[package]]
 name = "valtrix-activity"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "serde",
  "serde_json",
@@ -3222,7 +3222,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-app"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "clipboard-win",
  "color_quant",
@@ -3251,7 +3251,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-build"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "base64 0.22.1",
  "directories",
@@ -3266,7 +3266,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-clientlog"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "serde",
  "tracing",
@@ -3275,7 +3275,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-core"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "directories",
  "serde",
@@ -3288,7 +3288,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-craft"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "serde",
  "serde_json",
@@ -3297,7 +3297,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-economy"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "image",
  "serde",
@@ -3309,7 +3309,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-expedition"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "flate2",
  "image",
@@ -3317,7 +3317,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-platform"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "clipboard-win",
  "global-hotkey",
@@ -3328,7 +3328,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-pobcalc"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "flate2",
  "mlua",
@@ -3339,7 +3339,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-poe-data"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "flate2",
  "serde",
@@ -3349,7 +3349,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-pricecheck"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "serde",
  "serde_json",
@@ -3363,7 +3363,7 @@ dependencies = [
 
 [[package]]
 name = "valtrix-update"
-version = "0.2.22"
+version = "0.2.23"
 dependencies = [
  "flate2",
  "serde",
