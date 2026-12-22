@@ -18,6 +18,6 @@ pub mod stats;
 pub mod watch;
 
 pub use events::{AreaKind, Event, classify, parse_event};
-pub use stats::{Activity, Character, DayStats, Session, Visit};
+pub use stats::{Activity, Character, DayStats, MapStat, Session, Visit};
 pub use valtrix_clientlog::LogTime;
 pub use watch::{Snapshot, Status, Watcher};

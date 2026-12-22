@@ -91,6 +91,13 @@ strings! {
     level_fmt: "Уровень {}", "Level {}";
 
     // Recent areas.
+    maps_title: "Карты", "Maps";
+    maps_runs: "раз", "runs";
+    maps_avg: "в среднем", "average";
+    maps_deaths: "смерти", "deaths";
+    maps_empty: "За неделю карт ещё не было", "No maps this week yet";
+    sessions_title: "Сессии", "Sessions";
+    sessions_empty: "Сессии появятся здесь, когда вы поиграете.", "Sessions show up here as you play.";
     areas_title: "Последние зоны", "Recent areas";
     areas_empty: "Зоны появятся здесь, когда вы начнёте играть.", "Areas show up here as you play.";
     area_level_fmt: "ур. {}", "lvl {}";

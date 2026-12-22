@@ -58,6 +58,13 @@ pub static DT: Dt = Dt {
     level_fmt: "Рівень {}",
 
     // Recent areas.
+    maps_title: "Карти",
+    maps_runs: "разів",
+    maps_avg: "у середньому",
+    maps_deaths: "смерті",
+    maps_empty: "Цього тижня карт ще не було",
+    sessions_title: "Сесії",
+    sessions_empty: "Сесії з’являться тут, коли ви пограєте.",
     areas_title: "Останні зони",
     areas_empty: "Зони з’являться тут, коли ви почнете грати.",
     area_level_fmt: "рів. {}",

@@ -78,7 +78,7 @@ function Save-Crop([string]$Png, [string]$Out, [int]$Width, [int]$Height, [int]$
 $pages = @(
     # readme: the file in docs/screenshots. Without site = $false the site gets the page too.
     # The whole dashboard, down to the build card.
-    @{ name = "dashboard"; readme = "dashboard"; height = 1118; vars = @{ VALTRIX_DEV_PAGE = "dashboard"; VALTRIX_DEV_TALL = "1" } },
+    @{ name = "dashboard"; readme = "dashboard"; height = 1408; vars = @{ VALTRIX_DEV_PAGE = "dashboard"; VALTRIX_DEV_TALL = "1" } },
     # The economy page needs a few seconds to load its data and icons.
     @{ name = "economy"; readme = "economy"; vars = @{ VALTRIX_DEV_PAGE = "economy"; VALTRIX_DEV_SHOT_AT = "7" } },
     @{ name = "build"; readme = "build"; vars = @{ VALTRIX_DEV_PAGE = "build" } },

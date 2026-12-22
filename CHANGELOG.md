@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.30]
+
+### Added
+
+- **Dashboard: maps.** The week's maps by name: how often each was run, how long a run
+  takes on average and how often you died there.
+- **Dashboard: sessions.** The last sessions with their length, the maps run, the time per
+  map, deaths and levels gained. The statistics are read from the log once more for both.
+
+### Fixed
+
+- **Dashboard: price checks** counts an item once a day. An item checked again (other
+  filters, a second look) was counted every time, and stood several times in the list.
+
 ## [0.2.29]
 
 ### Added
@@ -732,7 +746,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.29...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.30...HEAD
+[0.2.30]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.29...v0.2.30
 [0.2.29]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.28...v0.2.29
 [0.2.28]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.27...v0.2.28
 [0.2.27]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.26...v0.2.27
