@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.29]
+
+### Added
+
+- **Crafting assistant: the finished item.** "Find its price" makes one search on the trade
+  site, on a click: the item's base with the wanted modifiers at the wanted tier or better.
+  The cheapest listing stands next to what the craft typically costs, and the card says
+  which is cheaper. "Open on trade" only opens the same search in the browser.
+- **Crafting assistant: what your build wants.** With a saved Path of Building build,
+  "Suggest" tries every modifier that can roll on the item now and lists what each gives
+  (damage, effective HP) with its chance per use. A click on a row adds it to the goal.
+
 ## [0.2.28]
 
 ### Added
@@ -720,7 +732,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.28...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.29...HEAD
+[0.2.29]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.28...v0.2.29
 [0.2.28]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.27...v0.2.28
 [0.2.27]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.26...v0.2.27
 [0.2.26]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.25...v0.2.26

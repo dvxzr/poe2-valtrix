@@ -12,8 +12,10 @@
 //! and is labelled as one.
 
 pub(crate) mod assist;
+mod buy;
 mod card;
 mod database;
+mod fit;
 mod goal;
 pub(crate) mod history;
 mod palette;
@@ -86,6 +88,8 @@ pub struct CraftPage {
     db: database::DbState,
     goal: goal::GoalState,
     assist: assist::Assist,
+    /// The official trade source (the Price Checker's own): what a finished item costs.
+    market: Option<Arc<dyn valtrix_pricecheck::market::MarketSource>>,
     /// Developer screenshots: no network, fixture prices.
     offline: bool,
     dev_prices: Vec<Arc<Overview>>,
@@ -121,6 +125,7 @@ impl CraftPage {
             db: database::DbState::new(),
             goal: goal::GoalState::default(),
             assist: assist::Assist::default(),
+            market: None,
             offline: false,
             dev_prices: Vec::new(),
             keys: Default::default(),
@@ -154,6 +159,8 @@ impl CraftPage {
                 self.tab = Tab::Assist;
                 // `VALTRIX_DEV_RUN=1`: with the whole craft played (wait for it: `VALTRIX_DEV_SHOT_AT`).
                 self.assist.dev_run = std::env::var("VALTRIX_DEV_RUN").is_ok_and(|v| v == "1");
+                self.assist.dev_buy = self.assist.dev_run;
+                self.assist.dev_fit = self.assist.dev_run;
                 if self.assist.import(DEV_ITEM)
                     && let Some(item) = &self.assist.item
                 {
@@ -256,6 +263,7 @@ impl CraftPage {
             Tab::Sim => self.simulator(ui, t, s, lang, &league),
             Tab::Assist => {
                 let (prices, loading) = self.load_prices(&league, self.assist.wants_prices());
+                let xml = self.build_xml();
                 let c = assist::Ctx {
                     t,
                     s,
@@ -263,6 +271,15 @@ impl CraftPage {
                     icons: &self.icons,
                     prices: &prices,
                     prices_loading: loading,
+                    // Demo mode and developer screenshots stay offline: demo listings.
+                    market: self
+                        .market
+                        .clone()
+                        .filter(|_| !self.offline && !cfg.price_check.demo_mode),
+                    league: &league,
+                    max_age_days: cfg.price_check.max_listing_age_days,
+                    engine: &self.engine,
+                    xml,
                 };
                 let out = self.assist.show(ui, &c, cfg);
                 changed |= out.cfg_changed;
@@ -373,6 +390,11 @@ impl CraftPage {
     }
 
     /// The saved build's Path of Building XML (read from disk the first time).
+    /// The trade source the assistant asks for a finished item's price.
+    pub fn set_market(&mut self, market: Arc<dyn valtrix_pricecheck::market::MarketSource>) {
+        self.market = Some(market);
+    }
+
     fn build_xml(&mut self) -> Option<Arc<str>> {
         let st = self.build.state();
         if st.mine.is_none() && !st.loading && !self.build_requested && !self.offline {

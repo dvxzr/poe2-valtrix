@@ -70,6 +70,14 @@ pub fn tall() -> bool {
     std::env::var("VALTRIX_DEV_TALL").is_ok_and(|v| v == "1")
 }
 
+/// Height of a `VALTRIX_DEV_TALL=1` window: 1500, or `VALTRIX_DEV_TALL_H=<px>` for a longer page.
+pub fn tall_height() -> f32 {
+    std::env::var("VALTRIX_DEV_TALL_H")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1500.0)
+}
+
 /// `VALTRIX_DEV_WIDTH=<px>`: hub window width (narrow-layout review; the minimum is 900).
 pub fn width() -> Option<f32> {
     std::env::var("VALTRIX_DEV_WIDTH").ok()?.parse().ok()
@@ -106,7 +114,7 @@ impl DevShot {
         let t = self.started.elapsed().as_secs_f32();
         let mut check = false;
         if (tall() || width().is_some()) && t < 0.5 {
-            let h = if tall() { 1500.0 } else { 760.0 };
+            let h = if tall() { tall_height() } else { 760.0 };
             let w = width().unwrap_or(1120.0);
             ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::InnerSize(egui::vec2(w, h)));
         }

@@ -77,7 +77,7 @@ fn main() -> eframe::Result {
                     && valtrix_platform::autostart::started_by_windows()
                     && std::env::var_os("VALTRIX_DEV_SHOT").is_none()),
             )
-            .with_inner_size([1120.0, if devshot::tall() { 1500.0 } else { 760.0 }])
+            .with_inner_size([1120.0, if devshot::tall() { devshot::tall_height() } else { 760.0 }])
             .with_min_inner_size([900.0, 600.0])
             // Own rounded chrome (see app.rs `window_chrome`): no Windows title bar.
             .with_decorations(false)

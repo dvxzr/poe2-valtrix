@@ -374,6 +374,50 @@ strings! {
         "no way right now";
     as_usable: "Можно применить сейчас",
         "Usable now";
+    as_buy_title: "Готовый предмет",
+        "The finished item";
+    as_buy_hint: "Один поиск на трейде по клику: эта база с нужными модами нужного тира или лучше.",
+        "One search on the trade site, on a click: this base with the wanted modifiers at the wanted tier or better.";
+    as_buy_btn: "Узнать цену",
+        "Find its price";
+    as_buy_open: "Открыть на трейде",
+        "Open on trade";
+    as_buy_running: "Ищу…",
+        "Searching…";
+    as_buy_none: "Таких лотов нет",
+        "No such listings";
+    as_buy_found_fmt: "от {} ex · лотов: {}",
+        "from {} ex · {} listed";
+    as_buy_demo: "Демо-данные, не рынок.",
+        "Demo data, not the market.";
+    as_buy_cheaper_fmt: "Купить дешевле: крафт обычно стоит {} ex (оценка).",
+        "Buying is cheaper: the craft typically costs {} ex (an estimate).";
+    as_craft_cheaper_fmt: "Крафт дешевле: обычно {} ex (оценка).",
+        "Crafting is cheaper: typically {} ex (an estimate).";
+    as_buy_need_run: "Проиграйте крафт выше, чтобы сравнить цены.",
+        "Play the craft above to compare the two prices.";
+    as_buy_unmapped_fmt: "Строк цели, которых нет в поиске трейда: {}. Поиск шире, чем цель.",
+        "Wanted lines the trade site cannot be searched by: {}. The search is wider than the goal.";
+    as_buy_no_search: "Ни одного из нужных модов нельзя искать на трейде.",
+        "None of the wanted modifiers can be searched on the trade site.";
+    as_fit_title: "Что хотеть для билда",
+        "What your build wants";
+    as_fit_hint: "Path of Building примеряет к вашему билду каждый мод, который может выпасть сейчас: лучший тир для уровня предмета, середина ролла.",
+        "Path of Building tries every modifier that can roll now on your build: the best tier for the item level, the middle of its roll.";
+    as_fit_btn: "Подобрать",
+        "Suggest";
+    as_fit_running_fmt: "Считаю: {} из {}",
+        "Calculating: {} of {}";
+    as_fit_none: "Ни один доступный мод заметно не меняет билд.",
+        "No modifier that can roll changes the build noticeably.";
+    as_fit_no_slot: "Сейчас на предмет нельзя добавить мод.",
+        "No modifier can be added to the item right now.";
+    as_fit_add_tip: "Добавить в цель",
+        "Add to the goal";
+    as_fit_remove_tip: "Убрать из цели",
+        "Remove from the goal";
+    as_fit_ehp: "EHP",
+        "EHP";
     as_strategy_title: "Весь крафт",
         "The whole craft";
     as_strategy_hint: "Проигрывает крафт до всех целей много раз, каждый раз выбирая лучший шаг.",

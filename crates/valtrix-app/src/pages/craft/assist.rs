@@ -32,6 +32,7 @@ use super::history::price_ex;
 use super::palette::{self, blocked_text, family_label, pct};
 use super::strings::{Ct, kind_short};
 use super::{LastImport, fixed_columns};
+use super::{buy, fit};
 use crate::game_text as gt;
 use crate::i18n::{Tr, fmt1, fmt2};
 use crate::icons::Icons;
@@ -60,6 +61,13 @@ pub struct Ctx<'a> {
     /// poe.ninja overviews with currency, essence and omen prices (whatever is loaded).
     pub prices: &'a [Arc<Overview>],
     pub prices_loading: bool,
+    /// The trade source for a finished item's price (`None`: the built-in demo data).
+    pub market: Option<Arc<dyn valtrix_pricecheck::market::MarketSource>>,
+    pub league: &'a str,
+    pub max_age_days: u32,
+    /// The Path of Building engine and the saved build, when there is one.
+    pub engine: &'a crate::engine::EngineService,
+    pub xml: Option<Arc<str>>,
 }
 
 /// What the page asks its owner to do.
@@ -86,6 +94,11 @@ pub struct Assist {
     recording: bool,
     /// Developer screenshots: play the whole craft once without a click.
     pub dev_run: bool,
+    /// Developer screenshots: price the finished item and suggest for the build as well.
+    pub dev_buy: bool,
+    pub dev_fit: bool,
+    buy: buy::Buy,
+    fit: Option<fit::Fit>,
 }
 
 impl Default for Assist {
@@ -102,6 +115,10 @@ impl Default for Assist {
             strategy: None,
             recording: false,
             dev_run: false,
+            dev_buy: false,
+            dev_fit: false,
+            buy: buy::Buy::default(),
+            fit: None,
         }
     }
 }
@@ -134,6 +151,7 @@ impl Assist {
                 self.item = Some(imp.item);
                 self.strategy = None;
                 self.running = None;
+                self.fit = None;
                 true
             }
             Err(e) => {
@@ -282,6 +300,8 @@ impl Assist {
             notes_card(ui, s, &item);
             ui.add_space(12.0);
             goal::goal_card(ui, s, c.lang, &item, &mut self.goals, false);
+            ui.add_space(12.0);
+            self.fit_card(ui, c, &item);
         }
         ui.add_space(12.0);
         self.hotkey_card(ui, c, cfg, out);
@@ -380,6 +400,124 @@ impl Assist {
             ui.add_space(12.0);
             self.strategy_card(ui, c, key, &item);
         }
+        if !self.goals.goals.is_empty() {
+            ui.add_space(12.0);
+            // The craft played for this item, these goals and these prices, if it was.
+            let craft = match &self.strategy {
+                Some((k, Some(r))) if *k == key => Some(r.clone()),
+                _ => None,
+            };
+            // The market's answer does not depend on the currency prices.
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            format!("{item:?}{:?}", self.goals.goals).hash(&mut h);
+            let dev = std::mem::take(&mut self.dev_buy);
+            self.buy.show(
+                ui,
+                s,
+                h.finish(),
+                &item,
+                &self.goals.goals,
+                craft.as_ref(),
+                c.market.clone(),
+                c.max_age_days,
+                c.league,
+                dev,
+            );
+        }
+    }
+
+    /// What the saved build gains from each modifier that can roll now; a row adds the
+    /// modifier to the goal.
+    fn fit_card(&mut self, ui: &mut Ui, c: &Ctx, item: &CraftItem) {
+        let s = c.s;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        format!("{item:?}").hash(&mut h);
+        let key = h.finish();
+        card(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(sb(s.as_fit_title, 15.0).color(skin().text));
+            let Some(xml) = &c.xml else {
+                ui.add_space(4.0);
+                ui.label(RichText::new(c.t.fit_no_build).size(12.0).color(skin().text_faint));
+                return;
+            };
+            ui.label(RichText::new(s.as_fit_hint).size(12.0).color(skin().text_faint));
+            ui.add_space(6.0);
+            let current = self.fit.as_ref().filter(|f| f.key == key);
+            let busy = current.is_some_and(|f| !f.done());
+            let start = ui
+                .add_enabled_ui(!busy, |ui| ghost_button(ui, s.as_fit_btn))
+                .inner
+                .clicked()
+                || (self.dev_fit && current.is_none());
+            if start {
+                self.dev_fit = false;
+                let odds = natural_action(item)
+                    .and_then(|a| preview(item, a, &[]).ok())
+                    .and_then(|p| p.adds);
+                let families: Vec<(&'static Family, u32, f64)> = pool_rows(item, odds.as_ref())
+                    .iter()
+                    .filter_map(|r| Some((r.family, r.cap, r.share?)))
+                    .collect();
+                self.fit = Some(fit::Fit::new(key, item, &families));
+            }
+            let Some(f) = self.fit.as_mut().filter(|f| f.key == key) else {
+                return;
+            };
+            if !f.done() {
+                // The engine stays while its answers are being collected.
+                c.engine.touch();
+                f.step(c.engine, xml);
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(13.0).color(accent()));
+                    ui.label(
+                        RichText::new(fmt2(s.as_fit_running_fmt, f.asked(), f.total))
+                            .size(12.0)
+                            .color(skin().text_dim),
+                    );
+                });
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+                return;
+            }
+            if let Some(e) = &f.failed {
+                ui.label(RichText::new(fmt1(c.t.fit_failed_fmt, e)).size(12.0).color(DANGER));
+                return;
+            }
+            if f.total == 0 {
+                ui.label(RichText::new(s.as_fit_no_slot).size(12.0).color(WARN));
+                return;
+            }
+            let rows: Vec<fit::Row> = f.rows.iter().filter(|r| r.score() >= 0.1).take(8).cloned().collect();
+            if rows.is_empty() {
+                ui.label(RichText::new(s.as_fit_none).size(12.0).color(skin().text_dim));
+                return;
+            }
+            ui.add_space(4.0);
+            ui.spacing_mut().item_spacing.y = 1.0;
+            for row in &rows {
+                let fam = row.family;
+                let at = self
+                    .goals
+                    .goals
+                    .iter()
+                    .position(|g| g.family == fam.key && g.side == fam.side);
+                if fit_row(ui, s, row, at.is_some()) {
+                    match at {
+                        Some(i) => {
+                            self.goals.goals.remove(i);
+                        }
+                        None => {
+                            self.goals.add(fam);
+                            // A tier the item level cannot give would never be reached.
+                            if let Some(g) = self.goals.goals.last_mut() {
+                                g.max_tier = g.max_tier.max(row.cap);
+                            }
+                        }
+                    }
+                }
+            }
+        });
     }
 
     fn strategy_card(&mut self, ui: &mut Ui, c: &Ctx, key: u64, item: &CraftItem) {
@@ -604,6 +742,80 @@ fn pool_rows(item: &CraftItem, odds: Option<&PoolOdds>) -> Vec<PoolRow> {
         .collect();
     rows.sort_by(|a, b| b.share.unwrap_or(-1.0).total_cmp(&a.share.unwrap_or(-1.0)));
     rows
+}
+
+/// "+9.2% DPS", "+3% EHP", or both when the smaller one is at least 1%.
+fn gain_text(dps: f64, ehp: f64, ehp_word: &str) -> String {
+    let part = |v: f64, word: &str| {
+        let sign = if v < 0.0 { "−" } else { "+" };
+        if v.abs() < 10.0 {
+            format!("{sign}{:.1}% {word}", v.abs())
+        } else {
+            format!("{sign}{:.0}% {word}", v.abs())
+        }
+    };
+    match (dps.abs() >= 1.0, ehp.abs() >= 1.0) {
+        (true, true) => format!("{} · {}", part(dps, "DPS"), part(ehp, ehp_word)),
+        (false, true) => part(ehp, ehp_word),
+        (true, false) => part(dps, "DPS"),
+        (false, false) if dps.abs() >= ehp.abs() => part(dps, "DPS"),
+        (false, false) => part(ehp, ehp_word),
+    }
+}
+
+/// A modifier with what it gives the build and its chance per use; true when clicked.
+fn fit_row(ui: &mut Ui, s: &Ct, row: &fit::Row, wanted: bool) -> bool {
+    let f = row.family;
+    let w = ui.available_width();
+    let g = ui.painter().layout(
+        family_label(f),
+        FontId::proportional(12.0),
+        Color32::PLACEHOLDER,
+        (w - 26.0).max(60.0),
+    );
+    let (r, resp) = ui.allocate_exact_size(vec2(w, g.size().y + 24.0), Sense::click());
+    let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    let p = ui.painter();
+    if h > 0.0 {
+        p.rect_filled(r, CornerRadius::same(R_SM), skin().bg3.gamma_multiply(h));
+    }
+    let side = Rect::from_center_size(pos2(r.left() + 11.0, r.top() + 12.0), vec2(15.0, 15.0));
+    p.rect_filled(
+        side,
+        CornerRadius::same(4),
+        if wanted { OK.gamma_multiply(0.18) } else { skin().bg4 },
+    );
+    p.text(
+        side.center(),
+        Align2::CENTER_CENTER,
+        if f.side == Side::Prefix { "P" } else { "S" },
+        semibold(11.0),
+        if wanted { OK } else { accent_hi() },
+    );
+    let name = if wanted {
+        OK
+    } else {
+        lerp_color(skin().text_dim, skin().text, h)
+    };
+    let gh = g.size().y;
+    p.galley(pos2(r.left() + 24.0, r.top() + 4.0), g, name);
+    p.text(
+        pos2(r.left() + 24.0, r.top() + 4.0 + gh + 8.0),
+        Align2::LEFT_CENTER,
+        gain_text(row.dps, row.ehp, s.as_fit_ehp),
+        semibold(12.0),
+        if row.score() >= 0.0 { OK } else { DANGER },
+    );
+    p.text(
+        pos2(r.right() - 2.0, r.top() + 4.0 + gh + 8.0),
+        Align2::RIGHT_CENTER,
+        pct(row.share),
+        FontId::proportional(12.0),
+        skin().text_faint,
+    );
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(if wanted { s.as_fit_remove_tip } else { s.as_fit_add_tip })
+        .clicked()
 }
 
 /// One family; true when clicked.
