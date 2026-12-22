@@ -769,7 +769,32 @@ fn hero(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
 fn hero_result(ui: &mut Ui, sh: &mut Shared, t: &Tr, r: &ValuationResult) {
     let unit = price_currency(sh, r);
     let conf_color = confidence_color(r.confidence);
+    // Hundreds of listings and none of the cheapest ones close to the item: their prices
+    // are the market's low end, not the item's price, and are named so.
+    let floor = r
+        .listings
+        .iter()
+        .map(|l| l.price_ex)
+        .min_by(f64::total_cmp)
+        .filter(|_| r.total_found >= WIDE_SEARCH && close_analogs(r) == 0);
     match r.estimate {
+        Some(_) if floor.is_some() => {
+            let cheapest = floor.unwrap_or_default();
+            ui.horizontal(|ui| {
+                caption(ui, t.floor_title);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    status_pill(ui, confidence_text(t, r.confidence), conf_color).on_hover_text(t.confidence);
+                });
+            });
+            let (amount, cur) = price_parts(&r.rates, cheapest, Some(unit));
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(t.floor_from).size(16.0).color(skin().text_dim));
+                money(ui, &amount, cur, 30.0, skin().text, Some(currency_name(t, cur)));
+            });
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(t.floor_hint).size(12.0).color(skin().text_faint)).wrap());
+        }
         Some(e) => {
             ui.horizontal(|ui| {
                 caption(ui, t.estimate);
@@ -849,6 +874,7 @@ fn action_row(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
                 sh.session.search();
             }
         });
+        narrow_control(ui, sh, t, true);
         let wider = sh.session.wider_searches();
         if wider > 0 {
             // The button says what it spends: every wider search is a search and a fetch.
@@ -908,7 +934,82 @@ fn trade_button(ui: &mut Ui, sh: &Shared, t: &Tr) {
 }
 
 /// The wider searches as a quiet line under the listings; says what it spends.
+/// Close analogs (about the item's key mods at about its tiers) among the listings.
+fn close_analogs(r: &ValuationResult) -> usize {
+    r.reasons
+        .iter()
+        .find_map(|x| match x {
+            valtrix_pricecheck::valuation::Reason::Analogs { close, .. } => Some(*close),
+            _ => None,
+        })
+        .unwrap_or(0)
+}
+
+/// A search this wide with this few close analogs says little about the item: the
+/// cheapest listings of hundreds are mostly worse rolls.
+const WIDE_SEARCH: usize = 100;
+const FEW_CLOSE: usize = 3;
+
+/// The shown result is of a wide search with few close analogs.
+fn wide_and_far(r: &ValuationResult) -> bool {
+    r.total_found >= WIDE_SEARCH && close_analogs(r) < FEW_CLOSE
+}
+
+/// The filters with the item's key modifiers switched on as well (the "Key modifiers"
+/// choice of the settings), when the result is wide and far and that changes anything.
+fn narrower(sh: &Shared) -> Option<valtrix_pricecheck::filters::SearchFilters> {
+    use valtrix_pricecheck::filters::{DefaultTicks, SearchFilters};
+    if sh.session.phase != Phase::Ready || sh.session.filters_dirty() {
+        return None;
+    }
+    sh.session.result.as_ref().filter(|r| wide_and_far(r))?;
+    let item = sh.session.item.as_ref()?;
+    let key = SearchFilters::from_item(
+        item,
+        &valtrix_pricecheck::filters::FilterDefaults {
+            ticks: DefaultTicks::KeyMods,
+            ..sh.session.defaults
+        },
+    );
+    let mut f = sh.session.filters.clone()?;
+    let mut changed = false;
+    for s in f.stats.iter_mut().filter(|s| !s.enabled) {
+        if key
+            .stats
+            .iter()
+            .any(|k| k.enabled && k.template == s.template && k.kind == s.kind)
+        {
+            s.enabled = true;
+            changed = true;
+        }
+    }
+    changed.then_some(f)
+}
+
+/// "Closer to my item": one more search with the item's key modifiers. Returns whether
+/// the control was shown. `button`: as a button (the detailed card's action row).
+fn narrow_control(ui: &mut Ui, sh: &mut Shared, t: &Tr, button: bool) -> bool {
+    let Some(filters) = narrower(sh) else {
+        return false;
+    };
+    let total = sh.session.result.as_ref().map_or(0, |r| r.total_found);
+    let label = format!("{} · {}", t.btn_narrow, fmt1(t.req_cost_fmt, 2));
+    let tip = fmt1(t.narrow_tip_fmt, total);
+    let clicked = if button {
+        ghost_button(ui, &label).on_hover_text(tip).clicked()
+    } else {
+        let link = egui::Button::new(RichText::new(label).size(12.5).color(accent_hi())).frame(false);
+        ui.add(link).on_hover_text(tip).clicked()
+    };
+    if clicked {
+        sh.session.filters = Some(filters);
+        sh.session.search();
+    }
+    true
+}
+
 fn widen_link(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
+    narrow_control(ui, sh, t, false);
     let wider = sh.session.wider_searches();
     if wider == 0 {
         return;
@@ -1032,6 +1133,22 @@ mod tests {
             elapsed_ms: 0,
             more: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_wide_search_with_few_close_analogs_is_told_apart() {
+        use valtrix_pricecheck::valuation::Reason;
+        let mut r = result(&[Currency::Exalted]);
+        r.total_found = 2390;
+        r.reasons = vec![Reason::Analogs { used: 6, close: 0 }];
+        assert_eq!(close_analogs(&r), 0);
+        assert!(wide_and_far(&r));
+        r.reasons = vec![Reason::Analogs { used: 6, close: 3 }];
+        assert!(!wide_and_far(&r));
+        // A narrow search is what it is: nothing to narrow.
+        r.reasons = vec![Reason::Analogs { used: 6, close: 0 }];
+        r.total_found = 40;
+        assert!(!wide_and_far(&r));
     }
 
     #[test]

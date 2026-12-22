@@ -89,6 +89,16 @@ pub fn show(ui: &mut Ui, sh: &mut Shared, t: &Tr, item: &ItemData) {
     }
     sh.roll_multiplier = roll;
 
+    // The item's own numbers the trade site filters by (damage, defences, a gem's level).
+    if !f.props.is_empty() {
+        let s = crate::pages::settings::strings::ss(ui_lang);
+        ui.add_space(10.0);
+        caption(ui, &format!("{}  ·  {}", t.group_props, f.props.len()));
+        for (i, p) in f.props.iter_mut().enumerate() {
+            prop_row(ui, t, s, p, i);
+        }
+    }
+
     ui.add_space(6.0);
     let groups = [
         (Group::Implicit, t.group_implicit),
@@ -368,6 +378,48 @@ fn stat_row(ui: &mut Ui, t: &Tr, s: &mut StatFilter, i: usize, advanced: bool, l
             let changed_max = opt_value(ui, &mut s.max, s.item_value, t.max, 52.0);
             if changed_min || changed_max {
                 s.enabled = true; // editing a bound implies the user wants it
+            }
+        });
+    });
+}
+
+/// One of the item's own numbers as a filter: the same columns as a modifier's row.
+fn prop_row(
+    ui: &mut Ui,
+    t: &Tr,
+    s: &crate::pages::settings::strings::Ss,
+    p: &mut valtrix_pricecheck::filters::PropFilter,
+    i: usize,
+) {
+    let color = if p.enabled {
+        skin().text
+    } else {
+        skin().text.gamma_multiply(0.45)
+    };
+    let gap = 5.0;
+    let check_w = ui.spacing().interact_size.y;
+    let text_w = (ui.available_width() - check_w - 26.0 - 26.0 - 2.0 * 52.0 - 5.0 * gap).max(80.0);
+    let name = prop_name(t, s, &p.id).to_owned();
+    let size = vec2(ui.available_width(), BOUND_H);
+    ui.push_id(("prop", i), |ui| {
+        ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.add_sized(vec2(check_w, BOUND_H), egui::Checkbox::without_text(&mut p.enabled));
+            // The tier tag's column stays empty: the numbers line up with the modifiers'.
+            ui.allocate_exact_size(vec2(26.0, 18.0), egui::Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(text_w, 18.0), egui::Sense::hover());
+            ui.painter().text(
+                rect.left_center(),
+                egui::Align2::LEFT_CENTER,
+                format!("{name}: {}", value(p.value)),
+                regular(13.0),
+                color,
+            );
+            ui.allocate_exact_size(vec2(26.0, 6.0), egui::Sense::hover());
+            let changed_min = opt_value(ui, &mut p.min, Some(p.value), t.min, 52.0);
+            let changed_max = opt_value(ui, &mut p.max, Some(p.value), t.max, 52.0);
+            if changed_min || changed_max {
+                p.enabled = true; // editing a bound implies the user wants it
             }
         });
     });
