@@ -863,10 +863,10 @@ fn action_row(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
     let unsupported = sh.session.phase == Phase::Unsupported;
     // Stopped by the request limit: nothing is sent until the wait is over.
     let waiting = sh.session.limit_wait().is_some_and(|w| !w.is_zero());
-    // With changed filters there are up to four buttons: what does not fit goes to a
-    // second line instead of pushing the card wider than its window.
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
+    // "Refresh" and "Trade" keep their places on the first line; what a result offers
+    // besides (closer, wider, reset) is a line of its own under them, so no button is
+    // pushed to a line alone.
+    ui.horizontal(|ui| {
         let dirty = sh.session.filters_dirty();
         let label = if dirty { t.btn_research_dirty } else { t.btn_research };
         ui.add_enabled_ui(!searching && !unsupported && !waiting, |ui| {
@@ -874,8 +874,17 @@ fn action_row(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
                 sh.session.search();
             }
         });
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| trade_button(ui, sh, t));
+    });
+    let wider = sh.session.wider_searches();
+    let modified = sh.session.filters_modified();
+    if narrower(sh).is_none() && wider == 0 && !modified {
+        return;
+    }
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.y = 6.0;
         narrow_control(ui, sh, t, true);
-        let wider = sh.session.wider_searches();
         if wider > 0 {
             // The button says what it spends: every wider search is a search and a fetch.
             let label = format!("{} · {}", t.btn_widen, fmt1(t.req_cost_fmt, format!("≤{}", wider * 2)));
@@ -886,20 +895,9 @@ fn action_row(ui: &mut Ui, sh: &mut Shared, t: &Tr) {
                 sh.session.widen();
             }
         }
-        if sh.session.filters_modified() && ghost_button(ui, t.btn_reset_filters).clicked() {
+        if modified && ghost_button(ui, t.btn_reset_filters).clicked() {
             sh.session.reset_filters();
             sh.roll_multiplier = 1.0;
-        }
-        // At the right edge while the line has room for it, else next in the flow.
-        if ui.available_width() >= 46.0 {
-            let h = ui.spacing().interact_size.y;
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), h),
-                Layout::right_to_left(Align::Center),
-                |ui| trade_button(ui, sh, t),
-            );
-        } else {
-            trade_button(ui, sh, t);
         }
     });
 }

@@ -295,9 +295,12 @@ fn clicked_outside(ctx: &Context, sh: &mut Shared) -> bool {
     let down = valtrix_platform::window::mouse_button_down();
     let pressed = down && !sh.overlay.mouse_was_down;
     sh.overlay.mouse_was_down = down;
+    // Developer screenshots: a click somewhere else on the PC must not close the card
+    // before its picture is taken.
     if !pressed
         || sh.overlay.pinned
         || sh.preview
+        || std::env::var_os("VALTRIX_DEV_SHOT").is_some()
         || sh.overlay.shown_at.elapsed() < std::time::Duration::from_millis(200)
     {
         return false;
