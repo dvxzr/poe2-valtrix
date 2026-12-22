@@ -254,7 +254,6 @@ strings! {
     trade_league_fmt: "Официальный трейд, лига {}", "Official trade site, {} league";
     weapon_set_only_fmt: "Только комплект {}", "Weapon set {} only";
     flasks_charms: "Флаконы и обереги", "Flasks & charms";
-    no_mods: "Без модификаторов", "No modifiers";
     requires_level_fmt: "Требуется уровень {}", "Requires level {}";
     slot_weapon: "Оружие", "Weapon";
     slot_offhand: "Левая рука", "Off hand";
@@ -312,8 +311,6 @@ strings! {
     quests_all: "Все", "All";
     quest_none: "не выбрано", "not chosen";
     quest_off: "не получено", "not taken";
-    tip_tiers: "T1 — лучший тир · P / S — префикс / суффикс", "T1 is the best tier · P / S: prefix / suffix";
-    tip_essence_fmt: "получено: {}", "made with {}";
     w_physical: "Физический урон", "Physical Damage";
     w_elemental: "Урон от стихий", "Elemental Damage";
     w_chaos: "Урон хаосом", "Chaos Damage";

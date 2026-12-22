@@ -235,8 +235,9 @@ impl ValtrixApp {
                         self.apply_expedition_hotkey(on, &spec);
                     }
                 }
-                // Keeps the keys in one column.
-                HotkeySlot::PriceCheck => ui.add_space(52.0),
+                HotkeySlot::PriceCheck => {
+                    toggle(ui, &mut self.cfg.price_check.enabled, "");
+                }
                 HotkeySlot::Undo | HotkeySlot::Redo => {}
             }
             if self.recording == Some(slot) {
@@ -551,8 +552,10 @@ impl ValtrixApp {
 
     fn copy_settings(&mut self, ui: &mut Ui) {
         let t = self.t();
+        let s = ss(self.cfg.general.language);
         settings_card(ui, t.s_hotkeys, |ui| {
             row(ui, t.s_hotkey_price, |ui| {
+                toggle(ui, &mut self.cfg.price_check.enabled, "");
                 if self.capturing_hotkey {
                     status_pill(ui, t.hotkey_press_prompt, accent());
                 } else {
@@ -562,7 +565,11 @@ impl ValtrixApp {
                     }
                 }
             });
-            self.game_key_note(ui);
+            if self.cfg.price_check.enabled {
+                self.game_key_note(ui);
+            } else {
+                hint(ui, s.pc_off_hint);
+            }
             ui.add_space(8.0);
             caption(ui, t.s_copy_mode);
             for (mode, title, hint) in [

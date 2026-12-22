@@ -195,7 +195,9 @@ impl TradeMarket {
         cancel: &AtomicBool,
     ) -> Result<String, MarketError> {
         let _one_at_a_time = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        let asked = Instant::now();
         self.limiter.acquire(endpoint, cancel, self.max_wait)?;
+        let sent_at = Instant::now();
         let cookies = self.cookies.header();
         let sent = match body {
             Some(b) => {
@@ -241,6 +243,12 @@ impl TradeMarket {
             .limit(8 << 20)
             .read_to_string()
             .map_err(|e| MarketError::Network(e.to_string()))?;
+        // Where a check's time goes: the limiter's wait and the site's answer.
+        tracing::info!(
+            "trade API {endpoint:?}: HTTP {status} in {} ms, after {} ms of waiting",
+            sent_at.elapsed().as_millis(),
+            (sent_at - asked).as_millis()
+        );
         if !(200..=299).contains(&status) && is_maintenance_page(&text) {
             tracing::warn!("trade site is down for maintenance (HTTP {status})");
             return Err(MarketError::Maintenance);
@@ -343,7 +351,8 @@ impl MarketSource for TradeMarket {
             if started.elapsed() > RATES_WAIT {
                 return Err(MarketError::NoRates);
             }
-            std::thread::sleep(Duration::from_millis(250));
+            // Short: on the first check after start this wait is a part of its time.
+            std::thread::sleep(Duration::from_millis(25));
         }
     }
 

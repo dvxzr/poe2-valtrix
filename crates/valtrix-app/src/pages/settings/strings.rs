@@ -70,14 +70,15 @@ strings! {
     open_settings: "Настройки прайс-чекера", "Price Checker settings";
     cur_as_listed: "Как в лотах", "As listed";
     click_filter: "Клик: искать по этой строке или нет", "Click: search by this line or not";
+    pc_off_hint: "Прайс-чекер выключен: клавиша остаётся у игры, предметы не проверяются.", "The Price Checker is off: the key stays with the game and no item is checked.";
     ticks_title: "Галочки при проверке", "Filters on at a check";
     ticks_key: "Ключевые моды", "Key modifiers";
     ticks_totals: "Суммарные значения", "Totals";
     ticks_all: "Все моды", "Every modifier";
     ticks_key_hint: "Магический или редкий предмет ищется по своим ценным модам: меньше лотов, зато похожих.",
         "A magic or rare item is searched by its valuable modifiers: fewer listings, but like it.";
-    ticks_totals_hint: "Отдельные моды не отмечены. Поиск идёт по суммарному здоровью и сопротивлениям, скорости передвижения и урону или защите предмета: лотов больше, они дешевле. Редкий ценный мод отмечайте сами.",
-        "No single modifier is on. The search goes by total life and resistances, movement speed and the item's damage or defence: more listings, and cheaper. Tick a rare valuable modifier yourself.";
+    ticks_totals_hint: "Как в Exiled Exchange 2. Отдельные моды не отмечены. Поиск идёт по суммарному здоровью и сопротивлениям, скорости передвижения и урону или защите предмета: лотов больше, они дешевле. Редкий ценный мод отмечайте сами.",
+        "As in Exiled Exchange 2. No single modifier is on. The search goes by total life and resistances, movement speed and the item's damage or defence: more listings, and cheaper. Tick a rare valuable modifier yourself.";
     ticks_all_hint: "Отмечены все моды предмета, кроме рун. Самый узкий поиск: лотов может не найтись.",
         "Every modifier of the item is on, except runes. The narrowest search: there may be no listings.";
     autostart_hint: "Добавляет Valtrix в автозагрузку твоего пользователя Windows. Если перенёс программу, запусти её один раз из новой папки.", "Adds Valtrix to the apps Windows starts for your user. Moved the program? Start it once from the new folder.";

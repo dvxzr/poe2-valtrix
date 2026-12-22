@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -429,14 +429,15 @@ pub struct ExpeditionConfig {
     pub region: Option<[f32; 4]>,
 }
 
-/// Which filters are on when a magic or rare item is checked.
+/// Which filters are on when an item is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DefaultTicks {
     /// The item's valuable modifiers: a narrow search among items like it.
-    #[default]
     KeyMods,
-    /// Totals (life, resistances) and the item's damage or defence: a wide search.
+    /// As Exiled Exchange 2: totals (life, resistances) and the item's damage or
+    /// defence. A wide search.
+    #[default]
     Totals,
     /// Every modifier of the item.
     All,
@@ -445,6 +446,8 @@ pub enum DefaultTicks {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PriceCheckConfig {
+    /// Off: the hotkey is not registered (the combination stays with the game) and
+    /// nothing is checked.
     pub enabled: bool,
     /// Trade league id; empty = the latest challenge league.
     pub league: String,
@@ -455,7 +458,7 @@ pub struct PriceCheckConfig {
     pub damage_defence_pct: f64,
     pub core_stat_pct: f64,
     pub max_listing_age_days: u32,
-    /// What the search of a magic or rare item starts with.
+    /// What a search starts with.
     pub default_ticks: DefaultTicks,
     pub display_currency: DisplayCurrency,
     /// Show the estimated price in the overlay. It is computed on this PC from the
@@ -477,7 +480,7 @@ impl Default for PriceCheckConfig {
             damage_defence_pct: 0.90,
             core_stat_pct: 0.95,
             max_listing_age_days: 14,
-            default_ticks: DefaultTicks::KeyMods,
+            default_ticks: DefaultTicks::Totals,
             display_currency: DisplayCurrency::Auto,
             show_estimate: true,
             open_trade_when_limited: false,
@@ -610,6 +613,10 @@ impl AppConfig {
         if self.schema_version < 4 {
             self.price_check.demo_mode = false;
         }
+        // Before v5 a check started from the key modifiers; v5 ticks as Exiled Exchange 2.
+        if self.schema_version < 5 && self.price_check.default_ticks == DefaultTicks::KeyMods {
+            self.price_check.default_ticks = DefaultTicks::Totals;
+        }
         self.schema_version = SCHEMA_VERSION;
     }
 
@@ -707,6 +714,19 @@ mod tests {
         let mut kept: AppConfig = toml::from_str("schema_version = 4\n[price_check]\ndemo_mode = true\n").unwrap();
         kept.migrate();
         assert!(kept.price_check.demo_mode);
+    }
+
+    #[test]
+    fn v4_key_modifiers_switch_to_the_exiled_exchange_ticks() {
+        let mut c: AppConfig =
+            toml::from_str("schema_version = 4\n[price_check]\ndefault_ticks = \"key_mods\"\n").unwrap();
+        c.migrate();
+        assert_eq!(c.price_check.default_ticks, DefaultTicks::Totals);
+        let mut kept: AppConfig =
+            toml::from_str("schema_version = 5\n[price_check]\ndefault_ticks = \"key_mods\"\n").unwrap();
+        kept.migrate();
+        assert_eq!(kept.price_check.default_ticks, DefaultTicks::KeyMods);
+        assert!(AppConfig::default().price_check.enabled, "the price checker starts on");
     }
 
     #[test]

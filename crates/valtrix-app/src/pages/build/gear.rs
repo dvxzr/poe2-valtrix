@@ -1,10 +1,11 @@
-//! Items drawn like the game's item tooltips: rarity header, base, separators and
-//! coloured mod groups (the paper doll's hover tooltip).
+//! Items drawn like the game's item tooltips: the name and base in a rarity header, then
+//! the class and properties, the requirements and the mod groups between separators (the
+//! paper doll's hover tooltip). Added to the game's own: a modifier's tier and the
+//! picture of the rune or essence it came from.
 
 use egui::{Color32, CornerRadius, FontId, Frame, Margin, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use valtrix_build::{Item, ModKind, Rarity};
 use valtrix_craft::inspect::{Inspected, LineInfo, LineKind};
-use valtrix_craft::item::Side;
 
 use super::strings::Bt;
 use super::*;
@@ -38,78 +39,32 @@ pub(super) fn item_keys(item: &Item) -> Vec<IconKey> {
     keys
 }
 
-/// The game-tooltip look shared by the cards and the hover tooltips: tinted header
-/// with the slot, name and base; then properties, requirements and mod groups split
-/// by separators in the rarity colour.
-fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot: bool) {
+/// The game's tooltip: a tinted header with the name and base; then the class and
+/// properties, the requirements and the mod groups, split by separators in the rarity
+/// colour.
+fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item) {
     let color = rarity(item.rarity);
     let width = ui.available_width();
     // Header (its tint is painted under the text: the slot is reserved first).
     let band_idx = ui.painter().add(egui::Shape::Noop);
     let header = Frame::new()
-        .inner_margin(Margin {
-            left: 14,
-            right: 14,
-            top: if with_slot { 10 } else { 12 },
-            bottom: 10,
-        })
+        .inner_margin(Margin::symmetric(14, 9))
         .show(ui, |ui| {
             ui.set_width(width - 28.0);
-            if with_slot {
-                ui.horizontal(|ui| {
-                    ui.label(sb(slot_label(s, &item.slot).to_uppercase(), 11.0).color(skin().text_faint));
-                    if let Some(l) = item.item_level {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(fmt1(t.build_ilvl_fmt, l))
-                                    .size(11.0)
-                                    .color(skin().text_faint),
-                            );
-                        });
-                    }
-                });
-                ui.add_space(2.0);
-            }
             ui.vertical_centered(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
-                // The item's picture above its name, at the pack's size (64 px long side).
-                if let Some(tex) = icons.first(ui.ctx(), &item_keys(item)) {
-                    let size = ui
-                        .ctx()
-                        .tex_manager()
-                        .read()
-                        .meta(tex)
-                        .map_or([64, 64], |m| m.resolution);
-                    let k = 64.0 / size[0].max(size[1]).max(1) as f32;
-                    let (r, _) = ui.allocate_exact_size(vec2(size[0] as f32 * k, size[1] as f32 * k), Sense::hover());
-                    if !flat() {
-                        glow(
-                            ui.painter(),
-                            r.shrink(r.width().min(r.height()) * 0.25),
-                            12,
-                            color,
-                            0.35,
-                        );
-                    }
-                    ui.painter().image(
-                        tex,
-                        r,
-                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
-                    ui.add_space(4.0);
-                }
                 // Unique names and bases in the interface language; rare names stay.
-                ui.add(egui::Label::new(sb(gt::item_line(item.title()), 15.0).color(color)).wrap());
+                // The base under the name in the same letters, as the game writes it.
+                ui.add(egui::Label::new(sb(gt::item_line(item.title()), 15.5).color(color)).wrap());
                 if let Some(sub) = item.subtitle().map(gt::name) {
-                    ui.add(egui::Label::new(RichText::new(sub).size(12.5).color(color.gamma_multiply(0.8))).wrap());
+                    ui.add(egui::Label::new(sb(sub, 15.5).color(color)).wrap());
                 }
             });
         })
         .response
         .rect;
     {
-        // Rarity wash behind the header (painted under the text) and its edge line.
+        // Rarity wash behind the header (painted under the text) between two edge lines.
         let band = Rect::from_min_max(header.min, pos2(header.min.x + width, header.max.y));
         let p = ui.painter();
         let corners = CornerRadius {
@@ -118,15 +73,14 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
             sw: 0,
             se: 0,
         };
-        let tint = color.gamma_multiply(if flat() { 0.06 } else { 0.10 });
+        let tint = color.gamma_multiply(if flat() { 0.10 } else { 0.16 });
         p.set(band_idx, egui::Shape::rect_filled(band.shrink(0.5), corners, tint));
-        p.line_segment(
-            [
-                pos2(band.left() + 10.0, band.bottom()),
-                pos2(band.right() - 10.0, band.bottom()),
-            ],
-            Stroke::new(1.0, color.gamma_multiply(0.35)),
-        );
+        for y in [band.top() + 3.0, band.bottom() - 3.0] {
+            p.line_segment(
+                [pos2(band.left() + 10.0, y), pos2(band.right() - 10.0, y)],
+                Stroke::new(1.0, color.gamma_multiply(0.45)),
+            );
+        }
     }
     let read = inspect(item);
     Frame::new().inner_margin(Margin::symmetric(14, 8)).show(ui, |ui| {
@@ -142,30 +96,41 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
         // A weapon's own numbers, when the source did not give them (Path of Building).
         let weapon = read.as_ref().filter(|r| r.weapon && r.stats.aps > 0.0).map(|r| r.stats);
         let own_damage = item.properties.iter().any(|p| p.contains("Damage"));
+        // The class first, then the quality, as the game lists them.
+        sep(ui);
+        centered(ui, |ui| {
+            ui.label(
+                RichText::new(slot_label(s, &item.slot))
+                    .size(12.5)
+                    .color(skin().text_faint),
+            );
+        });
         if !item.properties.is_empty() || weapon.is_some() {
-            sep(ui);
-            for p in &item.properties {
+            let quality = |p: &&String| p.starts_with("Quality: ");
+            for p in item.properties.iter().filter(quality) {
+                property_line(ui, s, p);
+            }
+            for p in item.properties.iter().filter(|p| !quality(p)) {
                 property_line(ui, s, p);
             }
             if let Some(st) = weapon.filter(|_| !own_damage) {
                 weapon_lines(ui, s, &st);
             }
         }
-        if item.level_req.is_some() || (!with_slot && item.item_level.is_some()) {
+        if item.level_req.is_some() || item.item_level.is_some() {
             sep(ui);
             centered(ui, |ui| {
                 let mut parts = Vec::new();
                 if let Some(l) = item.level_req {
                     parts.push(fmt1(s.requires_level_fmt, l));
                 }
-                if !with_slot && let Some(l) = item.item_level {
+                if let Some(l) = item.item_level {
                     parts.push(fmt1(t.build_ilvl_fmt, l));
                 }
                 ui.label(RichText::new(parts.join("  ·  ")).size(12.0).color(skin().text_faint));
             });
         }
         let mut last: Option<u8> = None;
-        let mut tiers = false;
         for (i, (kind, text)) in item.mods.iter().enumerate() {
             let group = mod_group(*kind);
             if last != Some(group) {
@@ -173,45 +138,16 @@ fn item_body(ui: &mut Ui, t: &Tr, s: &Bt, icons: &Icons, item: &Item, with_slot:
                 last = Some(group);
             }
             let info = read.as_ref().and_then(|r| r.lines.get(i)?.as_ref());
-            tiers |= info.is_some_and(|l| l.tier.is_some());
-            mod_row(ui, s, icons, item, *kind, text, info);
+            mod_row(ui, icons, item, *kind, text, info);
         }
         if let Some(st) = weapon.filter(|st| st.dps() > 0.0) {
             sep(ui);
             dps_line(ui, &st);
         }
-        if !item.socketed.is_empty() {
-            sep(ui);
-            centered(ui, |ui| {
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!(
-                            "{}: {}",
-                            t.build_runes,
-                            item.socketed.iter().map(|r| gt::name(r)).collect::<Vec<_>>().join(", ")
-                        ))
-                        .size(12.0)
-                        .color(MOD_ENCHANT.gamma_multiply(0.8)),
-                    )
-                    .wrap(),
-                );
-            });
-        }
         if item.corrupted {
             sep(ui);
             centered(ui, |ui| {
                 ui.label(sb(t.build_corrupted, 12.5).color(DANGER));
-            });
-        }
-        if first {
-            centered(ui, |ui| {
-                ui.label(RichText::new(s.no_mods).size(12.0).color(skin().text_faint));
-            });
-        }
-        if tiers {
-            ui.add_space(4.0);
-            centered(ui, |ui| {
-                ui.add(egui::Label::new(RichText::new(s.tip_tiers).size(10.5).color(skin().text_faint)).wrap());
             });
         }
     });
@@ -309,7 +245,7 @@ fn element_job(text: &str, color: Color32, size: f32) -> LayoutJob {
     job
 }
 
-/// Width of the columns beside the modifier lines (tier left, prefix / suffix right).
+/// Width of the columns beside the modifier lines (tier left, the source's picture right).
 const GUTTER: f32 = 40.0;
 
 /// Colour of a tier badge: the best tiers stand out.
@@ -322,10 +258,9 @@ fn tier_color(tier: u32, of: u32) -> Color32 {
     }
 }
 
-/// A modifier line between its tier (left) and, on the right, its prefix / suffix mark
-/// and what it came from: the socketed rune's picture, or the essence's (named under
-/// the line too).
-fn mod_row(ui: &mut Ui, s: &Bt, icons: &Icons, item: &Item, kind: ModKind, en: &str, info: Option<&LineInfo>) {
+/// A modifier line between its tier (left) and the picture of what it came from (right):
+/// the socketed rune or the essence.
+fn mod_row(ui: &mut Ui, icons: &Icons, item: &Item, kind: ModKind, en: &str, info: Option<&LineInfo>) {
     let width = ui.available_width();
     let mut job = element_job(&gt::stat(en), mod_color(kind), 12.5);
     job.wrap.max_width = width - GUTTER * 2.0;
@@ -336,16 +271,6 @@ fn mod_row(ui: &mut Ui, s: &Bt, icons: &Icons, item: &Item, kind: ModKind, en: &
     let p = ui.painter();
     p.galley(pos2(rect.center().x, rect.top()), galley, mod_color(kind));
     let mid = rect.top() + row_h / 2.0;
-    let badge = |x: f32, text: &str, color: Color32, framed: bool| {
-        let g = p.layout_no_wrap(text.to_owned(), semibold(10.5), color);
-        let r = Rect::from_center_size(pos2(x, mid), vec2((g.size().x + 8.0).max(20.0), 15.0));
-        if framed {
-            p.rect_filled(r, CornerRadius::same(4), color.gamma_multiply(0.12));
-        }
-        p.galley(r.center() - g.size() / 2.0, g, color);
-    };
-    let left = rect.left() + GUTTER / 2.0 - 8.0;
-    // The source's picture at the edge, the prefix / suffix mark beside it.
     let source = match (kind, info) {
         (ModKind::Rune, _) => {
             valtrix_build::data::rune_for_line(&item.socketed, en).map(|rune| IconKey::Socketable(rune.to_owned()))
@@ -353,8 +278,7 @@ fn mod_row(ui: &mut Ui, s: &Bt, icons: &Icons, item: &Item, kind: ModKind, en: &
         (_, Some(l)) if !l.continued => l.essence.map(|e| IconKey::Essence(e.to_owned())),
         _ => None,
     };
-    let picture = source.and_then(|key| icons.get(ui.ctx(), &key));
-    if let Some(tex) = picture {
+    if let Some(tex) = source.and_then(|key| icons.get(ui.ctx(), &key)) {
         let r = Rect::from_center_size(pos2(rect.right() - 9.0, mid), vec2(18.0, 18.0));
         p.image(
             tex,
@@ -363,35 +287,21 @@ fn mod_row(ui: &mut Ui, s: &Bt, icons: &Icons, item: &Item, kind: ModKind, en: &
             Color32::WHITE,
         );
     }
-    let right = rect.right() - 28.0;
-    match (info, kind) {
-        (Some(l), _) if !l.continued => {
-            match l.tier {
-                Some((t, of)) => badge(left, &format!("T{t}"), tier_color(t, of), true),
-                None if l.essence_only => badge(left, "E", CUR_DIVINE, true),
-                None => {}
-            }
-            let side = match l.side {
-                Some(Side::Prefix) => "P",
-                Some(Side::Suffix) => "S",
-                None => "",
-            };
-            if !side.is_empty() {
-                badge(right, side, skin().text_faint, false);
-            }
-        }
-        (None, ModKind::Rune) if picture.is_none() => badge(left, "R", MOD_ENCHANT.gamma_multiply(0.8), false),
-        _ => {}
-    }
-    if let Some(essence) = info.filter(|l| !l.continued).and_then(|l| l.essence) {
-        centered(ui, |ui| {
-            ui.label(
-                RichText::new(fmt1(s.tip_essence_fmt, gt::name(essence)))
-                    .size(10.5)
-                    .color(CUR_DIVINE.gamma_multiply(0.75)),
-            );
-        });
-    }
+    // `E`: a modifier only an essence gives has no tier.
+    let (text, color) = match info.filter(|l| !l.continued) {
+        Some(LineInfo {
+            tier: Some((t, of)), ..
+        }) => (format!("T{t}"), tier_color(*t, *of)),
+        Some(l) if l.essence_only => ("E".to_owned(), CUR_DIVINE),
+        _ => return,
+    };
+    let g = p.layout_no_wrap(text, semibold(10.5), color);
+    let r = Rect::from_center_size(
+        pos2(rect.left() + GUTTER / 2.0 - 8.0, mid),
+        vec2((g.size().x + 8.0).max(20.0), 15.0),
+    );
+    p.rect_filled(r, CornerRadius::same(4), color.gamma_multiply(0.12));
+    p.galley(r.center() - g.size() / 2.0, g, color);
 }
 
 /// `50-97`.
@@ -514,6 +424,7 @@ fn property_line(ui: &mut Ui, s: &Bt, p: &str) {
     centered(ui, |ui| match p.split_once(": ") {
         Some((k, v)) => {
             // Common property names in the interface language; others stay as given.
+            let value = if k == "Quality" { MOD_EXPLICIT } else { skin().text };
             let k = match k {
                 "Quality" => s.gem_quality,
                 "Armour" => s.armour,
@@ -537,7 +448,7 @@ fn property_line(ui: &mut Ui, s: &Bt, p: &str) {
                 0.0,
                 TextFormat {
                     font_id: semibold(12.5),
-                    color: skin().text,
+                    color: value,
                     ..Default::default()
                 },
             );
@@ -602,7 +513,7 @@ pub(super) fn item_tooltip(
             .inner_margin(Margin::ZERO)
             .show(ui, |ui| {
                 ui.set_width(372.0);
-                item_body(ui, t, s, icons, item, true);
+                item_body(ui, t, s, icons, item);
                 if let Some(league) = trade {
                     // Footer inside the frame: how to open the item on trade.
                     Frame::new()

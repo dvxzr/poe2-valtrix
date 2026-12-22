@@ -53,7 +53,8 @@ pub fn capture_item_text(
     let copied = |wait: Duration| {
         let deadline = Instant::now() + wait;
         loop {
-            std::thread::sleep(Duration::from_millis(15));
+            // The game answers within a frame or two: a short step keeps the check prompt.
+            std::thread::sleep(Duration::from_millis(5));
             if imp::sequence_number() != seq_before {
                 return true;
             }

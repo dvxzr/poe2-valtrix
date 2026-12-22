@@ -92,6 +92,13 @@ impl HotkeyService {
         Ok(hotkey.id())
     }
 
+    /// Gives the price check combination back.
+    pub fn clear_price_check(&mut self) {
+        if let Some(old) = self.price_check.take() {
+            let _ = self.manager.unregister(old);
+        }
+    }
+
     pub fn price_check_id(&self) -> Option<u32> {
         self.price_check.map(|h| h.id())
     }

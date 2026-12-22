@@ -31,15 +31,15 @@ impl Default for FilterDefaults {
     }
 }
 
-/// Which filters of a magic or rare item are on when it is checked. Normal and unique
-/// items have their own rules either way.
+/// Which filters of an item are on when it is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum DefaultTicks {
     /// The item's valuable modifiers, one by one: a narrow search among items like it.
     #[default]
     KeyMods,
-    /// No single modifier: total life, total elemental and chaos resistance, movement
-    /// speed, and the item's damage or defence. A wide search: any item as good in sum.
+    /// What Exiled Exchange 2 starts with ([`ee2_ticks`]). Gear: no single modifier, but
+    /// total life, total elemental and chaos resistance, movement speed, and the item's
+    /// damage or defence. A wide search: any item as good in sum.
     Totals,
     /// Every modifier of the item.
     All,
@@ -369,13 +369,16 @@ impl SearchFilters {
                 });
             }
         }
-        // The choice is about magic and rare items: what a normal base or a unique is
-        // searched by does not depend on it.
+        // Key modifiers or all of them is a choice about magic and rare items; the
+        // Exiled Exchange 2 rules cover every rarity.
         let ticks = match item.rarity {
+            _ if defaults.ticks == DefaultTicks::Totals => DefaultTicks::Totals,
             Some(Rarity::Magic | Rarity::Rare) => defaults.ticks,
             _ => DefaultTicks::KeyMods,
         };
-        let wide = ticks == DefaultTicks::Totals;
+        let wide = ticks == DefaultTicks::Totals
+            && matches!(item.rarity, Some(Rarity::Magic | Rarity::Rare))
+            && !searched_exactly(item);
         let mut totals = total_filters(&stats, defaults, wide);
         let mut props = prop_filters(item, defaults);
         match ticks {
@@ -385,30 +388,7 @@ impl SearchFilters {
                     s.enabled = s.item_value.is_some() && !matches!(s.kind, ModKind::Rune | ModKind::Enchant);
                 }
             }
-            DefaultTicks::Totals => {
-                for s in &mut stats {
-                    // Movement speed has no total: the modifier itself, unless it is
-                    // only the base's own.
-                    s.enabled = s.item_value.is_some()
-                        && s.template.trim_start_matches('+') == "#% increased Movement Speed"
-                        && !matches!(s.kind, ModKind::Implicit | ModKind::Rune | ModKind::Enchant);
-                }
-                for t in &mut totals {
-                    t.enabled = WIDE_TOTALS.contains(&t.id.as_str());
-                }
-                // A weapon by its damage; armour with one kind of defence by that.
-                let defences = props
-                    .iter()
-                    .filter(|p| matches!(p.id.as_str(), "ar" | "ev" | "es"))
-                    .count();
-                for p in &mut props {
-                    p.enabled = match p.id.as_str() {
-                        "dps" => true,
-                        "ar" | "ev" | "es" => defences == 1,
-                        _ => false,
-                    };
-                }
-            }
+            DefaultTicks::Totals => ee2_ticks(item, &mut stats, &mut totals, &mut props),
         }
         Self {
             base_type: item.base_type.clone(),
@@ -505,6 +485,108 @@ impl SearchFilters {
                 s.min = Some(scaled_min(v, multiplier));
             }
         }
+    }
+}
+
+/// Items Exiled Exchange 2 searches by their own modifiers and never by totals: they
+/// are not gear.
+fn searched_exactly(item: &ItemData) -> bool {
+    let class = item.item_class.as_deref().unwrap_or_default();
+    ["Flask", "Charm", "Relic", "Tablet", "Waystone"]
+        .iter()
+        .any(|c| class.contains(c))
+}
+
+fn is_movement_speed(template: &str) -> bool {
+    template.trim_start_matches('+') == "#% increased Movement Speed"
+}
+
+/// The filters Exiled Exchange 2 starts a search with (its `initUiModFilters` and
+/// `createExactStatFilters`).
+///
+/// Magic and rare gear: no single modifier but movement speed (unless it is the base's
+/// own); total life, total elemental and chaos resistance; every defence; a weapon's
+/// damage. A unique: its rolls when there are few rows to tick, else only what the
+/// totals would cover. Charms, tablets and relics by every modifier, a flask by its
+/// best tiers, a waystone by none; a normal base by its implicit.
+fn ee2_ticks(item: &ItemData, stats: &mut [StatFilter], totals: &mut [TotalFilter], props: &mut [PropFilter]) {
+    let class = item.item_class.as_deref().unwrap_or_default();
+    let numbered = |s: &StatFilter| s.item_value.is_some() && !matches!(s.kind, ModKind::Rune | ModKind::Enchant);
+    // Life and the resistances: what the totals that start on add up.
+    let in_total = |s: &StatFilter| total_shares(&s.template).is_some_and(|on| on[..5].contains(&true));
+    match item.rarity {
+        Some(Rarity::Magic | Rarity::Rare) if searched_exactly(item) => {
+            for s in stats.iter_mut() {
+                s.enabled = numbered(s)
+                    && if class.contains("Waystone") {
+                        false
+                    } else if class.contains("Flask") {
+                        match s.kind {
+                            ModKind::Implicit => true,
+                            ModKind::Explicit => s.tier.is_some_and(|t| t <= 2),
+                            _ => false,
+                        }
+                    } else {
+                        !(class.contains("Tablet") && s.kind == ModKind::Implicit)
+                    };
+            }
+            return;
+        }
+        Some(Rarity::Magic | Rarity::Rare) => {
+            for s in stats.iter_mut() {
+                s.enabled = numbered(s) && is_movement_speed(&s.template) && s.kind != ModKind::Implicit;
+            }
+            for t in totals.iter_mut() {
+                t.enabled = WIDE_TOTALS.contains(&t.id.as_str());
+            }
+        }
+        Some(Rarity::Unique) => {
+            // Few rows: every roll matters. Many: only life, resistances and movement
+            // speed, and those only where no rune could have added to them.
+            let rows = stats.iter().filter(|s| s.enabled).count() + props.len();
+            if rows > 3 {
+                let sockets = item.sockets.is_some();
+                for s in stats.iter_mut() {
+                    s.enabled &= !sockets && (in_total(s) || is_movement_speed(&s.template));
+                }
+            }
+        }
+        Some(Rarity::Normal) => {
+            for s in stats.iter_mut() {
+                s.enabled = numbered(s) && s.kind == ModKind::Implicit;
+            }
+            return;
+        }
+        _ => return,
+    }
+    // Physical damage is what these weapons are bought for.
+    const MARTIAL: [&str; 12] = [
+        "One Hand Axes",
+        "Two Hand Axes",
+        "One Hand Swords",
+        "Two Hand Swords",
+        "One Hand Maces",
+        "Two Hand Maces",
+        "Quarterstaves",
+        "Bows",
+        "Crossbows",
+        "Spears",
+        "Flails",
+        "Traps",
+    ];
+    let martial = MARTIAL.contains(&class);
+    let (dps, physical, elemental) = item
+        .weapon_stats()
+        .map(|w| (w.total_dps(), w.physical_dps, w.elemental_dps))
+        .unwrap_or_default();
+    for p in props.iter_mut() {
+        p.enabled = match p.id.as_str() {
+            "dps" => elemental > 0.0 || martial,
+            "edps" => elemental >= 0.15 * dps,
+            "pdps" => martial && physical >= 0.67 * dps,
+            "ar" | "ev" | "es" | "spirit" => true,
+            _ => false,
+        };
     }
 }
 
@@ -769,21 +851,73 @@ Item Level: 79
                 .all(|s| s.enabled == (s.item_value.is_some() && !matches!(s.kind, ModKind::Rune | ModKind::Enchant)))
         );
         assert!(all.enabled_stats().count() > with(DefaultTicks::KeyMods).enabled_stats().count());
-        // A weapon starts from its damage, and a unique is not touched by the setting.
-        let wide = |name: &str| {
-            SearchFilters::from_item(
-                &item(name),
-                &FilterDefaults {
-                    ticks: DefaultTicks::Totals,
-                    ..Default::default()
-                },
-            )
-        };
-        let bow = wide("HighDamageRareItem");
+        // A weapon starts from its damage.
+        let bow = ee2("HighDamageRareItem");
         assert!(bow.props.iter().any(|p| p.id == "dps" && p.enabled), "{:?}", bow.props);
-        assert_eq!(
-            wide("UniqueItem"),
-            SearchFilters::from_item(&item("UniqueItem"), &FilterDefaults::default())
+    }
+
+    fn ee2(name: &str) -> SearchFilters {
+        SearchFilters::from_item(
+            &item(name),
+            &FilterDefaults {
+                ticks: DefaultTicks::Totals,
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn ticks_as_in_exiled_exchange() {
+        // Hybrid armour is searched by each of its defences.
+        let garb = parse_item(
+            "Item Class: Body Armours
+Rarity: Rare
+Sorrow Keep
+Assassin Garb
+--------
+Evasion Rating: 1469
+Energy Shield: 459
+--------
+Item Level: 82
+--------
++81 to Evasion Rating
++45% to Fire Resistance
++32% to Cold Resistance
+",
+        )
+        .unwrap()
+        .item;
+        let f = SearchFilters::from_item(
+            &garb,
+            &FilterDefaults {
+                ticks: DefaultTicks::Totals,
+                ..Default::default()
+            },
+        );
+        let on: Vec<&str> = f.enabled_props().map(|p| p.id.as_str()).collect();
+        assert_eq!(on, ["ev", "es"]);
+        assert_eq!(f.enabled_stats().count(), 0);
+        let totals: Vec<&str> = f.enabled_totals().map(|t| t.id.as_str()).collect();
+        assert_eq!(totals, ["pseudo_total_elemental_resistance"]);
+
+        // Not gear: a charm by every modifier, a waystone by none.
+        let charm = ee2("CharmQuality");
+        assert!(charm.enabled_stats().count() > 0 && charm.enabled_totals().count() == 0);
+        assert!(charm.stats.iter().all(|s| s.enabled == s.item_value.is_some()));
+        let map = ee2("RareMap");
+        assert_eq!(map.enabled_stats().count() + map.enabled_totals().count(), 0);
+
+        // A unique with many rows is searched by name, never by more than the key
+        // modifiers would give.
+        let unique = ee2("UniqueItem");
+        let key = SearchFilters::from_item(&item("UniqueItem"), &FilterDefaults::default());
+        assert!(unique.enabled_stats().count() <= key.enabled_stats().count());
+        assert!(
+            unique
+                .stats
+                .iter()
+                .zip(&key.stats)
+                .all(|(a, b)| !a.enabled || b.enabled)
         );
     }
 

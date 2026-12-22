@@ -37,6 +37,17 @@ impl ValtrixApp {
         }
         self.capturing_hotkey = false;
 
+        if !self.cfg.price_check.enabled {
+            let lang = self.cfg.general.language;
+            let title = crate::pages::dashboard::strings::dt(lang).hotkey_disabled;
+            banner(
+                ui,
+                NEUTRAL,
+                title,
+                crate::pages::settings::strings::ss(lang).pc_off_hint,
+            );
+            ui.add_space(14.0);
+        }
         if self.cfg.price_check.demo_mode {
             banner(ui, WARN, t.demo_banner_title, t.demo_banner_text);
             ui.add_space(14.0);

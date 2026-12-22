@@ -375,7 +375,6 @@ pub static TR: Tr = Tr {
     build_jewels: "Самоцвіти",
     build_ilvl_fmt: "Рівень предмета: {}",
     build_corrupted: "Осквернено",
-    build_runes: "Руни",
     build_gem_level_fmt: "рів. {}",
     build_code_hint: "Код PoB або посилання pobb.in / pastebin",
     build_import: "Імпорт",

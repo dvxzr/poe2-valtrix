@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.24]
+
+### Added
+
+- **Price Checker can be switched off**: a switch beside its hotkey, in the Price Checker
+  settings and in Settings › Hotkeys. While it is off the combination stays with the game
+  and no item is checked. On by default.
+
+### Changed
+
+- **Price Checker: filters are ticked as in Exiled Exchange 2.** A magic or rare piece of
+  gear starts from total life, total elemental and chaos resistance, movement speed, each of
+  its defences and a weapon's damage (elemental and physical DPS too, where they are most of
+  it). A unique with a few rolls is searched by them, one with many by its name; a charm, a
+  tablet or a relic by every modifier, a flask by its top tiers, a waystone by none. This is
+  the "Totals" choice of "Filters on at a check", now the default; "Key modifiers" becomes
+  "Totals" once on update, and can be chosen again.
+- **Build: an item's tooltip looks like the game's.** The name and the base in the header,
+  then the class, quality and defences, the requirements and the modifiers. A modifier's tier
+  and the picture of its rune or essence stay beside it; the item's picture, the prefix and
+  suffix marks and the list of runes are gone.
+
 ## [0.2.23]
 
 ### Changed
@@ -630,7 +652,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.23...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.24...HEAD
+[0.2.24]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.23...v0.2.24
 [0.2.23]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.22...v0.2.23
 [0.2.22]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.21...v0.2.22
 [0.2.21]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.20...v0.2.21

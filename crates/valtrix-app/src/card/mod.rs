@@ -1100,6 +1100,8 @@ mod tests {
             crate::theme::apply(&ctx, 1.0, crate::theme::Palette::from_config(&Default::default()));
             let mut config = valtrix_core::config::AppConfig::default();
             config.price_check.demo_mode = true;
+            // The clicks below start from single modifiers that are on.
+            config.price_check.default_ticks = valtrix_core::config::DefaultTicks::KeyMods;
             config.overlay.style = style;
             config.general.language = valtrix_core::config::Language::En;
             let trade = valtrix_pricecheck::trade::TradeMarket::new("test", std::sync::Arc::new(|_: &str| None));

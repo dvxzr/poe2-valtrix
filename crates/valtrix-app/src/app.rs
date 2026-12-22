@@ -65,6 +65,8 @@ pub struct ValtrixApp {
     esc_wanted: bool,
     /// The crafting assistant hotkey as it is registered now: on / off and the combination.
     craft_hotkey: Option<(bool, String)>,
+    /// Whether the price check hotkey was last asked to be on ([`Self::sync_price_check`]).
+    price_check_on: bool,
     pub(crate) hotkey_error: Option<String>,
     pub(crate) capturing_hotkey: bool,
     /// The league picker shows a free-text field.
@@ -165,7 +167,9 @@ impl ValtrixApp {
         let mut hotkey_error = None;
         let hotkeys = match HotkeyService::new() {
             Ok(mut svc) => {
-                if let Err(e) = svc.set_price_check(&config.hotkeys.price_check) {
+                if config.price_check.enabled
+                    && let Err(e) = svc.set_price_check(&config.hotkeys.price_check)
+                {
                     tracing::warn!("hotkey registration failed: {e}");
                     hotkey_error = Some(e.to_string());
                 }
@@ -228,6 +232,7 @@ impl ValtrixApp {
             page: Page::Dashboard,
             applied_scale: config.overlay.scale,
             applied_palette: palette,
+            price_check_on: config.price_check.enabled,
             cfg: config,
             cfg_changed_at: None,
             hotkeys,
@@ -296,7 +301,13 @@ impl ValtrixApp {
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new().name("capture".into()).spawn(move || {
             let cursor = valtrix_platform::window::cursor_pos();
+            let started = Instant::now();
             let result = capture_item_text(keys, Duration::from_millis(600), restore);
+            tracing::info!(
+                "item text {} in {} ms",
+                if result.is_ok() { "copied" } else { "not copied" },
+                started.elapsed().as_millis()
+            );
             let _ = tx.send((target, result, cursor));
             ctx.request_repaint();
         });
@@ -484,8 +495,14 @@ impl ValtrixApp {
         let Some(svc) = self.hotkeys.as_mut() else {
             return;
         };
-        match svc.set_price_check(spec) {
-            Ok(_) => {
+        // Switched off: the combination is only remembered, the game keeps it.
+        let set = if self.cfg.price_check.enabled {
+            svc.set_price_check(spec).map(|_| ())
+        } else {
+            valtrix_platform::hotkey::parse_hotkey(spec).map(|_| ())
+        };
+        match set {
+            Ok(()) => {
                 self.cfg.hotkeys.price_check = spec.to_owned();
                 self.hotkey_error = None;
                 lock(&self.shared).hotkey_label = spec.to_owned();
@@ -496,7 +513,7 @@ impl ValtrixApp {
                 self.toast(msg, DANGER);
                 // Restore the previous working hotkey.
                 let old = self.cfg.hotkeys.price_check.clone();
-                if let Some(svc) = self.hotkeys.as_mut() {
+                if let Some(svc) = self.hotkeys.as_mut().filter(|_| self.cfg.price_check.enabled) {
                     let _ = svc.set_price_check(&old);
                 }
             }
@@ -524,6 +541,27 @@ impl ValtrixApp {
         lock(&self.shared).overlay.esc_taken = want;
         if let Err(e) = svc.set_escape(want) {
             tracing::info!("Esc stays with the game: {e}");
+        }
+    }
+
+    /// Follows the Price Checker's switch: registers its hotkey while it is on and gives
+    /// the combination back when it is off.
+    fn sync_price_check(&mut self) {
+        let on = self.cfg.price_check.enabled;
+        if std::mem::replace(&mut self.price_check_on, on) == on {
+            return;
+        }
+        let Some(svc) = self.hotkeys.as_mut() else {
+            return;
+        };
+        self.hotkey_error = None;
+        if !on {
+            svc.clear_price_check();
+        } else if let Err(e) = svc.set_price_check(&self.cfg.hotkeys.price_check) {
+            tracing::warn!("hotkey registration failed: {e}");
+            self.hotkey_error = Some(e.to_string());
+            let msg = fmt1(self.t().toast_hotkey_failed_fmt, &e);
+            self.toast(msg, DANGER);
         }
     }
 
@@ -758,6 +796,7 @@ impl eframe::App for ValtrixApp {
             self.devshot = Some(shot);
         }
         self.tray_and_close(ctx);
+        self.sync_price_check();
         self.sync_craft_hotkey();
         // "Open in Valtrix" on the overlay: the item goes to the crafting assistant.
         let request = lock(&self.shared).craft_request.take();
@@ -1286,7 +1325,10 @@ impl ValtrixApp {
             }
         };
         // Called inside a bottom-up layout: what is added first ends up lowest.
-        if active {
+        if !self.cfg.price_check.enabled {
+            let off = crate::pages::dashboard::strings::dt(self.cfg.general.language).hotkey_disabled;
+            status_pill(ui, off, NEUTRAL);
+        } else if active {
             ui.horizontal(|ui| {
                 status_pill(ui, &fmt1(t.hotkey_active_fmt, &self.cfg.hotkeys.price_check), OK);
                 demo(ui);

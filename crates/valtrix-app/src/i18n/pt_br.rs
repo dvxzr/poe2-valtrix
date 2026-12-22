@@ -377,7 +377,6 @@ pub static TR: Tr = Tr {
     build_jewels: "Joias",
     build_ilvl_fmt: "Nível do item: {}",
     build_corrupted: "Corrompido",
-    build_runes: "Runas",
     build_gem_level_fmt: "nv. {}",
     build_code_hint: "Código do PoB ou link do pobb.in / pastebin",
     build_import: "Importar",
