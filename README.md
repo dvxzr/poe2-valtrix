@@ -98,6 +98,10 @@ omens, essences, soul cores and more. You get 7-day sparklines and volume, can f
 by name, and can show values in divines, exalts, chaos or an adaptive unit. Data is
 cached and refreshed at most every 15 minutes.
 
+"All" puts every category in one table, so an item is found without knowing where
+poe.ninja files it and the whole market sorts by price, volume or the week's change.
+Pin the items you follow: they come first in every view and on the dashboard.
+
 ### Build
 
 <img src="docs/screenshots/build.png" alt="Build page" width="860">
