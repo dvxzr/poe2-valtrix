@@ -127,7 +127,7 @@ impl ValtrixApp {
             build.service().load_last();
         }
         // Crafting simulator (offline data; currency costs from the Economy prices).
-        let craft = crate::pages::craft::CraftPage::new(&ctx, economy.service(), engine.clone(), build.service());
+        let mut craft = crate::pages::craft::CraftPage::new(&ctx, economy.service(), engine.clone(), build.service());
         // Start page: summaries of the other modules, play statistics from Client.txt (opt-in).
         let dashboard = crate::pages::dashboard::DashboardPage::new(&ctx, &paths, economy.service(), build.service());
         let expedition = crate::pages::expedition::ExpeditionPage::default();
@@ -148,6 +148,9 @@ impl ValtrixApp {
             });
             Arc::new(valtrix_pricecheck::trade::TradeMarket::new(&config.user_agent(), rates))
         };
+        // The crafting assistant prices a finished item with the same source: one rate
+        // limiter and one cache for every search the app makes.
+        craft.set_market(trade.clone());
         let shared: SharedRef = Arc::new(Mutex::new(Shared::new(
             config.clone(),
             trade,
