@@ -436,11 +436,35 @@ fn headline(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character, ctx: &Sources<'
         ui.spacing_mut().item_spacing.x = gap;
         for (label, value, color) in cells {
             let (r, resp) = ui.allocate_exact_size(vec2(w, 54.0), Sense::hover());
+            // The label stays inside its tile: the short name of a long one (three tiles in
+            // a language with long words), cut with "…" when that is too long as well.
+            let room = w - 24.0;
+            let font = semibold(11.0);
+            let wide = |text: &str| {
+                ui.painter()
+                    .layout_no_wrap(text.to_uppercase(), font.clone(), skin().text_faint)
+                    .size()
+                    .x
+                    > room
+            };
+            let shown = if label == s.ehp {
+                // "Effective HP", its short form, then "EHP".
+                [s.ehp, s.ehp_short, s.power_ehp]
+                    .into_iter()
+                    .find(|l| !wide(l))
+                    .unwrap_or(s.power_ehp)
+            } else {
+                label
+            };
+            let cut = wide(shown);
+            let label_g = truncated(ui, &shown.to_uppercase(), font, skin().text_faint, room);
             // The damage tile: the modifiers of the main skill's damage.
             if label == s.dps
                 && let Some(st) = ctx.of(Some("Damage"))
             {
                 resp.on_hover_ui(|ui| sources_tooltip(ui, ctx, s.src_damage, st));
+            } else if cut || shown != label {
+                resp.on_hover_text(label);
             }
             let p = ui.painter();
             p.rect(
@@ -450,13 +474,7 @@ fn headline(ui: &mut Ui, s: &Bt, lang: Language, ch: &Character, ctx: &Sources<'
                 Stroke::new(1.0, lerp_color(skin().border_soft, color, 0.3)),
                 StrokeKind::Inside,
             );
-            p.text(
-                pos2(r.left() + 12.0, r.top() + 9.0),
-                Align2::LEFT_TOP,
-                label.to_uppercase(),
-                semibold(11.0),
-                skin().text_faint,
-            );
+            p.galley(pos2(r.left() + 12.0, r.top() + 9.0), label_g, skin().text_faint);
             p.text(
                 pos2(r.left() + 12.0, r.bottom() - 7.0),
                 Align2::LEFT_BOTTOM,

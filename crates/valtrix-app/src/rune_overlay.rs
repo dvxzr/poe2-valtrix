@@ -35,12 +35,14 @@ use area::{Picked, Picker};
 use watch::{Auto, Watch};
 
 /// The poe.ninja categories the rewards are in.
-const CATEGORIES: [Category; 5] = [
+const CATEGORIES: [Category; 6] = [
     Category::Currency,
     Category::Runes,
     Category::Expedition,
     Category::Verisium,
     Category::UncutGems,
+    // The sagas (Medved's, Olroth's, Uhtred's, Vorana's) are listed with the omens.
+    Category::Omens,
 ];
 const TITLE: &str = "Valtrix — Expedition";
 const OFF_SCREEN: egui::Pos2 = pos2(-32000.0, -32000.0);

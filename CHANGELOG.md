@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.27]
+
+### Fixed
+
+- **Build: the character sheet's top tiles** keep their labels inside. With three tiles (a
+  build with rarity of items found) a long label, "Эффективное здоровье" in Russian, ran
+  into the next tile; it is now shortened ("EHP"), with the full name in its tooltip.
+- **Economy: the Exalted Orb** stands at "1" among the rows priced in exalted orbs. Its price
+  in chaos (0.09 between 1.1 and 0.8) read as a row out of order.
+- **Expedition reward prices: the sagas** (Medved's, Olroth's, Uhtred's, Vorana's) have a
+  price: they are listed with the omens on poe.ninja, which was not looked at.
+
 ## [0.2.26]
 
 ### Changed
@@ -693,7 +705,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.26...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.27...HEAD
+[0.2.27]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.26...v0.2.27
 [0.2.26]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.25...v0.2.26
 [0.2.25]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.24...v0.2.25
 [0.2.24]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.23...v0.2.24

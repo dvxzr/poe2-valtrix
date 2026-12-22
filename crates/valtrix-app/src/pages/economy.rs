@@ -438,9 +438,13 @@ impl EconomyPage {
             Display::Exalted => Currency::Exalted,
             Display::Chaos => Currency::Chaos,
             Display::Adaptive => match item.id.as_str() {
-                // Base currencies are shown in another currency (1 div = 1 div says nothing).
-                "divine" | "exalted" => Currency::Chaos,
-                "chaos" => Currency::Exalted,
+                // A base currency is shown in the next one down (1 div = 1 div says nothing):
+                // it then opens the run of rows priced in that currency. The Exalted Orb
+                // has no currency below it and stands among rows priced in itself: there
+                // "1" is its place in the order, where its price in chaos (0.09 between
+                // 1.1 and 0.8) read as a row out of order.
+                "divine" => Currency::Chaos,
+                "chaos" | "exalted" => Currency::Exalted,
                 _ if item.value_div >= 1.0 => Currency::Divine,
                 _ if item.value_div * data.chaos_per_div >= 1.0 => Currency::Chaos,
                 _ => Currency::Exalted,
