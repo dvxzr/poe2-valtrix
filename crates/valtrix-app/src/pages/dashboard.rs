@@ -285,6 +285,12 @@ impl DashboardPage {
                     _ => areas_card(ui, d, &activity, now),
                 });
             });
+            cells(ui, &[1.0, 1.0], per_row, LIST_H, |ui, i, rect| {
+                tile(ui, rect, |ui| match i {
+                    0 => maps_card(ui, d, &activity, now),
+                    _ => sessions_card(ui, d, &activity),
+                });
+            });
         } else if log_on {
             cells(ui, &[1.0], 1, 150.0, |ui, _, rect| {
                 tile(ui, rect, |ui| {
@@ -472,8 +478,16 @@ impl DashboardPage {
             .iter()
             .filter(|c| since.is_none_or(|s| c.time >= s))
             .collect();
+        // An item checked again (other filters, a second look) is one check of its day.
         let per_day: Vec<f32> = (0..7)
-            .map(|k| checks.iter().filter(|c| c.time.day() == today - 6 + k).count() as f32)
+            .map(|k| {
+                let names: std::collections::HashSet<&str> = checks
+                    .iter()
+                    .filter(|c| c.time.day() == today - 6 + k)
+                    .map(|c| c.name.as_str())
+                    .collect();
+                names.len() as f32
+            })
             .collect();
         let today_n = per_day[6] as u32;
         let week_n: f32 = per_day.iter().sum();
@@ -517,8 +531,16 @@ impl DashboardPage {
         }
         ui.add_space(4.0);
         let forced = crate::card::forced_currency(cfg.price_check.display_currency);
-        for c in checks.iter().rev().take(4) {
-            check_row(ui, c, rates, forced, now);
+        // The last four items, each once (its latest check).
+        let mut shown: Vec<&str> = Vec::new();
+        for c in checks.iter().rev() {
+            if shown.len() == 4 {
+                break;
+            }
+            if !shown.contains(&c.name.as_str()) {
+                shown.push(&c.name);
+                check_row(ui, c, rates, forced, now);
+            }
         }
         // Most valuable check of the week.
         let best = checks
@@ -896,6 +918,119 @@ fn split_card(ui: &mut Ui, d: &Dt, a: &Activity, now: LogTime) {
 }
 
 /// One line of `text`, cut with an ellipsis at `width`.
+/// The week's maps: how often each was run, how long a run takes and the deaths there.
+fn maps_card(ui: &mut Ui, d: &Dt, a: &Activity, now: LogTime) {
+    card_title_hint(ui, d.maps_title, d.split_hint);
+    let today = now.day();
+    let maps = a.maps(today - 6, today);
+    if maps.is_empty() {
+        ui.add_space(8.0);
+        ui.label(RichText::new(d.maps_empty).color(skin().text_faint));
+        return;
+    }
+    ui.add_space(2.0);
+    let w = ui.available_width();
+    // Right edges of the three number columns.
+    let (x_runs, x_avg, x_deaths) = (w - 150.0, w - 66.0, w);
+    let (head, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
+    for (x, text) in [(x_runs, d.maps_runs), (x_avg, d.maps_avg), (x_deaths, d.maps_deaths)] {
+        ui.painter().text(
+            pos2(head.left() + x, head.center().y),
+            Align2::RIGHT_CENTER,
+            text.to_uppercase(),
+            semibold(10.5),
+            skin().text_faint,
+        );
+    }
+    for m in maps.iter().take(7) {
+        let (r, resp) = ui.allocate_exact_size(vec2(w, 26.0), Sense::hover());
+        let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+        if h > 0.0 {
+            ui.painter().rect_filled(
+                r.expand2(vec2(6.0, 0.0)),
+                CornerRadius::same(R_SM),
+                skin().bg3.gamma_multiply(0.7 * h),
+            );
+        }
+        let name = truncated(
+            ui,
+            crate::game_text::name(&m.name),
+            FontId::proportional(13.0),
+            skin().text,
+            (x_runs - 46.0).max(40.0),
+        );
+        let p = ui.painter();
+        p.galley(pos2(r.left(), r.center().y - name.size().y / 2.0), name, skin().text);
+        let cell = |x: f32, text: String, color: Color32| {
+            p.text(
+                pos2(r.left() + x, r.center().y),
+                Align2::RIGHT_CENTER,
+                text,
+                FontId::proportional(12.5),
+                color,
+            );
+        };
+        cell(x_runs, m.runs.to_string(), skin().text_dim);
+        cell(x_avg, d.dur_short(m.active / u32::from(m.runs.max(1))), skin().text);
+        if m.deaths > 0 {
+            cell(x_deaths, m.deaths.to_string(), DANGER);
+        } else {
+            cell(x_deaths, "—".to_owned(), skin().text_faint);
+        }
+    }
+}
+
+/// The last sessions, newest first: how long, how many maps and how fast, deaths, levels.
+fn sessions_card(ui: &mut Ui, d: &Dt, a: &Activity) {
+    card_title(ui, d.sessions_title, None);
+    // A minute of play at least: a launcher start is not a session.
+    let sessions: Vec<_> = a.sessions.iter().rev().filter(|s| s.active >= 60).take(5).collect();
+    if sessions.is_empty() {
+        ui.add_space(8.0);
+        ui.label(RichText::new(d.sessions_empty).color(skin().text_faint));
+        return;
+    }
+    ui.add_space(2.0);
+    for s in sessions {
+        let w = ui.available_width();
+        let (r, _) = ui.allocate_exact_size(vec2(w, 39.0), Sense::hover());
+        let mut parts = Vec::new();
+        if s.maps > 0 {
+            parts.push(fmt1(d.tip_maps_fmt, s.maps));
+            parts.push(fmt1(d.kpi_avg_map_fmt, d.dur_short(s.map_active / u32::from(s.maps))));
+        }
+        if s.deaths > 0 {
+            parts.push(fmt1(d.tip_deaths_fmt, s.deaths));
+        }
+        if s.level_ups > 0 {
+            parts.push(fmt1(d.tip_levels_fmt, s.level_ups));
+        }
+        let detail = truncated(
+            ui,
+            &parts.join("  ·  "),
+            FontId::proportional(12.0),
+            skin().text_faint,
+            w,
+        );
+        let p = ui.painter();
+        p.text(
+            pos2(r.left(), r.top() + 12.0),
+            Align2::LEFT_CENTER,
+            stamp(d, s.start),
+            FontId::proportional(13.0),
+            skin().text,
+        );
+        p.text(
+            pos2(r.right(), r.top() + 12.0),
+            Align2::RIGHT_CENTER,
+            d.dur(s.active),
+            semibold(13.0),
+            accent_hi(),
+        );
+        p.galley(pos2(r.left(), r.top() + 21.0), detail, skin().text_faint);
+    }
+}
+
 fn truncated(ui: &Ui, text: &str, font: FontId, color: Color32, width: f32) -> Arc<egui::Galley> {
     let mut job = egui::text::LayoutJob::single_section(text.to_owned(), egui::TextFormat::simple(font, color));
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(10.0));

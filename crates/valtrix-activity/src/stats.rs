@@ -79,6 +79,41 @@ pub struct Session {
     pub end: LogTime,
     /// Play time inside the session, seconds.
     pub active: u32,
+    /// Map instances entered in the session.
+    #[serde(default)]
+    pub maps: u16,
+    /// Play time in maps, seconds.
+    #[serde(default)]
+    pub map_active: u32,
+    #[serde(default)]
+    pub deaths: u16,
+    #[serde(default)]
+    pub level_ups: u16,
+}
+
+/// One map (by its internal id) on one day: how often it was run, how long it took
+/// and how often the player died there.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MapStat {
+    /// Display name, once the log has written it.
+    pub name: String,
+    /// Instances entered (re-entering the same instance counts once).
+    pub runs: u16,
+    /// Play time there, seconds.
+    pub active: u32,
+    pub deaths: u16,
+}
+
+impl MapStat {
+    pub fn add(&mut self, o: &MapStat) {
+        if self.name.is_empty() {
+            self.name.clone_from(&o.name);
+        }
+        self.runs += o.runs;
+        self.active += o.active;
+        self.deaths += o.deaths;
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +159,8 @@ pub struct Activity {
     /// Other players seen in the user's areas (`… has joined the area.`): the log writes
     /// their level-ups and deaths too, and they are not the user's.
     pub others: VecDeque<String>,
+    /// Day number → map id → that map on that day.
+    pub map_days: BTreeMap<i64, BTreeMap<String, MapStat>>,
 }
 
 impl Activity {
@@ -162,6 +199,15 @@ impl Activity {
                             .any(|v| v.id == id && v.seed == seed && time.0 - v.entered.0 < 6 * 3600);
                     if !again {
                         self.days.entry(day).or_default().maps += 1;
+                        if let Some(s) = self.sessions.back_mut() {
+                            s.maps += 1;
+                        }
+                        self.map_days
+                            .entry(day)
+                            .or_default()
+                            .entry(id.to_owned())
+                            .or_default()
+                            .runs += 1;
                     }
                 }
                 self.visits.push_back(Visit {
@@ -187,6 +233,10 @@ impl Activity {
                 self.pending_scene = false;
                 if let Some(v) = self.visits.back_mut() {
                     name.clone_into(&mut v.name);
+                    if v.kind == AreaKind::Map {
+                        let stat = self.map_days.entry(day).or_default().entry(v.id.clone()).or_default();
+                        name.clone_into(&mut stat.name);
+                    }
                 }
             }
             Event::OtherPlayer { name } => {
@@ -249,6 +299,9 @@ impl Activity {
                 };
                 if gained {
                     self.days.entry(day).or_default().level_ups += 1;
+                    if let Some(s) = self.sessions.back_mut() {
+                        s.level_ups += 1;
+                    }
                     if let Some(c) = self.characters.iter_mut().find(|c| c.name == name) {
                         *c.level_days.entry(day).or_default() += 1;
                     }
@@ -273,10 +326,17 @@ impl Activity {
                     *c.death_days.entry(day).or_default() += 1;
                 }
                 self.days.entry(day).or_default().deaths += 1;
+                if let Some(s) = self.sessions.back_mut() {
+                    s.deaths += 1;
+                }
                 if self.in_area
                     && let Some(v) = self.visits.back_mut()
                 {
                     v.deaths += 1;
+                    if v.kind == AreaKind::Map {
+                        let stat = self.map_days.entry(day).or_default().entry(v.id.clone()).or_default();
+                        stat.deaths += 1;
+                    }
                 }
             }
             Event::Afk(on) => self.afk = on,
@@ -303,6 +363,10 @@ impl Activity {
                 start: time,
                 end: time,
                 active: 0,
+                maps: 0,
+                map_active: 0,
+                deaths: 0,
+                level_ups: 0,
             });
             while self.sessions.len() > MAX_SESSIONS {
                 self.sessions.pop_front();
@@ -315,14 +379,35 @@ impl Activity {
             let g = g as u32;
             let day = self.days.entry(time.day()).or_default();
             day.active += g;
+            let mut in_map = false;
             if self.in_area
                 && let Some(v) = self.visits.back_mut()
             {
                 day.kinds[v.kind.index()] += g;
                 v.active += g;
+                if v.kind == AreaKind::Map {
+                    in_map = true;
+                    let stats = self.map_days.entry(time.day()).or_default();
+                    match stats.get_mut(&v.id) {
+                        Some(m) => m.active += g,
+                        None => {
+                            stats.insert(
+                                v.id.clone(),
+                                MapStat {
+                                    name: v.name.clone(),
+                                    active: g,
+                                    ..MapStat::default()
+                                },
+                            );
+                        }
+                    }
+                }
             }
             if let Some(s) = self.sessions.back_mut() {
                 s.active += g;
+                if in_map {
+                    s.map_active += g;
+                }
             }
         }
         if let Some(s) = self.sessions.back_mut() {
@@ -358,6 +443,29 @@ impl Activity {
     /// Drops day totals older than `keep_days` before `today`.
     pub fn prune(&mut self, today: i64, keep_days: i64) {
         self.days.retain(|d, _| *d > today - keep_days);
+        self.map_days.retain(|d, _| *d > today - keep_days);
+    }
+
+    /// Every map run on the days `from..=to`, the one that took the most time first.
+    pub fn maps(&self, from: i64, to: i64) -> Vec<MapStat> {
+        let mut sum: BTreeMap<&str, MapStat> = BTreeMap::new();
+        for stats in self.map_days.range(from..=to).map(|(_, m)| m) {
+            for (id, m) in stats {
+                sum.entry(id).or_default().add(m);
+            }
+        }
+        let mut out: Vec<MapStat> = sum
+            .into_iter()
+            .map(|(id, mut m)| {
+                if m.name.is_empty() {
+                    m.name = id.to_owned();
+                }
+                m
+            })
+            .filter(|m| m.runs > 0)
+            .collect();
+        out.sort_by(|a, b| b.active.cmp(&a.active).then_with(|| a.name.cmp(&b.name)));
+        out
     }
 
     /// Nothing was read yet.
@@ -402,6 +510,49 @@ mod tests {
 
     fn day(s: &str) -> i64 {
         LogTime::parse(&format!("{s} 00:00:00")).unwrap().day()
+    }
+
+    #[test]
+    fn counts_maps_by_name_and_per_session() {
+        let mut a = Activity::default();
+        feed(
+            &mut a,
+            &[
+                ("2026/12/10 20:00:00", "***** LOG FILE OPENING *****"),
+                ("2026/12/10 20:00:10", ": DemoExile (Monk) is now level 80"),
+                (
+                    "2026/12/10 20:01:00",
+                    "Generating level 80 area \"MapSavanna\" with seed 11",
+                ),
+                ("2026/12/10 20:01:01", "[SCENE] Set Source [Savannah]"),
+                ("2026/12/10 20:03:01", ": DemoExile has been slain."),
+                (
+                    "2026/12/10 20:05:01",
+                    "Generating level 1 area \"HideoutShoreline\" with seed 1",
+                ),
+                ("2026/12/10 20:05:02", "[SCENE] Set Source [Shoreline Hideout]"),
+                (
+                    "2026/12/10 20:06:02",
+                    "Generating level 80 area \"MapSavanna\" with seed 12",
+                ),
+                ("2026/12/10 20:06:03", "[SCENE] Set Source [Savannah]"),
+                ("2026/12/10 20:08:03", "[WINDOW] Gained focus"),
+            ],
+        );
+        let day = LogTime::parse("2026/12/10 20:00:00").unwrap().day();
+        let maps = a.maps(day, day);
+        assert_eq!(maps.len(), 1);
+        assert_eq!(
+            (maps[0].name.as_str(), maps[0].runs, maps[0].deaths),
+            ("Savannah", 2, 1)
+        );
+        // From entering to leaving: 4 min 1 s in the first run, 2 min 1 s in the second.
+        assert_eq!(maps[0].active, 362);
+        let s = a.sessions.back().unwrap();
+        assert_eq!((s.maps, s.map_active, s.deaths, s.level_ups), (2, 362, 1, 1));
+        assert!(a.maps(day + 1, day + 7).is_empty());
+        a.prune(day + 500, 400);
+        assert!(a.map_days.is_empty());
     }
 
     #[test]

@@ -25,7 +25,8 @@ const CATCH_UP_STEP: u64 = 4 * 1024 * 1024;
 /// Day totals older than this are dropped.
 const KEEP_DAYS: i64 = 400;
 /// 2: other players' level-ups and deaths are no longer counted (statistics are read again).
-const CACHE_VERSION: u32 = 2;
+/// 3: maps by name and per-session totals are counted (statistics are read again).
+const CACHE_VERSION: u32 = 3;
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 

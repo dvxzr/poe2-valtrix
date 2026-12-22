@@ -58,6 +58,13 @@ pub static DT: Dt = Dt {
     level_fmt: "Nível {}",
 
     // Recent areas.
+    maps_title: "Mapas",
+    maps_runs: "vezes",
+    maps_avg: "em média",
+    maps_deaths: "mortes",
+    maps_empty: "Ainda não há mapas esta semana",
+    sessions_title: "Sessões",
+    sessions_empty: "As sessões aparecem aqui conforme você joga.",
     areas_title: "Áreas recentes",
     areas_empty: "As áreas aparecem aqui conforme você joga.",
     area_level_fmt: "nv. {}",
