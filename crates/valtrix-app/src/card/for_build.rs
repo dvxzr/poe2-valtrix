@@ -36,6 +36,8 @@ pub fn target(sh: &Shared, item: &ItemData) -> Option<(Arc<str>, String)> {
 
 /// Section body.
 pub fn show(ui: &mut Ui, sh: &Shared, t: &Tr, xml: &Arc<str>, text: &str) {
+    // The section is open: the engine stays for the next item.
+    sh.engine.touch();
     compare(ui, t, sh.config.general.language, sh.engine.item(xml, text));
     ui.add_space(6.0);
     ui.label(RichText::new(t.fit_tip).size(11.0).color(skin().text_faint));

@@ -257,6 +257,8 @@ pub static BT: Bt = Bt {
     prio_high: "important",
     prio_medium: "moyen",
     prio_low: "plus tard",
+    steps_measuring: "Path of Building calcule ce qu’apporte chaque étape…",
+    steps_gain_tip_fmt: "Calculé par Path of Building\u{a0}: cette étape seule, sur le build tel qu’il est maintenant. Dégâts {}, PV effectifs {}. Pour une gemme de soutien, ce sont les dégâts de son aptitude.",
     st_ascendancy_fmt: "Ascendance\u{a0}: {}",
     st_ascendancy_d: "La cible joue une autre ascendance de votre classe.",
     st_resist_fmt: "Résistance\u{a0}: {}",

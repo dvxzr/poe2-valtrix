@@ -84,7 +84,7 @@ $pages = @(
     @{ name = "build"; readme = "build"; vars = @{ VALTRIX_DEV_PAGE = "build" } },
     # Parts of the Build page, cut out of the whole page (left / top / width / height). The item tooltip is
     # shown without a pointer over the slot; the tree is the card under the skills.
-    @{ name = "tooltip"; readme = "build-tooltip"; left = 240; top = 530; width = 864; height = 670; vars = @{ VALTRIX_DEV_PAGE = "build"; VALTRIX_DEV_TIP = "BodyArmour"; VALTRIX_DEV_TALL = "1" } },
+    @{ name = "tooltip"; readme = "build-tooltip"; left = 240; top = 460; width = 864; height = 670; vars = @{ VALTRIX_DEV_PAGE = "build"; VALTRIX_DEV_TIP = "BodyArmour"; VALTRIX_DEV_TALL = "1" } },
     @{ name = "tree"; readme = "build-tree"; left = 240; top = 470; width = 864; height = 690; vars = @{ VALTRIX_DEV_PAGE = "build"; VALTRIX_DEV_TAB = "tree"; VALTRIX_DEV_TALL = "1" } },
     @{ name = "compare"; readme = "build-compare"; site = $false; vars = @{ VALTRIX_DEV_PAGE = "build"; VALTRIX_DEV_BUILD = "compare" } },
     @{ name = "craft"; readme = "crafting"; vars = @{ VALTRIX_DEV_PAGE = "craft" } },

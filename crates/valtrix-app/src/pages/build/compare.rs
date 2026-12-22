@@ -20,6 +20,7 @@ use valtrix_build::data::{gems, passive_tree};
 use valtrix_build::library::{SavedBuild, default_name};
 use valtrix_build::{BuildState, Character, Item, Rarity, SkillGroup};
 
+use super::gains::{self, StepGain};
 use super::library::{CardIcon, PageView, SavedMode, Side, card_icon, skill_tile};
 use super::strings::Bt;
 use super::tree::{refund_color, take_color};
@@ -492,6 +493,11 @@ impl BuildPage {
         let names = (self.side_name(s, st, a), self.side_name(s, st, b));
         let (cmp, key_mods) = self.comparison(&mine, &target);
         let numbers = engine_numbers(&self.engine.svc, &cmp, &mine, &target);
+        // What each step gives build A, from the engine (a Path of Building build only).
+        let gains = match &mine.pob_xml {
+            Some(xml) => gains::all(&self.engine.svc, xml, &cmp),
+            None => vec![StepGain::None; cmp.steps.len()],
+        };
         self.compare_header(ui, t, s, &mine, &target, &names, &words, &cmp);
         ui.add_space(14.0);
 
@@ -512,6 +518,7 @@ impl BuildPage {
                         s,
                         lang,
                         &cmp,
+                        &gains,
                         ticks.as_ref(),
                         &words,
                         Some(Pair::new("cmp-top", 0)),
@@ -534,7 +541,7 @@ impl BuildPage {
             });
         } else {
             self.dev_scroll(ui, "steps");
-            self.steps_card(ui, t, s, lang, &cmp, ticks.as_ref(), &words, None);
+            self.steps_card(ui, t, s, lang, &cmp, &gains, ticks.as_ref(), &words, None);
             ui.add_space(gap);
             numbers_card(ui, s, lang, &cmp, &numbers, &mine, &target, &words, None);
         }
@@ -667,6 +674,7 @@ impl BuildPage {
         s: &Bt,
         lang: Language,
         cmp: &Comparison,
+        gains: &[StepGain],
         ticks: Option<&(u64, String)>,
         words: &Words,
         pair: Option<Pair>,
@@ -702,18 +710,31 @@ impl BuildPage {
             ui.add_space(6.0);
             progress_bar(ui, done as f32 / total as f32, 4.0);
             ui.add_space(8.0);
-            // Open steps first (in priority order), ticked ones at the end.
-            let mut order: Vec<&NextStep> = cmp.steps.iter().filter(|st| !is_done(&st.id)).collect();
-            order.extend(cmp.steps.iter().filter(|st| is_done(&st.id)));
+            // By what a step gives once the engine has measured them all; the comparison's
+            // own order until then (the list is not shuffled while it is read).
+            let measured = gains::order(cmp, gains);
+            if measured.is_none() && gains.contains(&StepGain::Waiting) {
+                ui.label(RichText::new(s.steps_measuring).size(11.5).color(skin().text_faint));
+                ui.add_space(4.0);
+            }
+            let by_gain = measured.unwrap_or_else(|| (0..cmp.steps.len()).collect());
+            // Open steps first, ticked ones at the end.
+            let mut order: Vec<usize> = by_gain
+                .iter()
+                .copied()
+                .filter(|i| !is_done(&cmp.steps[*i].id))
+                .collect();
+            order.extend(by_gain.iter().copied().filter(|i| is_done(&cmp.steps[*i].id)));
             let shown = if self.all_steps {
                 order.len()
             } else {
                 STEPS_SHOWN.min(order.len())
             };
             ui.spacing_mut().item_spacing.y = 2.0;
-            for st in &order[..shown] {
+            for &i in &order[..shown] {
+                let st = &cmp.steps[i];
                 let d = is_done(&st.id);
-                if step_row(ui, t, s, lang, &self.icons, cmp, st, d, words) && entry.is_some() {
+                if step_row(ui, t, s, lang, &self.icons, cmp, st, gains[i], d, words) && entry.is_some() {
                     toggle = Some((format!("{prefix}{}", st.id), !d));
                 }
             }
@@ -1107,6 +1128,7 @@ fn step_row(
     icons: &Icons,
     cmp: &Comparison,
     st: &NextStep,
+    gain: StepGain,
     done: bool,
     words: &Words,
 ) -> bool {
@@ -1118,7 +1140,21 @@ fn step_row(
     let id = ui.scope_id().with(("step", &st.id));
     let h = anim(ui.ctx(), id.with("h"), resp.hovered(), 0.12);
     let d = anim(ui.ctx(), id.with("done"), done, 0.2);
-    let (prio, pcol) = priority_style(s, st.priority);
+    let (prio, pcol) = priority_style(s, gains::priority(st.priority, gain));
+    // A measured step tells what it gives instead of the priority's word.
+    let (prio, label_col) = match gain {
+        StepGain::Ready(g) => {
+            let (lead, _) = g.lead();
+            let color = match lead {
+                v if v.abs() < 0.5 => skin().text_faint,
+                v if v > 0.0 => OK,
+                _ => DANGER,
+            };
+            (gains::label(&g, s.power_ehp), color)
+        }
+        StepGain::Waiting => ("…".to_owned(), skin().text_faint),
+        StepGain::None => (prio.to_uppercase(), pcol),
+    };
     let p = ui.painter();
     if h > 0.0 {
         p.rect_filled(rect, CornerRadius::same(R_SM), skin().bg3.gamma_multiply(h * 0.8));
@@ -1185,7 +1221,7 @@ fn step_row(
     let x = rect.left() + 70.0;
     let prio_g = ui
         .painter()
-        .layout_no_wrap(prio.to_uppercase(), semibold(11.0), pcol.gamma_multiply(fade));
+        .layout_no_wrap(prio, semibold(11.0), label_col.gamma_multiply(fade));
     let tw = (rect.right() - 12.0 - prio_g.size().x - 10.0 - x).max(60.0);
     let title_c = lerp_color(skin().text, skin().text_faint, d);
     let mut job = LayoutJob::single_section(
@@ -1216,10 +1252,13 @@ fn step_row(
             rect.center().y - prio_g.size().y / 2.0,
         ),
         prio_g,
-        pcol,
+        label_col,
     );
     let clicked = resp.clicked();
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if let StepGain::Ready(g) = gain {
+        resp.on_hover_text(fmt2(s.steps_gain_tip_fmt, gains::percent(g.dps), gains::percent(g.ehp)));
+    }
     clicked
 }
 

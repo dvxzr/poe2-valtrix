@@ -403,6 +403,9 @@ strings! {
     steps_none: "Шагов нет — ваш билд уже совпадает с целью.", "Nothing to do: your build already matches the target.";
     steps_tip: "Отметьте шаг, когда сделаете его. Отметки сохраняются для этого билда.",
         "Tick a step off once it's done. Ticks are kept for this build.";
+    steps_measuring: "Path of Building считает, что даёт каждый шаг…", "Path of Building is working out what each step gives…";
+    steps_gain_tip_fmt: "Посчитано Path of Building: только этот шаг, на билде как он есть сейчас. Урон {}, эффективное здоровье {}. У камня поддержки это урон его умения.",
+        "Calculated by Path of Building: this step alone, on the build as it is now. Damage {}, effective HP {}. For a support gem it is the damage of its skill.";
     prio_high: "важно", "high";
     prio_medium: "средне", "medium";
     prio_low: "потом", "later";

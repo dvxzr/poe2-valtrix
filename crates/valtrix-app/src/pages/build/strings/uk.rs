@@ -257,6 +257,8 @@ pub static BT: Bt = Bt {
     prio_high: "важливо",
     prio_medium: "середньо",
     prio_low: "потім",
+    steps_measuring: "Path of Building рахує, що дає кожен крок…",
+    steps_gain_tip_fmt: "Пораховано Path of Building: лише цей крок, на білді як він є зараз. Шкода {}, ефективне здоров’я {}. Для каменя підтримки це шкода його вміння.",
     st_ascendancy_fmt: "Сходження: {}",
     st_ascendancy_d: "Ціль грає іншим сходженням вашого класу.",
     st_resist_fmt: "Опір: {}",

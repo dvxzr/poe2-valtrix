@@ -257,6 +257,8 @@ pub static BT: Bt = Bt {
     prio_high: "alta",
     prio_medium: "media",
     prio_low: "después",
+    steps_measuring: "Path of Building está calculando lo que aporta cada paso…",
+    steps_gain_tip_fmt: "Calculado por Path of Building: solo este paso, sobre la build tal como está ahora. Daño {}, vida efectiva {}. Para una gema de apoyo es el daño de su habilidad.",
     st_ascendancy_fmt: "Ascendencia: {}",
     st_ascendancy_d: "El objetivo juega otra ascendencia de tu clase.",
     st_resist_fmt: "Resistencia: {}",

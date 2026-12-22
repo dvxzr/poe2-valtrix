@@ -257,6 +257,8 @@ pub static BT: Bt = Bt {
     prio_high: "ważne",
     prio_medium: "średnie",
     prio_low: "później",
+    steps_measuring: "Path of Building liczy, co daje każdy krok…",
+    steps_gain_tip_fmt: "Policzone przez Path of Building: tylko ten krok, na buildzie w obecnym stanie. Obrażenia {}, efektywne życie {}. Dla klejnotu wsparcia to obrażenia jego umiejętności.",
     st_ascendancy_fmt: "Wzniesienie: {}",
     st_ascendancy_d: "Cel gra innym wzniesieniem twojej klasy.",
     st_resist_fmt: "Odporność: {}",

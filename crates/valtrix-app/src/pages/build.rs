@@ -22,6 +22,7 @@ mod conditions;
 mod defence;
 mod doll;
 mod engine;
+mod gains;
 mod gear;
 mod gems;
 pub(crate) mod library;
@@ -534,6 +535,13 @@ impl BuildPage {
 
     /// Draws the page; returns `true` when `cfg` changed.
     pub fn show(&mut self, ui: &mut Ui, cfg: &mut AppConfig) -> bool {
+        // The page is being read or worked with: the engine stays for the next question.
+        if ui
+            .ctx()
+            .input(|i| i.viewport().focused == Some(true) || i.pointer.has_pointer())
+        {
+            self.engine.svc.touch();
+        }
         let t = tr(cfg.general.language);
         let s = bt(cfg.general.language);
         let lang = cfg.general.language;
@@ -594,7 +602,10 @@ impl BuildPage {
                 }
             });
         });
-        ui.label(RichText::new(s.page_subtitle).color(skin().text_dim));
+        // What the page is for, until there is a build on it: then the room is the build's.
+        if st.data.is_none() {
+            ui.label(RichText::new(s.page_subtitle).color(skin().text_dim));
+        }
         ui.add_space(14.0);
 
         self.library_strip(ui, t, s, &st);
@@ -1368,25 +1379,24 @@ impl BuildPage {
         let switched = self.loadout_character(ch, &lists);
         let waiting_sheet = self.loadout_ch.as_ref().is_some_and(|c| !c.3) && switched.is_some();
         let ch: &Character = switched.as_deref().unwrap_or(ch);
-        if lists.len() > 1 {
-            let active = lists.iter().position(|l| l.active).unwrap_or(0);
-            let mut pick = self.loadout.unwrap_or(active);
-            let options: Vec<(usize, String)> = lists.iter().enumerate().map(|(i, l)| (i, l.title.clone())).collect();
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(s.loadout_label).size(12.5).color(skin().text_dim));
-                if dropdown(ui, "build-loadout", 260.0, &mut pick, &options)
-                    .on_hover_text(s.loadout_tip)
-                    .changed()
-                    || Some(pick) != self.loadout && pick != active
-                {
-                    self.loadout = Some(pick);
-                    self.power.reset();
-                    self.supports_group = None;
-                }
-                if pick != active {
-                    ui.label(RichText::new(s.loadout_other).size(12.0).color(WARN));
-                }
-            });
+        // The build stage: on the tabs' row when both fit there, else on a row of its own.
+        let active = lists.iter().position(|l| l.active).unwrap_or(0);
+        let mut pick = self.loadout.unwrap_or(active);
+        let options: Vec<(usize, String)> = lists.iter().enumerate().map(|(i, l)| (i, l.title.clone())).collect();
+        let stage_inline = lists.len() > 1 && ch.pob_xml.is_some() && ui.available_width() >= 800.0;
+        let stage = |ui: &mut Ui, pick: &mut usize, width: f32| {
+            ui.label(RichText::new(s.loadout_label).size(12.5).color(skin().text_dim));
+            let changed = dropdown(ui, "build-loadout", width, pick, &options)
+                .on_hover_text(s.loadout_tip)
+                .changed();
+            if *pick != active {
+                ui.label(RichText::new(s.loadout_other).size(12.0).color(WARN));
+            }
+            changed
+        };
+        let mut picked = false;
+        if lists.len() > 1 && !stage_inline {
+            ui.horizontal(|ui| picked = stage(ui, &mut pick, 260.0));
             ui.add_space(10.0);
         }
         // Every skill's damage for the shown weapon set, once the Path of Building
@@ -1415,12 +1425,23 @@ impl BuildPage {
                 if self.engine.svc.busy() {
                     ui.add_space(8.0);
                     ui.add(egui::Spinner::new().size(13.0).color(accent()));
-                    ui.label(RichText::new(s.engine_working).size(12.0).color(skin().text_faint));
+                    if !stage_inline {
+                        ui.label(RichText::new(s.engine_working).size(12.0).color(skin().text_faint));
+                    }
+                }
+                if stage_inline {
+                    ui.add_space(16.0);
+                    picked = stage(ui, &mut pick, 200.0);
                 }
             });
             ui.add_space(12.0);
         } else {
             self.char_tab = CharTab::Character;
+        }
+        if picked || lists.len() > 1 && Some(pick) != self.loadout && pick != active {
+            self.loadout = Some(pick);
+            self.power.reset();
+            self.supports_group = None;
         }
 
         match (self.char_tab, &xml) {

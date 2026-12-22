@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.26]
+
+### Changed
+
+- **Build comparison: a step tells what it gives.** The target's item in its slot, a passive
+  to take or refund and a support gem to add or take out are tried on your build by the
+  Path of Building engine, each alone: "+18% DPS", "+6% EHP" stand where "high" or "medium"
+  stood, and the steps are ordered by them. A step the engine has no single question for (a
+  resistance to cap, a skill to add, a gem level) keeps its priority.
+- **Build: the Path of Building engine stays while the page is in use** (and while "For your
+  build" of the Price Checker is open), for ten minutes after its last calculation at most.
+  It used to go after 45 seconds and start again, a couple of seconds, on the next click.
+- **Build: more of the build on the first screen.** The page's description is shown only
+  until a build is loaded, and "Build stage" is on the tabs' row when the window is wide
+  enough.
+
 ## [0.2.25]
 
 ### Added
@@ -677,7 +693,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.25...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.26...HEAD
+[0.2.26]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.25...v0.2.26
 [0.2.25]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.24...v0.2.25
 [0.2.24]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.23...v0.2.24
 [0.2.23]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.22...v0.2.23

@@ -5,7 +5,8 @@
 //! gems and the calculation options; the Price Checker and Crafting ask what an item
 //! would change in the user's build. Starting the engine takes a few seconds and it
 //! holds about 160 MB, so by default it is dropped when the queue is empty; with "keep
-//! the engine running" (Build page) it stays. Calculation option changes made in the
+//! the engine running" (Build page) it stays. While a page showing its numbers is in
+//! use (the Build page, the Price Checker's "For your build") it is not dropped either. Calculation option changes made in the
 //! app are kept per build for the session (the build file is not changed).
 
 use std::collections::{HashMap, HashSet};
@@ -121,6 +122,8 @@ struct Inner {
     /// Option changes per build (hash of the XML).
     config: HashMap<u64, Config>,
     keep: bool,
+    /// When a page showing the engine's numbers was last in use ([`EngineService::touch`]).
+    touched: Option<std::time::Instant>,
 }
 
 pub struct EngineService {
@@ -167,6 +170,15 @@ impl EngineService {
             inner.keep = keep;
         }
         self.send(Cmd::Keep(keep));
+    }
+
+    /// A page with the engine's numbers is open and in use (call it every frame it is):
+    /// the engine is not let go under the reader. It still goes after [`HOLD_MAX`]
+    /// without a question.
+    pub fn touch(&self) {
+        if self.loaded() {
+            self.inner.lock().expect("engine state").touched = Some(std::time::Instant::now());
+        }
     }
 
     /// The engine is started and holding its memory.
@@ -367,6 +379,9 @@ impl EngineService {
 /// question (a price check asks two in a row: no restart in between).
 const IDLE_STOP: std::time::Duration = std::time::Duration::from_secs(45);
 
+/// A page in use keeps the engine this long after its last question at most.
+const HOLD_MAX: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// Item answers kept (one per checked item); older ones are dropped beyond this.
 const MAX_ITEM_ANSWERS: usize = 64;
 
@@ -397,6 +412,15 @@ fn worker(
         }
     };
     let keep = || inner.lock().map(|i| i.keep).unwrap_or(false);
+    // A page with the engine's numbers was in use within the idle time.
+    let in_use = || {
+        inner
+            .lock()
+            .ok()
+            .and_then(|i| i.touched)
+            .is_some_and(|t| t.elapsed() < IDLE_STOP)
+    };
+    let mut asked = std::time::Instant::now();
     loop {
         // Wait for work, then take everything that arrived.
         let first = if queue.is_empty() {
@@ -404,7 +428,9 @@ fn worker(
                 match rx.recv_timeout(IDLE_STOP) {
                     Ok(c) => Some(c),
                     Err(RecvTimeoutError::Timeout) => {
-                        stop(&mut engine);
+                        if !in_use() || asked.elapsed() >= HOLD_MAX {
+                            stop(&mut engine);
+                        }
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => break,
@@ -443,6 +469,7 @@ fn worker(
             continue;
         };
         let job = queue.remove(pos);
+        asked = std::time::Instant::now();
         busy.store(true, Ordering::Relaxed);
         let t = std::time::Instant::now();
         let result = start(&mut engine).and_then(|()| {

@@ -257,6 +257,8 @@ pub static BT: Bt = Bt {
     prio_high: "wichtig",
     prio_medium: "mittel",
     prio_low: "später",
+    steps_measuring: "Path of Building berechnet, was jeder Schritt bringt…",
+    steps_gain_tip_fmt: "Von Path of Building berechnet: nur dieser Schritt, auf dem Build, wie er jetzt ist. Schaden {}, effektive LP {}. Bei einer Unterstützungsgemme ist es der Schaden ihrer Fertigkeit.",
     st_ascendancy_fmt: "Aszendenz: {}",
     st_ascendancy_d: "Das Ziel spielt eine andere Aszendenz deiner Klasse.",
     st_resist_fmt: "Widerstand: {}",
