@@ -215,6 +215,10 @@ pub(super) fn prop_name<'a>(t: &'a Tr, s: &'a crate::pages::settings::strings::S
         "ev" => s.p_evasion,
         "es" => s.p_es,
         "spirit" => s.p_spirit,
+        "gem_level" => s.p_gem_level,
+        "gem_sockets" => t.item_sockets,
+        "quality" => s.p_quality,
+        "area_level" => s.p_area_level,
         other => other,
     }
 }

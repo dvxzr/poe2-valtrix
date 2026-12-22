@@ -25,6 +25,7 @@ const TEXTS: &[&str] = &[
     fixture!("NormalItem"),
     fixture!("UncutSkillGem"),
     "Item Class: Stackable Currency\nRarity: Currency\nDivine Orb\n--------\nStack Size: 2/10\n",
+    "Item Class: Skill Gems\nRarity: Gem\nFireball\n--------\nSpell, AoE, Projectile, Fire, Duration\nLevel: 14\nMana Cost: 43\nCast Time: 1.20 sec\n--------\nRequires: Level 58, 132 Int\n--------\nSockets: G G G \n--------\nLaunches a large ball of Fire which explodes on impact.\n",
 ];
 
 /// The bundled texts that parse (developer screenshots check one of them).

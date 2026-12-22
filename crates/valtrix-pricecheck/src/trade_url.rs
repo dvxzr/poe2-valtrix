@@ -94,18 +94,13 @@ fn build_inner(
 
     let mut groups = serde_json::Map::new();
     groups.insert("type_filters".into(), json!({ "filters": type_filters }));
-    let mut equipment = props_json(filters.enabled_props());
+    add_props(&mut groups, filters.enabled_props());
     for (id, min) in &scope.equipment {
-        equipment["filters"][*id] = json!({ "min": min });
-    }
-    if equipment["filters"].as_object().is_some_and(|f| !f.is_empty()) {
-        groups.insert("equipment_filters".into(), equipment);
+        set_filter(&mut groups, "equipment_filters", id, json!({ "min": min }));
     }
     if let Some(c) = filters.corrupted {
-        groups.insert(
-            "misc_filters".into(),
-            json!({ "filters": { "corrupted": { "option": if c { "true" } else { "false" } } } }),
-        );
+        let option = json!({ "option": if c { "true" } else { "false" } });
+        set_filter(&mut groups, "misc_filters", "corrupted", option);
     }
     let trade_filters = match seller {
         Some(account) => json!({ "filters": { "account": { "input": account } } }),
@@ -154,10 +149,31 @@ fn range_json(min: Option<f64>, max: Option<f64>) -> Value {
     Value::Object(set.collect())
 }
 
-/// The `equipment_filters` group for the item's own numbers.
-pub(crate) fn props_json<'a>(props: impl Iterator<Item = &'a crate::filters::PropFilter>) -> Value {
-    let filters: serde_json::Map<String, Value> = props.map(|p| (p.id.clone(), range_json(p.min, p.max))).collect();
-    json!({ "filters": filters })
+/// The trade site's filter group a property filter belongs to.
+fn prop_group(id: &str) -> &'static str {
+    match id {
+        "gem_level" | "gem_sockets" | "area_level" => "misc_filters",
+        "quality" => "type_filters",
+        _ => "equipment_filters",
+    }
+}
+
+/// One filter of a group of the search's `filters` (the group is made when missing).
+pub(crate) fn set_filter(groups: &mut serde_json::Map<String, Value>, group: &str, id: &str, value: Value) {
+    let g = groups
+        .entry(group.to_owned())
+        .or_insert_with(|| json!({ "filters": {} }));
+    g["filters"][id] = value;
+}
+
+/// The item's own numbers, each in its group (`equipment_filters`, `misc_filters`, …).
+pub(crate) fn add_props<'a>(
+    groups: &mut serde_json::Map<String, Value>,
+    props: impl Iterator<Item = &'a crate::filters::PropFilter>,
+) {
+    for p in props {
+        set_filter(groups, prop_group(&p.id), &p.id, range_json(p.min, p.max));
+    }
 }
 
 /// The `stats[].filters[]` entry for "one modifier": prefixes and suffixes together.
@@ -304,6 +320,24 @@ mod tests {
         assert!(link.mapped > 0);
         let ids = q["query"]["stats"][0]["filters"].as_array().unwrap();
         assert!(ids.iter().all(|s| s["id"].as_str().unwrap().contains(".stat_")));
+    }
+
+    #[test]
+    fn a_skill_gem_is_searched_by_its_name_level_and_sockets() {
+        let item = fixture("MetaSkillGem");
+        let f = SearchFilters::from_item(&item, &FilterDefaults::default());
+        assert!(f.plain);
+        let q = build_json(&f, &item);
+        assert_eq!(q["query"]["type"], "Mirage Archer");
+        let filters = &q["query"]["filters"];
+        assert_eq!(filters["misc_filters"]["filters"]["gem_level"]["min"], 14.0);
+        assert_eq!(filters["misc_filters"]["filters"]["gem_sockets"]["min"], 4.0);
+        assert!(filters["type_filters"]["filters"].get("rarity").is_none());
+        assert!(filters.get("equipment_filters").is_none());
+        // The roll settings lower rolls, not a gem's level.
+        let mut lowered = f.clone();
+        lowered.scale_bounds(&f, 0.8);
+        assert_eq!(lowered.props, f.props);
     }
 
     #[test]

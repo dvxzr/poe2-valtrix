@@ -319,7 +319,6 @@ impl ValtrixApp {
     /// Parses `text` and opens the overlay (at the cursor unless pinned / fixed).
     pub(crate) fn check_text(&mut self, ctx: &egui::Context, text: &str, cursor: Option<(i32, i32)>) {
         let t = self.t();
-        let (pos, work) = self.overlay_position(ctx, cursor);
         // The saved build the item is compared with (Path of Building builds only).
         let my_build = self.build.service().state().mine.and_then(|m| m.data.pob_xml.clone());
         let mut sh = lock(&self.shared);
@@ -341,6 +340,10 @@ impl ValtrixApp {
                 });
             }
         }
+        let height = sh.expected_height();
+        drop(sh);
+        let (pos, work) = self.overlay_position(ctx, cursor, height);
+        let mut sh = lock(&self.shared);
         present(&mut sh, pos, work);
         drop(sh);
         ctx.request_repaint_of(overlay_id());
@@ -354,11 +357,6 @@ impl ValtrixApp {
         let Some(&text) = self.demo_items.first() else {
             return;
         };
-        let (mut pos, work) = self.overlay_position(ctx, None);
-        if self.cfg.overlay.anchor != OverlayAnchor::Fixed {
-            // Room for the widest card: the width may be changed while it is open.
-            pos.x = (work.right() - 584.0).max(work.left());
-        }
         let mut sh = lock(&self.shared);
         sh.set_preview(true);
         sh.my_build = None;
@@ -372,6 +370,14 @@ impl ValtrixApp {
             tracing::warn!("the example item failed to parse: {e}");
             return;
         }
+        let height = sh.expected_height();
+        drop(sh);
+        let (mut pos, work) = self.overlay_position(ctx, None, height);
+        if self.cfg.overlay.anchor != OverlayAnchor::Fixed {
+            // Room for the widest card: the width may be changed while it is open.
+            pos.x = (work.right() - 584.0).max(work.left());
+        }
+        let mut sh = lock(&self.shared);
         present(&mut sh, pos, work);
         drop(sh);
         ctx.request_repaint_of(overlay_id());
@@ -403,7 +409,6 @@ impl ValtrixApp {
     /// Shows the crafting assistant's card for copied item text in the overlay.
     pub(crate) fn peek_text(&mut self, ctx: &egui::Context, text: &str, cursor: Option<(i32, i32)>) {
         let s = crate::pages::craft::strings::ct(self.cfg.general.language);
-        let (pos, work) = self.overlay_position(ctx, cursor);
         let mut sh = lock(&self.shared);
         sh.set_preview(false);
         sh.session.clear();
@@ -420,6 +425,10 @@ impl ValtrixApp {
                 sh.overlay.error = Some(crate::pages::craft::import_error_text(s, &e));
             }
         }
+        let height = sh.expected_height();
+        drop(sh);
+        let (pos, work) = self.overlay_position(ctx, cursor, height);
+        let mut sh = lock(&self.shared);
         present(&mut sh, pos, work);
         drop(sh);
         ctx.request_repaint_of(overlay_id());
@@ -429,7 +438,14 @@ impl ValtrixApp {
     /// Where the overlay opens, inside the work area of the monitor under the cursor:
     /// centred (default — clear of the stash on the left and the inventory on the right),
     /// beside the cursor, or at a fixed spot. Returns the top-left and the work area.
-    fn overlay_position(&self, ctx: &egui::Context, cursor: Option<(i32, i32)>) -> (egui::Pos2, egui::Rect) {
+    /// `height`: how tall the card is expected to get. It is placed so that this fits
+    /// below its top edge: the card then grows downwards and never moves.
+    fn overlay_position(
+        &self,
+        ctx: &egui::Context,
+        cursor: Option<(i32, i32)>,
+        height: f32,
+    ) -> (egui::Pos2, egui::Rect) {
         let ppp = ctx.native_pixels_per_point().unwrap_or(1.0).max(0.5);
         let monitor = ctx.input(|i| i.viewport().monitor_size).unwrap_or(vec2(1920.0, 1080.0));
         let cursor_px = cursor.or_else(valtrix_platform::window::cursor_pos);
@@ -449,8 +465,7 @@ impl ValtrixApp {
         }
         let w = self.cfg.overlay.width;
         if self.cfg.overlay.anchor == OverlayAnchor::Center {
-            // Vertical centring is finished in overlay.rs once the height is known.
-            let est_h = lock(&self.shared).overlay.size.y.clamp(360.0, inset.height());
+            let est_h = height.clamp(120.0, inset.height());
             let x = (work.center().x - w / 2.0).clamp(inset.left(), (inset.right() - w).max(inset.left()));
             let y = (work.center().y - est_h / 2.0).clamp(inset.top(), (inset.bottom() - est_h).max(inset.top()));
             return (pos2(x, y), work);
@@ -461,11 +476,34 @@ impl ValtrixApp {
         let gap = 28.0;
         let x = if cx > work.center().x { cx - gap - w } else { cx + gap };
         let x = x.clamp(inset.left(), (inset.right() - w).max(inset.left()));
-        // Start a little above the cursor; the overlay glides up later if its content
-        // would not fit below (see overlay.rs), it never runs off the bottom.
-        let room = 420.0_f32.min(inset.height());
+        // A little above the cursor, higher when the card would not fit below.
+        let room = height.clamp(120.0, inset.height());
         let y = (cy - 80.0).clamp(inset.top(), (inset.bottom() - room).max(inset.top()));
         (pos2(x, y), work)
+    }
+
+    /// A hotkey opened the overlay and its modifier is still held: the overlay stays
+    /// while it is, and closes when it is let go (overlay.rs). A short press, a hotkey
+    /// without Ctrl, Alt or Shift, or a pinned overlay: it stays open as before.
+    fn arm_peek(&mut self, target: CaptureFor) {
+        if !self.cfg.overlay.hold_to_peek {
+            return;
+        }
+        let spec = match target {
+            CaptureFor::PriceCheck => &self.cfg.hotkeys.price_check,
+            CaptureFor::Craft => &self.cfg.hotkeys.craft_assist,
+        };
+        let (Some((m, _)), Some(pressed)) = (crate::keys::parse(spec), self.last_press) else {
+            return;
+        };
+        let mods = [m.ctrl || m.command, m.alt, m.shift];
+        if mods == [false; 3] || !valtrix_platform::window::modifiers_held(mods[0], mods[1], mods[2]) {
+            return;
+        }
+        let mut sh = lock(&self.shared);
+        if sh.overlay.open && !sh.overlay.pinned {
+            sh.overlay.peek = Some((pressed, mods));
+        }
     }
 
     pub(crate) fn close_overlay(&mut self, ctx: &egui::Context) {
@@ -621,11 +659,12 @@ fn present(sh: &mut Shared, pos: egui::Pos2, work: egui::Rect) {
     if !(sh.overlay.open && sh.overlay.pinned) {
         sh.overlay.pos = pos;
         sh.overlay.work = Some(work);
-        sh.overlay.fit_pending = true;
         sh.overlay.shown_at = Instant::now();
     } else if !sh.overlay.open {
         sh.overlay.shown_at = Instant::now();
     }
+    // Only a hotkey press holds the overlay open (see `arm_peek`).
+    sh.overlay.peek = None;
     sh.overlay.open = true;
 }
 
@@ -875,8 +914,14 @@ impl eframe::App for ValtrixApp {
                 continue;
             }
             match result {
-                Ok(outcome) if target == CaptureFor::Craft => self.peek_text(ctx, &outcome.text, cursor),
-                Ok(outcome) => self.check_text(ctx, &outcome.text, cursor),
+                Ok(outcome) if target == CaptureFor::Craft => {
+                    self.peek_text(ctx, &outcome.text, cursor);
+                    self.arm_peek(target);
+                }
+                Ok(outcome) => {
+                    self.check_text(ctx, &outcome.text, cursor);
+                    self.arm_peek(target);
+                }
                 Err(e) => {
                     tracing::info!("capture failed: {e}");
                     let t = self.t();
@@ -886,15 +931,18 @@ impl eframe::App for ValtrixApp {
                         CaptureError::InputBlocked => t.capture_blocked.to_owned(),
                         other => fmt1(t.toast_capture_failed_fmt, other),
                     };
-                    let (pos, work) = self.overlay_position(ctx, cursor);
                     let mut sh = lock(&self.shared);
                     sh.set_preview(false);
                     sh.session.clear();
                     sh.craft_peek = None;
                     sh.overlay.error = Some(msg);
+                    let height = sh.expected_height();
+                    drop(sh);
+                    let (pos, work) = self.overlay_position(ctx, cursor, height);
+                    let mut sh = lock(&self.shared);
                     sh.overlay.pos = pos;
                     sh.overlay.work = Some(work);
-                    sh.overlay.fit_pending = true;
+                    sh.overlay.peek = None;
                     if !sh.overlay.open {
                         sh.overlay.shown_at = Instant::now();
                         sh.overlay.staged = Some(0);

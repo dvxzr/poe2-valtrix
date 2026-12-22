@@ -24,7 +24,7 @@ use crate::currency::{Currency, Price, Rates};
 use crate::filters::ListingStatus;
 use crate::market::{Listing, ListingStat, MarketError, MarketSource, MoreListings, SearchQuery, SearchResponse};
 use crate::ratelimit::{Endpoint, RateLimiter};
-use crate::trade_url::{encode, indexed_option, props_json, single_mod_json, stat_filter_json, total_json};
+use crate::trade_url::{add_props, encode, indexed_option, set_filter, single_mod_json, stat_filter_json, total_json};
 
 const API: &str = "https://www.pathofexile.com/api/trade2";
 const SITE: &str = "https://www.pathofexile.com/trade2/search/poe2";
@@ -447,14 +447,10 @@ pub(crate) fn api_query(q: &SearchQuery) -> Value {
     }
     let mut groups = serde_json::Map::new();
     groups.insert("type_filters".into(), json!({ "filters": type_filters }));
-    if !q.props.is_empty() {
-        groups.insert("equipment_filters".into(), props_json(q.props.iter()));
-    }
+    add_props(&mut groups, q.props.iter());
     if let Some(c) = q.corrupted {
-        groups.insert(
-            "misc_filters".into(),
-            json!({ "filters": { "corrupted": { "option": if c { "true" } else { "false" } } } }),
-        );
+        let option = json!({ "option": if c { "true" } else { "false" } });
+        set_filter(&mut groups, "misc_filters", "corrupted", option);
     }
     groups.insert(
         "trade_filters".into(),

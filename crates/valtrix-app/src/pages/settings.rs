@@ -480,6 +480,10 @@ impl ValtrixApp {
                         .suffix(" px"),
                 );
             });
+            row(ui, s.peek, |ui| {
+                toggle(ui, &mut self.cfg.overlay.hold_to_peek, "");
+            });
+            hint(ui, s.peek_hint);
         });
         if saved {
             self.toast(s.pos_saved, OK);

@@ -26,14 +26,25 @@ pub enum Phase {
     Failed(String),
 }
 
-/// Gems and currency need dedicated logic (exchange market, gem levels); v1 does not
-/// pretend to value them with the rare-item pipeline.
+/// Items priced by the Currency Exchange rate first (currency, lineage gems): no
+/// listings are searched for them, unless the exchange does not know the item
+/// ([`PriceCheckSession::search_anyway`]). A skill gem is searched by its name, level
+/// and sockets like any other item.
 pub fn is_unsupported_for_valuation(item: &ItemData) -> bool {
     use valtrix_poe_data::Rarity;
-    matches!(
-        item.rarity,
-        Some(Rarity::Gem | Rarity::Currency) | Some(Rarity::Other(_)) | None
-    )
+    match item.rarity {
+        Some(Rarity::Gem) => is_lineage_gem(item),
+        Some(Rarity::Currency) | Some(Rarity::Other(_)) | None => true,
+        _ => false,
+    }
+}
+
+/// A lineage support gem (traded on the Currency Exchange): "Lineage" among the tags, the
+/// first line under the gem's name.
+fn is_lineage_gem(item: &ItemData) -> bool {
+    item.properties
+        .first()
+        .is_some_and(|p| p.value.is_none() && p.name.split(',').any(|tag| tag.trim() == "Lineage"))
 }
 
 enum WorkerMsg {
@@ -202,6 +213,14 @@ impl PriceCheckSession {
         if let Err(e) = spawned {
             tracing::error!("failed to spawn valuation worker: {e}");
             self.phase = Phase::Failed(e.to_string());
+        }
+    }
+
+    /// An item the Currency Exchange has no price for is searched on the trade site by
+    /// its name (a trial key, a fragment not on the exchange). One search, as any check.
+    pub fn search_anyway(&mut self) {
+        if self.phase == Phase::Unsupported {
+            self.search();
         }
     }
 
@@ -483,6 +502,26 @@ mod tests {
             assert!(Instant::now() < end, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    #[test]
+    fn gems_are_searched_and_currency_waits_for_the_exchange() {
+        let gate = Arc::new(Gate::default());
+        gate.open.store(true, Ordering::SeqCst);
+        let mut s = session(&gate);
+        s.check_text(&text("MetaSkillGem")).unwrap();
+        assert!(matches!(s.phase, Phase::Searching { .. }));
+        let lineage = "Item Class: Support Gems\nRarity: Gem\nAtziri's Allure\n--------\nSupport, Lineage\n";
+        s.check_text(lineage).unwrap();
+        assert_eq!(s.phase, Phase::Unsupported);
+        s.check_text(&text("UncutSkillGem")).unwrap();
+        assert_eq!(s.phase, Phase::Unsupported);
+        // The exchange does not know it: listings then.
+        s.search_anyway();
+        wait("the result", || {
+            s.poll();
+            s.phase == Phase::Ready
+        });
     }
 
     #[test]

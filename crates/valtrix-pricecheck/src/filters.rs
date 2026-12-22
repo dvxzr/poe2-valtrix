@@ -91,6 +91,63 @@ pub struct PropFilter {
     pub max: Option<f64>,
 }
 
+/// A number printed as a property: "Level: 14 (Max)" → 14.
+fn prop_number(item: &ItemData, name: &str) -> Option<f64> {
+    let value = item.properties.iter().find(|p| p.name == name)?.value.as_deref()?;
+    let digits: String = value
+        .trim_start_matches('+')
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().ok().filter(|n| *n > 0.0)
+}
+
+/// Property filters that are whole numbers of the item itself, searched as they are
+/// (never lowered by the roll settings): a gem's level, sockets and quality, and the
+/// area level of a trial key.
+pub fn is_exact_prop(id: &str) -> bool {
+    matches!(id, "gem_level" | "gem_sockets" | "quality" | "area_level")
+}
+
+fn exact_prop_filters(item: &ItemData) -> Vec<PropFilter> {
+    let row = |id: &str, value: f64, enabled: bool| PropFilter {
+        id: id.to_owned(),
+        enabled,
+        value,
+        min: Some(value),
+        max: None,
+    };
+    let mut out = Vec::new();
+    if item.rarity == Some(Rarity::Gem) {
+        if let Some(level) = prop_number(item, "Level") {
+            out.push(row("gem_level", level, true));
+        }
+        // Every skill gem has two sockets: more of them is what is paid for.
+        if let Some(n) = item.sockets.filter(|n| *n > 0) {
+            out.push(row("gem_sockets", f64::from(n), n > 2));
+        }
+        if let Some(q) = item.quality.filter(|q| *q > 0) {
+            out.push(row("quality", f64::from(q), q >= 20));
+        }
+    } else if !matches!(
+        item.rarity,
+        Some(Rarity::Normal | Rarity::Magic | Rarity::Rare | Rarity::Unique)
+    ) && let Some(level) = prop_number(item, "Area Level")
+    {
+        out.push(row("area_level", level, true));
+    }
+    out
+}
+
+/// An item whose price its modifiers do not set: a gem, a currency item, a waystone
+/// (its tier is in its base). Every listing found is the same thing.
+fn is_plain(item: &ItemData) -> bool {
+    !matches!(
+        item.rarity,
+        Some(Rarity::Normal | Rarity::Magic | Rarity::Rare | Rarity::Unique)
+    ) || item.item_class.as_deref().is_some_and(|c| c.starts_with("Waystone"))
+}
+
 /// The item's numbers the trade site can filter by, in the order the game prints them.
 fn prop_filters(item: &ItemData, defaults: &FilterDefaults) -> Vec<PropFilter> {
     let mut rows: Vec<(&str, Option<f64>)> = Vec::new();
@@ -113,7 +170,8 @@ fn prop_filters(item: &ItemData, defaults: &FilterDefaults) -> Vec<PropFilter> {
         ("es", d.energy_shield),
         ("spirit", d.spirit),
     ]);
-    rows.into_iter()
+    let mut out: Vec<PropFilter> = rows
+        .into_iter()
         .filter_map(|(id, v)| Some((id, v.filter(|v| *v > 0.0)?)))
         .map(|(id, value)| PropFilter {
             id: id.to_owned(),
@@ -122,7 +180,9 @@ fn prop_filters(item: &ItemData, defaults: &FilterDefaults) -> Vec<PropFilter> {
             min: Some(scaled_prop(value, defaults.damage_defence_pct)),
             max: None,
         })
-        .collect()
+        .collect();
+    out.extend(exact_prop_filters(item));
+    out
 }
 
 /// Several modifiers of one kind added up, the trade site's "total" stats: two lines of
@@ -316,6 +376,10 @@ pub struct SearchFilters {
     /// Modifiers of one kind added up (total life, total resistance, …).
     #[serde(default)]
     pub totals: Vec<TotalFilter>,
+    /// The modifiers do not set the price (a gem, a currency item, a waystone): a listing
+    /// is compared by the modifiers switched on only.
+    #[serde(default)]
+    pub plain: bool,
 }
 
 impl SearchFilters {
@@ -390,6 +454,13 @@ impl SearchFilters {
             }
             DefaultTicks::Totals => ee2_ticks(item, &mut stats, &mut totals, &mut props),
         }
+        let plain = is_plain(item);
+        if plain {
+            // Its modifiers do not set the price: none is searched by until switched on.
+            for s in &mut stats {
+                s.enabled = false;
+            }
+        }
         Self {
             base_type: item.base_type.clone(),
             item_class: item.item_class.clone(),
@@ -412,6 +483,7 @@ impl SearchFilters {
             single_mod: has_single_mod(item).then_some(true),
             props,
             totals,
+            plain,
         }
     }
 
@@ -473,7 +545,8 @@ impl SearchFilters {
             t.max = o.max;
         }
         for (p, o) in self.props.iter_mut().zip(&original.props) {
-            p.min = o.min.map(|m| if factor < 1.0 { scaled_prop(m, factor) } else { m });
+            let lower = factor < 1.0 && !is_exact_prop(&p.id);
+            p.min = o.min.map(|m| if lower { scaled_prop(m, factor) } else { m });
             p.max = o.max;
         }
     }

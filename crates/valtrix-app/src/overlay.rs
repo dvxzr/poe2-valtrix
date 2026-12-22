@@ -10,6 +10,10 @@
 //! painted at its final size. It is also created hidden and shown after its first frame:
 //! winit shows a new window at Windows' default spot *before* it applies the position,
 //! which flashed the blank window on screen.
+//!
+//! The window opens where the card is expected to fit (the tallest card of its kind so
+//! far) and is as tall as its content: it grows downwards as the listings come in, and
+//! its top edge stays where it opened.
 
 use egui::{
     Context, CornerRadius, Frame, Key, Margin, ScrollArea, Stroke, Ui, ViewportBuilder, ViewportCommand, ViewportId,
@@ -101,7 +105,7 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
-    if clicked_outside(&ctx, &mut sh) {
+    if clicked_outside(&ctx, &mut sh) || peek_ended(&ctx, &mut sh) {
         close(&ctx, &mut sh);
         return;
     }
@@ -233,30 +237,9 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(wanted));
     }
 
-    // Until the first result has settled, glide (eased) to the final spot: centred
-    // vertically in centre mode, otherwise up just enough for the content to fit.
-    if sh.overlay.fit_pending && !sh.overlay.pinned && !crate::devshot::tall() {
-        let h = full_h.min(work.height());
-        let target_y = if sh.config.overlay.anchor == valtrix_core::config::OverlayAnchor::Center {
-            // Centred: follow the height as the card fills in, keeping it in the middle.
-            (work.center().y - h / 2.0).clamp(work.top(), (work.bottom() - h).max(work.top()))
-        } else {
-            sh.overlay.pos.y.min(work.bottom() - h).max(work.top())
-        };
-        let dy = target_y - sh.overlay.pos.y;
-        if sh.overlay.staged.is_some() {
-            // Not on screen yet: start at the spot.
-            sh.overlay.pos.y = target_y;
-        } else if dy.abs() > 0.5 {
-            let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
-            let step = dy * (1.0 - (-dt * 16.0).exp());
-            let y = sh.overlay.pos.y + if step.abs() < 0.5 { dy } else { step };
-            sh.overlay.pos.y = y;
-            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(sh.overlay.pos.x, y)));
-            ctx.request_repaint();
-        } else if settled(&sh) && open_t >= 1.0 {
-            sh.overlay.fit_pending = false;
-        }
+    // The next card of this kind opens where this height fits.
+    if sh.overlay.staged.is_none() && settled(&sh) && !crate::devshot::tall() {
+        sh.record_height(full_h.min(work.height()));
     }
 
     // Off-screen until a frame has been painted at the final size, then into place
@@ -282,7 +265,6 @@ fn overlay_ui(ui: &mut Ui, shared: &SharedRef) {
             CardAction::Close => close(&ctx, &mut sh),
             CardAction::TogglePin => sh.overlay.pinned = !sh.overlay.pinned,
             CardAction::StartDrag => {
-                sh.overlay.fit_pending = false; // the user places it now
                 ctx.send_viewport_cmd(ViewportCommand::StartDrag);
             }
             CardAction::Settings => {
@@ -320,14 +302,38 @@ fn clicked_outside(ctx: &Context, sh: &mut Shared) -> bool {
     {
         return false;
     }
-    let (Some((x, y)), Some(outer)) = (
-        valtrix_platform::window::cursor_pos(),
-        ctx.input(|i| i.viewport().outer_rect),
-    ) else {
+    cursor_on_card(ctx) == Some(false)
+}
+
+/// Whether the cursor is over the overlay window (`None`: not known).
+fn cursor_on_card(ctx: &Context) -> Option<bool> {
+    let (x, y) = valtrix_platform::window::cursor_pos()?;
+    let outer = ctx.input(|i| i.viewport().outer_rect)?;
+    let ppp = ctx.pixels_per_point().max(0.1);
+    Some(outer.expand(2.0).contains(pos2(x as f32 / ppp, y as f32 / ppp)))
+}
+
+/// A hotkey's modifier held this long after the press is a hold: letting it go closes
+/// the overlay. Let go sooner, it was a plain press and the overlay stays.
+const HOLD: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// The overlay was opened with the hotkey's modifier held (`OverlayState::peek`) and the
+/// modifier is let go now. The cursor on the overlay keeps it: the user came to work
+/// with it. Polled like [`clicked_outside`], no hooks.
+fn peek_ended(ctx: &Context, sh: &mut Shared) -> bool {
+    let Some((pressed, [ctrl, alt, shift])) = sh.overlay.peek else {
         return false;
     };
-    let ppp = ctx.pixels_per_point().max(0.1);
-    !outer.expand(2.0).contains(pos2(x as f32 / ppp, y as f32 / ppp))
+    let on_card = sh.overlay.staged.is_none() && cursor_on_card(ctx) == Some(true);
+    if sh.overlay.pinned || sh.preview || on_card {
+        sh.overlay.peek = None;
+        return false;
+    }
+    if valtrix_platform::window::modifiers_held(ctrl, alt, shift) {
+        return false;
+    }
+    sh.overlay.peek = None;
+    pressed.elapsed() >= HOLD
 }
 
 /// The card has its final shape (result, error or "not supported" shown).

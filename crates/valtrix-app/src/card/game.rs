@@ -188,6 +188,9 @@ fn prop_id(name: &str) -> Option<&'static str> {
         "Energy Shield" => "es",
         "Block chance" | "Block Chance" => "block",
         "Spirit" => "spirit",
+        "Level" => "gem_level",
+        "Quality" => "quality",
+        "Area Level" => "area_level",
         _ => return None,
     })
 }
@@ -255,8 +258,16 @@ fn properties(ui: &mut Ui, sh: &mut Shared, t: &Tr, s: &Ss, item: &ItemData) {
         }
     }
     // Not printed by the game.
-    for f in props.iter_mut().filter(|f| f.id.ends_with("dps")) {
-        let job = pair_job(prop_name(t, s, &f.id.clone()), &format!("{:.1}", f.value), AUGMENTED);
+    for f in props
+        .iter_mut()
+        .filter(|f| f.id.ends_with("dps") || f.id == "gem_sockets")
+    {
+        let value = if f.id == "gem_sockets" {
+            format!("{:.0}", f.value)
+        } else {
+            format!("{:.1}", f.value)
+        };
+        let job = pair_job(prop_name(t, s, &f.id.clone()), &value, AUGMENTED);
         prop_line(ui, t, s, f, job);
     }
 }
@@ -296,7 +307,10 @@ fn requirements(ui: &mut Ui, t: &Tr, item: &ItemData) {
             req.push(format!("{v} {name}"));
         }
     }
-    let sockets = item.sockets.filter(|n| *n > 0);
+    // A gem's sockets are a filter line among its properties.
+    let sockets = item
+        .sockets
+        .filter(|n| *n > 0 && item.rarity != Some(valtrix_poe_data::Rarity::Gem));
     if req.is_empty() && sockets.is_none() {
         return;
     }

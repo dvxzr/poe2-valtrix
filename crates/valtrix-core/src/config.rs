@@ -100,14 +100,14 @@ pub enum OverlayAnchor {
 #[serde(rename_all = "snake_case")]
 pub enum OverlayStyle {
     /// Item info, estimate card, filters, listings and the explanation.
-    #[default]
     Detailed,
     /// One price line, closed filters and a short listings table.
     Compact,
     /// Exiled Exchange-like: the modifiers as a dense editable list, then the listings.
     Minimal,
     /// The item as the game's own tooltip (modifiers switch filters), then the listings.
-    /// Never shows an estimate.
+    /// Never shows an estimate. A new installation starts with it.
+    #[default]
     Game,
 }
 
@@ -363,19 +363,20 @@ pub struct OverlayConfig {
     pub fixed_pos: [f32; 2],
     pub scale: f32,
     pub width: f32,
-    /// Close the quick overlay automatically when the cursor leaves it.
-    pub close_on_leave: bool,
+    /// The hotkey's modifier held after the press: the overlay closes when it is let go
+    /// (unless the cursor is on the overlay by then). A short press leaves it open.
+    pub hold_to_peek: bool,
 }
 
 impl Default for OverlayConfig {
     fn default() -> Self {
         Self {
             anchor: OverlayAnchor::Center,
-            style: OverlayStyle::Detailed,
+            style: OverlayStyle::Game,
             fixed_pos: [80.0, 80.0],
             scale: 1.0,
             width: 420.0,
-            close_on_leave: false,
+            hold_to_peek: true,
         }
     }
 }
@@ -694,6 +695,17 @@ mod tests {
         let mut kept: AppConfig = toml::from_str("schema_version = 2\n[price_check]\nleague = \"Standard\"\n").unwrap();
         kept.migrate();
         assert_eq!(kept.price_check.league, "Standard");
+    }
+
+    #[test]
+    fn overlay_defaults_and_a_setting_that_is_gone() {
+        let c = AppConfig::default();
+        assert_eq!(c.overlay.style, OverlayStyle::Game);
+        assert!(c.overlay.hold_to_peek);
+        // A saved look stays; `close_on_leave` (never used) is read past.
+        let kept: AppConfig = toml::from_str("[overlay]\nstyle = \"detailed\"\nclose_on_leave = false\n").unwrap();
+        assert_eq!(kept.overlay.style, OverlayStyle::Detailed);
+        assert!(kept.overlay.hold_to_peek);
     }
 
     #[test]

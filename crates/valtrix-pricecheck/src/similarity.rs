@@ -159,7 +159,7 @@ pub fn score_with(filters: &SearchFilters, listing: &Listing, p: &SimilarityPara
     let mut roll_log = 0.0f64;
 
     for (s, &is_key) in filters.stats.iter().zip(&keys) {
-        if matches!(s.kind, ModKind::Rune | ModKind::Enchant) && !s.enabled {
+        if (filters.plain || matches!(s.kind, ModKind::Rune | ModKind::Enchant)) && !s.enabled {
             continue;
         }
         let Some(iv) = s.item_value.filter(|v| *v > 0.0) else {
@@ -215,7 +215,7 @@ pub fn score_with(filters: &SearchFilters, listing: &Listing, p: &SimilarityPara
     let extras: Vec<f64> = listing
         .stats
         .iter()
-        .filter(|ls| !filters.stats.iter().any(|s| s.template == ls.template))
+        .filter(|ls| !filters.plain && !filters.stats.iter().any(|s| s.template == ls.template))
         .map(|ls| f64::from(stat_weight(&ls.template, ModKind::Explicit)))
         .collect();
     let extra = extras.len();
@@ -251,6 +251,44 @@ mod tests {
     use crate::filters::FilterDefaults;
     use crate::market::ListingStat;
     use valtrix_poe_data::parse_item;
+
+    /// A waystone's price is its tier (its base): another waystone of the tier with
+    /// other modifiers is the same thing, until a modifier is switched on.
+    #[test]
+    fn a_waystone_of_the_same_tier_is_a_full_analog() {
+        let path = format!(
+            "{}/../../tests/fixtures/items/ee2/RareMap.txt",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let item = parse_item(&std::fs::read_to_string(path).unwrap()).unwrap().item;
+        let mut f = SearchFilters::from_item(&item, &FilterDefaults::default());
+        assert!(f.plain);
+        let other = Listing {
+            id: "w".into(),
+            seller: "s".into(),
+            price: Price {
+                amount: 1.0,
+                currency: Currency::Exalted,
+            },
+            indexed_hours_ago: 1.0,
+            online: true,
+            base_type: "Waystone (Tier 14)".into(),
+            item_level: None,
+            quality: 0,
+            frame_type: None,
+            stats: vec![ListingStat {
+                template: "#% increased Monster Life".into(),
+                value: 30.0,
+                tier: None,
+                range: None,
+                ends: None,
+            }],
+        };
+        assert_eq!(score(&f, &other).score, 1.0);
+        let wanted = f.stats.iter_mut().find(|s| s.item_value.is_some()).unwrap();
+        wanted.enabled = true;
+        assert!(score(&f, &other).score < 1.0);
+    }
 
     fn filters() -> SearchFilters {
         let path = format!(

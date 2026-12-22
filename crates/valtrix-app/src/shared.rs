@@ -40,8 +40,12 @@ pub struct OverlayState {
     pub shown_at: std::time::Instant,
     /// Work area (screen minus taskbar, logical points) of the monitor the overlay opened on.
     pub work: Option<egui::Rect>,
-    /// Until the first result is shown, the overlay may glide up to fit on screen.
-    pub fit_pending: bool,
+    /// The tallest card seen of each kind ([`Shared::card_kind`]): a new card opens where
+    /// that height fits, so it grows downwards only and its top edge never moves.
+    pub heights: Vec<((valtrix_core::config::OverlayStyle, u8), f32)>,
+    /// Opened by a hotkey whose modifiers are still held: when it was pressed and its
+    /// modifiers (Ctrl, Alt, Shift). The overlay closes when they are let go.
+    pub peek: Option<(std::time::Instant, [bool; 3])>,
     /// Mouse button state seen on the previous overlay frame (click-outside detection).
     pub mouse_was_down: bool,
     /// A newly created overlay window is drawn off-screen first (`Some(frames drawn)`):
@@ -63,7 +67,8 @@ impl Default for OverlayState {
             error: None,
             shown_at: std::time::Instant::now(),
             work: None,
-            fit_pending: false,
+            heights: Vec::new(),
+            peek: None,
             mouse_was_down: false,
             staged: None,
             esc_taken: false,
@@ -138,6 +143,10 @@ impl Shared {
     }
 
     pub fn set_config(&mut self, config: AppConfig) {
+        if self.config.overlay != config.overlay {
+            // Another look, width or scale: the heights seen do not hold.
+            self.overlay.heights.clear();
+        }
         apply_config(&mut self.session, &self.trade, &config, self.preview);
         self.config = config;
     }
@@ -148,9 +157,59 @@ impl Shared {
         apply_config(&mut self.session, &self.trade, &self.config, on);
     }
 
+    /// What the overlay shows, for the height it is expected to have: the look and the
+    /// card (0 a checked item, 1 the crafting assistant's, 2 an exchange item, 3 a message).
+    pub fn card_kind(&self) -> (valtrix_core::config::OverlayStyle, u8) {
+        use valtrix_pricecheck::session::Phase;
+        let kind = if self.overlay.error.is_some() {
+            3
+        } else if self.craft_peek.is_some() {
+            1
+        } else if self.session.phase == Phase::Unsupported {
+            2
+        } else {
+            0
+        };
+        (self.config.overlay.style, kind)
+    }
+
+    /// How tall the card about to open gets: the tallest one of its kind so far, or a
+    /// guess before the first.
+    pub fn expected_height(&self) -> f32 {
+        use valtrix_core::config::OverlayStyle;
+        let key = self.card_kind();
+        if let Some((_, h)) = self.overlay.heights.iter().find(|(k, _)| *k == key) {
+            return *h;
+        }
+        match key {
+            (_, 3) => 160.0,
+            (_, 1) => 620.0,
+            (_, 2) => 460.0,
+            (OverlayStyle::Detailed, _) => 4000.0, // taller than most screens
+            (OverlayStyle::Compact, _) => 700.0,
+            (OverlayStyle::Minimal, _) => 900.0,
+            (OverlayStyle::Game, _) => 1000.0,
+        }
+    }
+
+    /// Remembers the height of the card shown now.
+    pub fn record_height(&mut self, h: f32) {
+        let key = self.card_kind();
+        match self.overlay.heights.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, seen)) => *seen = seen.max(h),
+            None => self.overlay.heights.push((key, h)),
+        }
+    }
+
     /// Drains worker results and records finished checks in the history.
     pub fn poll(&mut self) {
         self.session.poll();
+        // Not an exchange item after all: the trade site's listings then.
+        if self.session.phase == valtrix_pricecheck::session::Phase::Unsupported
+            && matches!(crate::card::exchange::quote(self), crate::card::exchange::Quote::None)
+        {
+            self.session.search_anyway();
+        }
         self.open_when_limited();
         let Some(time) = self.session.result_time else {
             return;

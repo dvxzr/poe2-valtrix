@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.25]
+
+### Added
+
+- **Price Checker: hold to look, let go to close.** Keep the hotkey's Alt (or Ctrl, Shift)
+  held after the press: the overlay shows while it is held and closes when it is let go. The
+  cursor on the overlay keeps it open, and a short press works as before. "Close when the
+  modifier is let go" in the Price Checker settings, on by default.
+- **Price Checker: skill gems.** A skill, support or spirit gem is searched on the trade site
+  by its name, with its level, its sockets (when it has more than two) and its quality (from
+  20%) as filters that can be switched and changed. Lineage gems keep their Currency Exchange
+  rate.
+- **Price Checker: items the Currency Exchange has no price for** (a trial key, say) are
+  searched on the trade site by their name, a trial key by its area level too.
+
+### Changed
+
+- **Price Checker: a waystone has an estimate.** Waystones of the same tier are compared
+  whatever their modifiers; a modifier switched on is compared as before.
+- **Price Checker: the overlay no longer moves while a check runs.** It opens where the whole
+  card fits and grows downwards as the listings come in; its top edge stays where it opened,
+  at the same place from check to check.
+- **Price Checker: a new installation starts with the "Game" look** (the item as in the game,
+  then the listings). A look chosen before stays.
+
 ## [0.2.24]
 
 ### Added
@@ -652,7 +677,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.24...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.25...HEAD
+[0.2.25]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.24...v0.2.25
 [0.2.24]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.23...v0.2.24
 [0.2.23]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.22...v0.2.23
 [0.2.22]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.21...v0.2.22

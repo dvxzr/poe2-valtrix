@@ -60,6 +60,8 @@ strings! {
     preview_hide: "Скрыть пример", "Hide the example";
     preview_hint: "Демо-предмет, без запросов к сайту торговли. Сразу повторяет настройки.", "A demo item, without trade requests. It follows the settings at once.";
     pos_title: "Позиция и размер", "Position and size";
+    peek: "Закрывать, когда отпущен модификатор", "Close when the modifier is let go";
+    peek_hint: "Держишь Alt (или Ctrl, Shift) из сочетания после нажатия: оверлей виден, пока клавиша зажата, и закрывается, когда отпущена. Курсор на оверлее оставляет его открытым. Короткое нажатие работает как раньше.", "Keep the hotkey's Alt (or Ctrl, Shift) held after the press: the overlay shows while it is held and closes when it is let go. The cursor on the overlay keeps it open. A short press works as before.";
     pos_save: "Запомнить текущее место", "Remember the current place";
     pos_save_hint: "Покажи пример, перетащи его за заголовок на нужное место и нажми кнопку.", "Show the example, drag it by its title where you want it, then press the button.";
     pos_saved: "Место сохранено", "Place remembered";
@@ -97,6 +99,8 @@ strings! {
     p_es: "Энергетический щит", "Energy Shield";
     p_block: "Шанс блока", "Block chance";
     p_quality: "Качество", "Quality";
+    p_gem_level: "Уровень камня", "Gem level";
+    p_area_level: "Уровень области", "Area level";
     p_spirit: "Дух", "Spirit";
     matched_fmt: "Найдено: {}", "Matched: {}";
     category_fmt: "Категория: {}", "Category: {}";

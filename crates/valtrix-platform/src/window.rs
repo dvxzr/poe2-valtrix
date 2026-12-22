@@ -195,6 +195,20 @@ pub fn mouse_button_down() -> bool {
     false
 }
 
+/// True while every asked modifier key is held (a read-only query, no hooks).
+#[cfg(windows)]
+pub fn modifiers_held(ctrl: bool, alt: bool, shift: bool) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT};
+    // SAFETY: GetAsyncKeyState only reads the key state.
+    let down = |vk: u16| unsafe { (GetAsyncKeyState(i32::from(vk)) as u16 & 0x8000) != 0 };
+    (!ctrl || down(VK_CONTROL.0)) && (!alt || down(VK_MENU.0)) && (!shift || down(VK_SHIFT.0))
+}
+
+#[cfg(not(windows))]
+pub fn modifiers_held(_ctrl: bool, _alt: bool, _shift: bool) -> bool {
+    false
+}
+
 /// True while Esc is physically held (a read-only query; keeping Esc from the game
 /// is [`crate::hotkey::HotkeyService::set_escape`]).
 #[cfg(windows)]
