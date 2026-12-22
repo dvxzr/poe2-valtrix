@@ -194,6 +194,26 @@ impl DashboardPage {
                 (st.data, st.loading)
             }
         };
+        // The items pinned on the Economy page, from their categories (the demo data has
+        // the currency one only).
+        let pinned: Vec<(valtrix_economy::EconItem, f64)> = cfg
+            .economy
+            .pinned
+            .iter()
+            .filter_map(|key| {
+                let (cat, id) = key.split_once('/')?;
+                let cat = Category::ALL.into_iter().find(|c| c.api_type() == cat)?;
+                let data = match &self.demo {
+                    Some(demo) => demo.overview.clone().filter(|_| cat == Category::Currency)?,
+                    None => {
+                        self.econ.ensure(&league, cat);
+                        self.econ.state(&league, cat).data?
+                    }
+                };
+                let item = data.items.iter().find(|i| i.id == id)?.clone();
+                Some((item, data.ex_per_div))
+            })
+            .collect();
         let build = match &self.demo {
             Some(demo) => demo.build.clone(),
             None => {
@@ -285,7 +305,7 @@ impl DashboardPage {
         cells(ui, &[1.0; 3], cols, CARD_H, |ui, i, rect| {
             tile(ui, rect, |ui| {
                 let a = match i {
-                    0 => market_card(ui, d, cfg, overview.as_deref(), econ_loading),
+                    0 => market_card(ui, d, cfg, overview.as_deref(), econ_loading, &pinned),
                     1 => self.checks_card(ui, d, cfg, shell, &rates, now),
                     _ => build_card(ui, d, cfg, &self.icons, build.as_deref()),
                 };
@@ -1261,7 +1281,14 @@ fn log_card_off(ui: &mut Ui, d: &Dt, card: Rect, demo: &Activity, now: LogTime) 
 // App cards
 // ---------------------------------------------------------------------------
 
-fn market_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, data: Option<&Overview>, loading: bool) -> Option<Action> {
+fn market_card(
+    ui: &mut Ui,
+    d: &Dt,
+    cfg: &AppConfig,
+    data: Option<&Overview>,
+    loading: bool,
+    pinned: &[(valtrix_economy::EconItem, f64)],
+) -> Option<Action> {
     let t = tr(cfg.general.language);
     let mut action = None;
     if card_title(ui, d.market_title, Some(t.feat_economy)) {
@@ -1338,7 +1365,14 @@ fn market_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, data: Option<&Overview>, lo
             .color(skin().text_faint),
     );
     ui.add_space(6.0);
-    caption(ui, d.market_movers);
+    caption(
+        ui,
+        if pinned.is_empty() {
+            d.market_movers
+        } else {
+            d.market_pinned
+        },
+    );
     // Biggest 7-day moves among the actively traded half of the category.
     let mut vols: Vec<f64> = data.items.iter().map(|i| i.volume_div).collect();
     vols.sort_by(|a, b| b.total_cmp(a));
@@ -1355,7 +1389,13 @@ fn market_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, data: Option<&Overview>, lo
             .abs()
             .total_cmp(&a.change_7d.unwrap_or(0.0).abs())
     });
-    for item in movers.into_iter().take(4) {
+    // The user's own choice, when there is one, instead of the biggest moves.
+    let list: Vec<(&valtrix_economy::EconItem, f64)> = if pinned.is_empty() {
+        movers.into_iter().take(4).map(|i| (i, data.ex_per_div)).collect()
+    } else {
+        pinned.iter().take(6).map(|(i, ex)| (i, *ex)).collect()
+    };
+    for (item, ex_per_div) in list {
         let ch = item.change_7d.unwrap_or(0.0);
         let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
         let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
@@ -1404,7 +1444,7 @@ fn market_card(ui: &mut Ui, d: &Dt, cfg: &AppConfig, data: Option<&Overview>, lo
             for c in [Currency::Divine, Currency::Exalted] {
                 let v = match c {
                     Currency::Divine => item.value_div,
-                    _ => item.value_div * data.ex_per_div,
+                    _ => item.value_div * ex_per_div,
                 };
                 ui.horizontal(|ui| {
                     money(

@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.28]
+
+### Added
+
+- **Economy: "All".** Every category in one table, with each item's category under its name:
+  a name is found without knowing where poe.ninja files it, and the table sorts the whole
+  market by price, volume or the week's change. By the week's change only the actively
+  traded half is listed (a few trades move a thin item by any percent), and the page says so.
+- **Economy: pinned items.** The pin on a row keeps the item first in every view, and on the
+  dashboard the pinned items stand where the biggest moves stood.
+
+### Fixed
+
+- **Economy: sorting by name** orders numbers by their value: "Level 9" before "Level 13".
+
 ## [0.2.27]
 
 ### Fixed
@@ -705,7 +720,8 @@ GGG's third-party tool rules (no game memory, no packet inspection, no PoE login
   turned off), shows the release notes and installs only on a click, with checksum
   verification and rollback.
 
-[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.27...HEAD
+[Unreleased]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.28...HEAD
+[0.2.28]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.27...v0.2.28
 [0.2.27]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.26...v0.2.27
 [0.2.26]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.25...v0.2.26
 [0.2.25]: https://github.com/dvxzr/poe2-valtrix/compare/v0.2.24...v0.2.25

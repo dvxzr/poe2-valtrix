@@ -406,6 +406,15 @@ impl Default for HotkeyConfig {
     }
 }
 
+/// Economy module.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EconomyConfig {
+    /// Pinned items, `<poe.ninja category>/<item id>` (`Currency/alch`): listed first on the
+    /// Economy page and shown on the dashboard.
+    pub pinned: Vec<String>,
+}
+
 /// Crafting module.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -557,6 +566,7 @@ pub struct AppConfig {
     pub updates: UpdatesConfig,
     pub expedition: ExpeditionConfig,
     pub craft: CraftConfig,
+    pub economy: EconomyConfig,
 }
 
 impl Default for AppConfig {
@@ -573,6 +583,7 @@ impl Default for AppConfig {
             updates: UpdatesConfig::default(),
             expedition: ExpeditionConfig::default(),
             craft: CraftConfig::default(),
+            economy: EconomyConfig::default(),
         }
     }
 }

@@ -2,13 +2,17 @@
 //!
 //! While this page is open the shown category is fetched again every 15 minutes (see
 //! `valtrix-economy`); data is cached on disk and never sent anywhere.
+//!
+//! "All" is every category in one table: a name is found without knowing where poe.ninja
+//! files it, and the week's moves are compared across the market. Pinned items (the pin
+//! on a row, kept in the settings) come first in every view and on the dashboard.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use egui::{Align2, ColorImage, CornerRadius, FontId, Rect, RichText, Sense, Stroke, TextureHandle, Ui, pos2, vec2};
-use valtrix_core::config::AppConfig;
+use valtrix_core::config::{AppConfig, Language};
 use valtrix_core::paths::AppPaths;
 use valtrix_economy::{Category, CategoryState, EconItem, EconomyService, Overview};
 use valtrix_poe_data::trade_data::resolve_league;
@@ -50,6 +54,8 @@ pub fn repaint_for_refetch(ui: &Ui, st: &CategoryState) {
 pub struct EconomyPage {
     svc: Arc<EconomyService>,
     cat: Category,
+    /// Every category in one table.
+    all: bool,
     filter: String,
     display: Display,
     sort: SortBy,
@@ -67,9 +73,15 @@ impl EconomyPage {
                 Arc::new(move || waker_ctx.request_repaint()),
             )),
             cat: Category::Currency,
+            // Developer screenshots: `VALTRIX_DEV_TAB=all`, or `moves` (all, by the week's change).
+            all: dev_tab().is_some(),
             filter: String::new(),
             display: Display::Adaptive,
-            sort: SortBy::Value,
+            sort: if dev_tab().as_deref() == Some("moves") {
+                SortBy::Change
+            } else {
+                SortBy::Value
+            },
             desc: true,
             icons: HashMap::new(),
         }
@@ -80,40 +92,62 @@ impl EconomyPage {
         self.svc.clone()
     }
 
-    pub fn show(&mut self, ui: &mut Ui, cfg: &AppConfig) {
-        let t = tr(cfg.general.language);
+    /// Draws the page. `true`: the settings changed (an item pinned or unpinned).
+    pub fn show(&mut self, ui: &mut Ui, cfg: &mut AppConfig) -> bool {
+        let lang = cfg.general.language;
+        let t = tr(lang);
         let league = resolve_league(&cfg.price_check.league).to_owned();
-        self.svc.ensure(&league, self.cat);
-        let st = self.svc.state(&league, self.cat);
-        repaint_for_refetch(ui, &st);
+        let cats: Vec<Category> = if self.all {
+            Category::ALL.to_vec()
+        } else {
+            vec![self.cat]
+        };
+        let states: Vec<(Category, CategoryState)> = cats
+            .iter()
+            .map(|c| {
+                self.svc.ensure(&league, *c);
+                (*c, self.svc.state(&league, *c))
+            })
+            .collect();
+        for (_, st) in &states {
+            repaint_for_refetch(ui, st);
+        }
 
-        self.header(ui, t, &league, &st);
+        self.header(ui, t, &league, &states);
         ui.add_space(14.0);
 
+        let mut changed = false;
         ui.horizontal_top(|ui| {
             ui.vertical(|ui| {
                 ui.set_width(CAT_W);
-                self.categories(ui, cfg);
+                self.categories(ui, t, lang);
             });
             ui.add_space(14.0);
             ui.vertical(|ui| {
                 self.toolbar(ui, t);
                 ui.add_space(8.0);
-                self.table(ui, t, &league, &st);
+                changed = self.table(ui, t, lang, &league, &states, &mut cfg.economy.pinned);
             });
         });
+        changed
     }
 
-    fn header(&mut self, ui: &mut Ui, t: &Tr, league: &str, st: &CategoryState) {
+    fn header(&mut self, ui: &mut Ui, t: &Tr, league: &str, states: &[(Category, CategoryState)]) {
+        let loading = states.iter().any(|(_, s)| s.loading);
+        let has_data = states.iter().any(|(_, s)| s.data.is_some());
+        // The oldest prices shown.
+        let time = states.iter().filter_map(|(_, s)| s.data_time()).min();
         ui.horizontal(|ui| {
             ui.label(sb(t.feat_economy, 26.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let can = st.can_refresh();
+                let can = states.iter().any(|(_, s)| s.can_refresh());
                 let resp = ui.add_enabled_ui(can, |ui| icon_text_button(ui, Icon::Refresh, t.btn_refresh, false));
                 if resp.inner.clicked() {
-                    self.svc.refresh(league, self.cat);
+                    for (c, _) in states.iter().filter(|(_, s)| s.can_refresh()) {
+                        self.svc.refresh(league, *c);
+                    }
                 }
-                if !can && !st.loading {
+                if !can && !loading {
                     resp.response.on_hover_text(t.econ_refresh_wait);
                 }
                 if icon_text_button(ui, Icon::External, "poe.ninja", false)
@@ -124,10 +158,10 @@ impl EconomyPage {
                 }
             });
         });
-        let updated = match st.data_time().and_then(|at| at.elapsed().ok()) {
+        let updated = match time.and_then(|at| at.elapsed().ok()) {
             Some(age) if age.as_secs() < 60 => t.econ_updated_now.to_owned(),
             Some(age) => fmt1(t.econ_updated_fmt, age_text(t, age.as_secs())),
-            None if st.loading => t.econ_loading.to_owned(),
+            None if loading => t.econ_loading.to_owned(),
             None => String::new(),
         };
         ui.horizontal(|ui| {
@@ -141,17 +175,21 @@ impl EconomyPage {
             if !updated.is_empty() {
                 ui.label(RichText::new(format!("·  {updated}")).color(skin().text_faint));
             }
-            if st.loading && st.data.is_some() {
+            if loading && has_data {
                 ui.add(egui::Spinner::new().size(12.0).color(accent()));
             }
         });
     }
 
-    fn categories(&mut self, ui: &mut Ui, cfg: &AppConfig) {
+    fn categories(&mut self, ui: &mut Ui, t: &Tr, lang: Language) {
+        if category_item(ui, t.econ_all, self.all).clicked() {
+            self.all = true;
+        }
         for cat in Category::ALL {
-            let label = crate::i18n::category_label(cat, cfg.general.language);
-            if category_item(ui, label, self.cat == cat).clicked() {
+            let label = crate::i18n::category_label(cat, lang);
+            if category_item(ui, label, !self.all && self.cat == cat).clicked() {
                 self.cat = cat;
+                self.all = false;
             }
         }
     }
@@ -179,13 +217,29 @@ impl EconomyPage {
         });
     }
 
-    fn table(&mut self, ui: &mut Ui, t: &Tr, league: &str, st: &CategoryState) {
-        let Some(data) = st.data.clone() else {
-            if let (Some(err), false) = (&st.error, st.loading) {
+    /// The table of the loaded categories. `true`: `pins` changed.
+    fn table(
+        &mut self,
+        ui: &mut Ui,
+        t: &Tr,
+        lang: Language,
+        league: &str,
+        states: &[(Category, CategoryState)],
+        pins: &mut Vec<String>,
+    ) -> bool {
+        let loaded: Vec<(Category, Arc<Overview>)> = states
+            .iter()
+            .filter_map(|(c, s)| s.data.clone().map(|d| (*c, d)))
+            .collect();
+        let error = states.iter().find_map(|(_, s)| s.error.as_ref());
+        if loaded.is_empty() {
+            if let (Some(err), false) = (error, states.iter().any(|(_, s)| s.loading)) {
                 banner(ui, DANGER, t.econ_error_title, err);
                 ui.add_space(8.0);
                 if primary_button(ui, t.btn_retry).clicked() {
-                    self.svc.refresh(league, self.cat);
+                    for (c, _) in states {
+                        self.svc.refresh(league, *c);
+                    }
                 }
             } else {
                 for _ in 0..10 {
@@ -193,64 +247,113 @@ impl EconomyPage {
                     ui.add_space(8.0);
                 }
             }
-            return;
-        };
-        if let Some(err) = &st.error {
+            return false;
+        }
+        if let Some(err) = error {
             banner(ui, WARN, t.econ_error_title, &fmt1(t.econ_cached_fmt, err));
             ui.add_space(8.0);
         }
 
         let needle = self.filter.trim().to_lowercase();
-        let mut rows: Vec<&EconItem> = data
-            .items
+        let mut rows: Vec<Line<'_>> = loaded
             .iter()
-            .filter(|i| {
+            .flat_map(|(cat, data)| data.items.iter().map(move |item| Line { cat: *cat, item, data }))
+            .filter(|l| {
                 needle.is_empty()
-                    || i.name.to_lowercase().contains(&needle)
-                    || game_name(&i.name).to_lowercase().contains(&needle)
+                    || l.item.name.to_lowercase().contains(&needle)
+                    || game_name(&l.item.name).to_lowercase().contains(&needle)
             })
             .collect();
+        let by_name = |a: &Line<'_>, b: &Line<'_>| natural_cmp(game_name(&a.item.name), game_name(&b.item.name));
         rows.sort_by(|a, b| {
             let o = match self.sort {
-                SortBy::Name => game_name(&a.name).cmp(game_name(&b.name)),
-                SortBy::Value => a.value_div.total_cmp(&b.value_div),
+                SortBy::Name => by_name(a, b),
+                SortBy::Value => a.item.value_div.total_cmp(&b.item.value_div),
                 SortBy::Change => a
+                    .item
                     .change_7d
                     .unwrap_or(f64::MIN)
-                    .total_cmp(&b.change_7d.unwrap_or(f64::MIN)),
-                SortBy::Volume => a.volume_div.total_cmp(&b.volume_div),
+                    .total_cmp(&b.item.change_7d.unwrap_or(f64::MIN)),
+                SortBy::Volume => a.item.volume_div.total_cmp(&b.item.volume_div),
             };
             let o = if self.desc { o.reverse() } else { o };
-            o.then_with(|| game_name(&a.name).cmp(game_name(&b.name)))
+            o.then_with(|| by_name(a, b))
         });
+        let (pinned, mut rest): (Vec<Line<'_>>, Vec<Line<'_>>) = rows
+            .into_iter()
+            .partition(|l| pins.contains(&pin_key(l.cat, &l.item.id)));
+        // The week's moves across the whole market: a thinly traded item moves by hundreds
+        // of percent on a few trades, so only the actively traded half is listed.
+        let active_only = self.all && self.sort == SortBy::Change;
+        if active_only {
+            let mut vols: Vec<f64> = rest.iter().map(|l| l.item.volume_div).collect();
+            vols.sort_by(|a, b| b.total_cmp(a));
+            let min = vols.get(vols.len() / 2).copied().unwrap_or(0.0);
+            rest.retain(|l| l.item.volume_div >= min);
+        }
 
         let width = ui.available_width();
         let cols = Cols::new(width);
         self.table_header(ui, t, &cols, width);
-        if rows.is_empty() {
+        if active_only {
+            ui.add_space(4.0);
+            ui.label(RichText::new(t.econ_active_only).size(12.0).color(skin().text_faint));
+        }
+        if pinned.is_empty() && rest.is_empty() {
             ui.add_space(10.0);
             ui.label(RichText::new(t.econ_nothing_found).color(skin().text_faint));
+        }
+        let mut toggled = None;
+        let mut index = 0;
+        let mut draw = |page: &mut Self, ui: &mut Ui, l: &Line<'_>, is_pinned: bool, index: usize| {
+            let tag = page.all.then(|| crate::i18n::category_label(l.cat, lang));
+            let key = pin_key(l.cat, &l.item.id);
+            ui.push_id(&key, |ui| {
+                if page.row(ui, t, l.item, l.data, &cols, index, tag, is_pinned) {
+                    toggled = Some(key.clone());
+                }
+            });
+        };
+        if !pinned.is_empty() {
+            section_header(ui, t.econ_pinned, width);
+            for l in &pinned {
+                draw(self, ui, l, true, index);
+                index += 1;
+            }
         }
         // Adaptive values sorted by value fall into runs of one currency: a sub-header
         // names each run, so "2" next to "950" is not read as the cheaper one.
         let grouped = self.display == Display::Adaptive && self.sort == SortBy::Value;
         let mut group: Option<Currency> = None;
-        for (i, item) in rows.iter().enumerate() {
+        for (i, l) in rest.iter().enumerate() {
             if grouped {
-                let cur = self.value_in(item, &data).1;
+                let cur = self.value_in(l.item, l.data).1;
                 // The base currencies are priced in another one by design: one opens a
                 // run only when the next row continues it, never a one-row group.
-                let base = matches!(item.id.as_str(), "divine" | "exalted" | "chaos");
-                let continues = rows.get(i + 1).is_some_and(|n| self.value_in(n, &data).1 == cur);
+                let base = matches!(l.item.id.as_str(), "divine" | "exalted" | "chaos");
+                let continues = rest.get(i + 1).is_some_and(|n| self.value_in(n.item, n.data).1 == cur);
                 if group.is_none() || (group != Some(cur) && (!base || continues)) {
                     group = Some(cur);
                     group_header(ui, t, cur, width);
                 }
             }
-            ui.push_id(&item.id, |ui| self.row(ui, t, item, &data, &cols, i));
+            draw(self, ui, l, false, index);
+            index += 1;
         }
         ui.add_space(10.0);
         ui.label(RichText::new(t.econ_note).size(12.0).italics().color(skin().text_faint));
+        match toggled {
+            Some(key) => {
+                match pins.iter().position(|p| *p == key) {
+                    Some(at) => {
+                        pins.remove(at);
+                    }
+                    None => pins.push(key),
+                }
+                true
+            }
+            None => false,
+        }
     }
 
     fn table_header(&mut self, ui: &mut Ui, t: &Tr, c: &Cols, width: f32) {
@@ -314,12 +417,36 @@ impl EconomyPage {
         );
     }
 
-    fn row(&mut self, ui: &mut Ui, t: &Tr, item: &EconItem, data: &Overview, c: &Cols, index: usize) {
+    /// One item. `tag`: its category, in the table of all of them. `true`: its pin was
+    /// clicked.
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        t: &Tr,
+        item: &EconItem,
+        data: &Overview,
+        c: &Cols,
+        index: usize,
+        tag: Option<&str>,
+        pinned: bool,
+    ) -> bool {
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::hover());
         if !ui.is_rect_visible(rect) {
-            return;
+            return false;
         }
-        let h = anim(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+        // The pin, at the end of the name's column: always on a pinned row, else under the
+        // pointer.
+        let pin = Rect::from_center_size(
+            pos2(rect.left() + c.value_right - c.value_w - 14.0, rect.center().y),
+            vec2(22.0, 22.0),
+        );
+        let pin_resp = ui
+            .interact(pin, resp.id.with("pin"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(if pinned { t.econ_unpin_tip } else { t.econ_pin_tip });
+        let over = ui.rect_contains_pointer(rect);
+        let h = anim(ui.ctx(), resp.id.with("h"), over, 0.12);
         let icon_tex = self.icon(ui.ctx(), item.icon_url.as_deref());
         let p = ui.painter();
         if index % 2 == 1 {
@@ -346,7 +473,7 @@ impl EconomyPage {
                 p.circle_filled(icon_rect.center(), 11.0, skin().bg3);
             }
         }
-        let name_w = c.value_right - c.value_w - 54.0;
+        let name_w = c.value_right - c.value_w - 54.0 - 28.0;
         let g = p.layout(
             game_name(&item.name).to_owned(),
             FontId::proportional(13.5),
@@ -368,7 +495,27 @@ impl EconomyPage {
         } else {
             g
         };
-        p.galley(pos2(x0 + 48.0, y - g.size().y / 2.0), g, skin().text);
+        // With its category (the table of all of them): the name above, the category
+        // under it.
+        let name_y = if tag.is_some() { y - 7.0 } else { y };
+        p.galley(pos2(x0 + 48.0, name_y - g.size().y / 2.0), g, skin().text);
+        if let Some(tag) = tag {
+            p.text(
+                pos2(x0 + 48.0, y + 9.0),
+                Align2::LEFT_CENTER,
+                tag,
+                FontId::proportional(11.0),
+                skin().text_faint,
+            );
+        }
+        if pinned || over {
+            let color = match (pinned, pin_resp.hovered()) {
+                (true, _) => accent_hi(),
+                (false, true) => skin().text,
+                (false, false) => skin().text_faint,
+            };
+            paint_icon(p, pin.shrink(4.0), Icon::Pin, color);
+        }
 
         // Value: amount right-aligned, currency icon after it.
         let (amount, cur) = self.value_in(item, data);
@@ -430,6 +577,7 @@ impl EconomyPage {
                     .color(skin().text_faint),
             );
         });
+        pin_resp.clicked()
     }
 
     fn value_in(&self, item: &EconItem, data: &Overview) -> (f64, Currency) {
@@ -469,6 +617,78 @@ impl EconomyPage {
         self.icons.insert(url.to_owned(), tex);
         Some(id)
     }
+}
+
+fn dev_tab() -> Option<String> {
+    std::env::var_os("VALTRIX_DEV_SHOT")?;
+    std::env::var("VALTRIX_DEV_TAB")
+        .ok()
+        .filter(|v| v == "all" || v == "moves")
+}
+
+/// A row of the table: an item with the category it is from and that category's rates.
+struct Line<'a> {
+    cat: Category,
+    item: &'a EconItem,
+    data: &'a Overview,
+}
+
+/// How a pinned item is written in the settings: `<poe.ninja category>/<item id>`.
+pub(crate) fn pin_key(cat: Category, id: &str) -> String {
+    format!("{}/{id}", cat.api_type())
+}
+
+/// Names in order, numbers by their value: "Level 9" before "Level 13".
+fn natural_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
+    loop {
+        match (a.peek().copied(), b.peek().copied()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, _) => return std::cmp::Ordering::Less,
+            (_, None) => return std::cmp::Ordering::Greater,
+            (Some(x), Some(y)) if x.is_ascii_digit() && y.is_ascii_digit() => {
+                let number = |it: &mut std::iter::Peekable<std::str::Chars<'_>>| {
+                    let mut n = 0u64;
+                    while let Some(d) = it.peek().and_then(|c| c.to_digit(10)) {
+                        n = n.saturating_mul(10).saturating_add(u64::from(d));
+                        it.next();
+                    }
+                    n
+                };
+                let o = number(&mut a).cmp(&number(&mut b));
+                if o != std::cmp::Ordering::Equal {
+                    return o;
+                }
+            }
+            (Some(x), Some(y)) => {
+                let o = x.to_lowercase().cmp(y.to_lowercase());
+                if o != std::cmp::Ordering::Equal {
+                    return o;
+                }
+                a.next();
+                b.next();
+            }
+        }
+    }
+}
+
+/// Sub-header of the pinned rows.
+fn section_header(ui: &mut Ui, text: &str, width: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let p = ui.painter();
+    let y = rect.center().y + 3.0;
+    let icon = Rect::from_center_size(pos2(rect.left() + 18.0, y), vec2(14.0, 14.0));
+    paint_icon(p, icon, Icon::Pin, skin().text_faint);
+    p.text(
+        pos2(icon.right() + 6.0, y),
+        Align2::LEFT_CENTER,
+        text.to_uppercase(),
+        semibold(11.0),
+        skin().text_faint,
+    );
 }
 
 /// Sub-header of a run of rows priced in the same currency (adaptive display).
@@ -626,4 +846,20 @@ fn category_item(ui: &mut Ui, text: &str, selected: bool) -> egui::Response {
         color,
     );
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_ordered_by_their_numbers() {
+        let mut names = vec!["Flux (Level 13)", "Flux (Level 5)", "flux (Level 9)", "Alpha", "Flux"];
+        names.sort_by(|a, b| natural_cmp(a, b));
+        assert_eq!(
+            names,
+            ["Alpha", "Flux", "Flux (Level 5)", "flux (Level 9)", "Flux (Level 13)"]
+        );
+        assert_eq!(pin_key(Category::Omens, "medveds-saga"), "Ritual/medveds-saga");
+    }
 }

@@ -100,6 +100,7 @@ strings! {
     // Market.
     market_title: "Рынок", "Market";
     market_movers: "Сильнее всего за 7 дней", "Biggest moves · 7 days";
+    market_pinned: "Закреплённые · 7 дней", "Pinned · 7 days";
     market_empty: "Цен пока нет", "No prices yet";
     divine_in_ex_fmt: "1 Божественная = {} Возвышения", "1 Divine = {} Exalted";
 

@@ -16,6 +16,8 @@
 //! price check), `VALTRIX_DEV_GLOW=<preset>` (amethyst, magenta, ember, venom, crimson, frost),
 //! `VALTRIX_DEV_PAGE=settings` with `VALTRIX_DEV_TAB=general|hotkeys|appearance|price|data`,
 //! `VALTRIX_DEV_PAGE=dashboard` with `VALTRIX_DEV_LOG=off` (dashboard without log reading),
+//! `VALTRIX_DEV_PAGE=economy` with `VALTRIX_DEV_TAB=all|moves` (every category in one table; by the week's
+//! change) and `VALTRIX_DEV_PINS=Currency/divine,…` (pinned items, when none are saved),
 //! `VALTRIX_DEV_PREVIEW=1` with `VALTRIX_DEV_PAGE=pc-settings` (the settings' example card),
 //! `VALTRIX_DEV_WIDTH=<px>` (hub window width), `VALTRIX_DEV_SHOT_AT=<secs>` (capture time, default 3.5;
 //! about 2 catches a check that shows its listings while the price is still coming).

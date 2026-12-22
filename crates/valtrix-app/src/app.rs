@@ -792,6 +792,12 @@ impl eframe::App for ValtrixApp {
                     .unwrap_or_default();
                 lock(&self.shared).set_config(self.cfg.clone());
             }
+            // `VALTRIX_DEV_PINS=Currency/divine,Ritual/…`: pinned Economy items for this run.
+            if let Ok(pins) = std::env::var("VALTRIX_DEV_PINS")
+                && self.cfg.economy.pinned.is_empty()
+            {
+                self.cfg.economy.pinned = pins.split(',').map(str::to_owned).collect();
+            }
             if let Some(name) = shot.theme.take()
                 && let Some(th) = valtrix_core::config::ThemeId::ALL
                     .into_iter()
@@ -1073,7 +1079,11 @@ impl eframe::App for ValtrixApp {
                             }
                         }
                         Page::PriceCheck => self.page_price_check(ui),
-                        Page::Economy => self.economy.show(ui, &self.cfg),
+                        Page::Economy => {
+                            if self.economy.show(ui, &mut self.cfg) {
+                                self.mark_config_changed();
+                            }
+                        }
                         Page::Build => {
                             if self.build.show(ui, &mut self.cfg) {
                                 self.mark_config_changed();

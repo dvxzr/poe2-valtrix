@@ -67,6 +67,7 @@ pub static DT: Dt = Dt {
     // Market.
     market_title: "Ринок",
     market_movers: "Найбільші зміни · 7 днів",
+    market_pinned: "Закріплені · 7 днів",
     market_empty: "Цін поки немає",
     divine_in_ex_fmt: "1 Divine = {} Exalted",
 
